@@ -1,0 +1,788 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronDown, Image as ImageIcon, Plus, X } from 'lucide-react';
+import {
+  getCategorySections,
+  getEffectiveSectionId,
+  isValidOptionalUrl,
+} from '../services/storage';
+import {
+  CATEGORY_LABELS,
+  RATING_TIERS,
+  type HiggsWatchState,
+  type MainCategory,
+  type MediaEntry,
+  type RatingTier,
+} from '../types/media';
+import { Artwork } from './Artwork';
+
+export interface EntryFormPayload {
+  title: string;
+  category: MainCategory;
+  subcategory: string;
+  sectionId: string;
+  isHome: boolean;
+  isBanner: boolean;
+  isRewatch: boolean;
+  rating: RatingTier;
+  labels: string[];
+  coverUrl?: string;
+  streamUrl?: string;
+  initialPart?: {
+    label: string;
+    current: number;
+    total: number | null;
+  };
+}
+
+interface EntryModalProps {
+  open: boolean;
+  mode: 'add' | 'edit';
+  state: HiggsWatchState;
+  defaultCategory?: MainCategory;
+  editingEntry?: MediaEntry | null;
+  onClose: () => void;
+  onSubmit: (payload: EntryFormPayload) => void;
+}
+
+export function EntryModal({
+  open,
+  mode,
+  state,
+  defaultCategory = 'anime',
+  editingEntry = null,
+  onClose,
+  onSubmit,
+}: EntryModalProps) {
+  const titleRef = useRef<HTMLInputElement>(null);
+
+  const [title, setTitle] = useState('');
+  const [category, setCategory] = useState<MainCategory>(defaultCategory);
+  const [subcategory, setSubcategory] = useState('');
+  const [sectionId, setSectionId] = useState('');
+  const [rating, setRating] = useState<RatingTier>('Unrated');
+  const [labels, setLabels] = useState<string[]>([]);
+  const [labelDraft, setLabelDraft] = useState('');
+  const [coverUrl, setCoverUrl] = useState('');
+  const [coverBroken, setCoverBroken] = useState(false);
+  const [streamUrl, setStreamUrl] = useState('');
+  const [isHome, setIsHome] = useState(false);
+  const [isBanner, setIsBanner] = useState(false);
+  const [isRewatch, setIsRewatch] = useState(false);
+
+  // Optional initial part setup (Add mode, Anime/Manga only)
+  const [partLabel, setPartLabel] = useState('');
+  const [partCurrent, setPartCurrent] = useState('');
+  const [partTotal, setPartTotal] = useState('');
+
+  const [error, setError] = useState<string | null>(null);
+
+  const catSubcategories = useMemo(
+    () => state.subcategories[category] ?? [],
+    [state.subcategories, category]
+  );
+
+  const catSections = useMemo(
+    () => getCategorySections(state, category),
+    [state, category]
+  );
+
+  // Initialize fields on open
+  useEffect(() => {
+    if (!open) return;
+    setError(null);
+    setCoverBroken(false);
+    setLabelDraft('');
+
+    if (mode === 'edit' && editingEntry) {
+      const effSec = getEffectiveSectionId(editingEntry, state.sections);
+      setTitle(editingEntry.title);
+      setCategory(editingEntry.category);
+      setSubcategory(editingEntry.subcategory);
+      setSectionId(effSec);
+      setRating(editingEntry.rating);
+      setLabels(editingEntry.labels);
+      setCoverUrl(editingEntry.coverUrl ?? '');
+      setStreamUrl(editingEntry.streamUrl ?? '');
+      setIsHome(editingEntry.isHome);
+      setIsBanner(editingEntry.isBanner);
+      setIsRewatch(editingEntry.isRewatch);
+    } else {
+      const cat = defaultCategory;
+      const subs = state.subcategories[cat] ?? [];
+      const secs = getCategorySections(state, cat);
+      const defaultSec =
+        secs.find((s) => s.quickSlot === 'watching') ??
+        secs.find((s) => !s.isRewatchColumn) ??
+        secs[0];
+
+      setTitle('');
+      setCategory(cat);
+      setSubcategory(subs[0] ?? '');
+      setSectionId(defaultSec?.id ?? '');
+      setRating('Unrated');
+      setLabels([]);
+      setCoverUrl('');
+      setStreamUrl('');
+      setIsHome(true);
+      setIsBanner(false);
+      setIsRewatch(false);
+      setPartLabel(cat === 'anime' ? 'Season 1' : 'Main Story');
+      setPartCurrent('0');
+      setPartTotal('');
+    }
+
+    window.setTimeout(() => titleRef.current?.focus(), 30);
+  }, [open, mode, editingEntry?.id, defaultCategory]);
+
+  // Keep subcategory & section valid if user switches category in Add/Edit
+  useEffect(() => {
+    if (!open) return;
+    if (!catSubcategories.includes(subcategory)) {
+      setSubcategory(catSubcategories[0] ?? '');
+    }
+    if (!catSections.some((s) => s.id === sectionId)) {
+      const defaultSec =
+        catSections.find((s) => s.quickSlot === 'watching') ??
+        catSections.find((s) => !s.isRewatchColumn) ??
+        catSections[0];
+      setSectionId(defaultSec?.id ?? '');
+    }
+    if (mode === 'add') {
+      setPartLabel(category === 'anime' ? 'Season 1' : 'Main Story');
+    }
+  }, [category, catSubcategories, catSections]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  const commitLabelDraft = () => {
+    const pieces = labelDraft
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (pieces.length > 0) {
+      setLabels((prev) => Array.from(new Set([...prev, ...pieces])));
+      setLabelDraft('');
+    }
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanTitle = title.trim();
+    if (!cleanTitle) {
+      setError('Title is required.');
+      titleRef.current?.focus();
+      return;
+    }
+    if (!subcategory) {
+      setError('Subcategory is required.');
+      return;
+    }
+    if (!sectionId) {
+      setError('Section / Status is required.');
+      return;
+    }
+    if (!isValidOptionalUrl(coverUrl, true)) {
+      setError('Cover URL must be a valid http(s) URL.');
+      return;
+    }
+    if (!isValidOptionalUrl(streamUrl, false)) {
+      setError('Streaming/Site URL must be a valid http(s) URL.');
+      return;
+    }
+
+    // Merge any pending label text
+    const pendingLabels = labelDraft
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const mergedLabels = Array.from(new Set([...labels, ...pendingLabels]));
+
+    const selectedSectionObj = catSections.find((s) => s.id === sectionId);
+    const effectiveRewatch = selectedSectionObj?.isRewatchColumn ? true : isRewatch;
+    const nonRewatchSectionId = selectedSectionObj?.isRewatchColumn
+      ? editingEntry?.sectionId &&
+        catSections.some(
+          (s) => s.id === editingEntry.sectionId && !s.isRewatchColumn
+        )
+        ? editingEntry.sectionId
+        : catSections.find((s) => !s.isRewatchColumn)?.id ?? sectionId
+      : sectionId;
+
+    let initialPart: EntryFormPayload['initialPart'] = undefined;
+    if (mode === 'add' && category !== 'movie') {
+      const cur = partCurrent.trim() === '' ? 0 : Number(partCurrent);
+      if (!Number.isFinite(cur) || cur < 0) {
+        setError('Initial progress must be 0 or greater.');
+        return;
+      }
+      let tot: number | null = null;
+      if (partTotal.trim() !== '') {
+        const parsedTot = Number(partTotal);
+        if (!Number.isInteger(parsedTot) || parsedTot <= 0) {
+          setError('Total must be a positive whole number or blank for ongoing.');
+          return;
+        }
+        tot = parsedTot;
+      }
+      initialPart = {
+        label: partLabel.trim() || (category === 'anime' ? 'Season 1' : 'Main Story'),
+        current: tot !== null ? Math.min(cur, tot) : cur,
+        total: tot,
+      };
+    }
+
+    onSubmit({
+      title: cleanTitle,
+      category,
+      subcategory,
+      sectionId: nonRewatchSectionId,
+      isHome,
+      isBanner,
+      isRewatch: effectiveRewatch,
+      rating,
+      labels: mergedLabels,
+      coverUrl: coverUrl.trim() || undefined,
+      streamUrl: streamUrl.trim() || undefined,
+      initialPart,
+    });
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-[65] flex items-center justify-center p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="entry-modal-title"
+      data-testid="entry-modal"
+    >
+      <button
+        type="button"
+        aria-label="Close modal"
+        onClick={onClose}
+        className="fixed inset-0 backdrop-blur-[10px]"
+        style={{ backgroundColor: 'var(--backdrop)' }}
+      />
+
+      <form
+        onSubmit={handleSubmit}
+        noValidate
+        className="tv-vibrancy-strong animate-tv-modal relative z-10 flex max-h-[90vh] w-full max-w-[580px] flex-col overflow-hidden rounded-[20px]"
+        style={{
+          boxShadow: 'var(--shadow-modal), inset 0 0 0 1px var(--hairline-strong)',
+        }}
+      >
+        {/* Header */}
+        <div
+          className="flex items-center justify-between px-6 py-4"
+          style={{ borderBottom: '1px solid var(--hairline)' }}
+        >
+          <h2
+            id="entry-modal-title"
+            className="font-display text-[20px] font-bold"
+            style={{ color: 'var(--label)' }}
+          >
+            {mode === 'add' ? 'Add Entry' : `Edit ${editingEntry?.title ?? ''}`}
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close dialog"
+            className="tv-btn-glass flex h-8 w-8 items-center justify-center rounded-full cursor-pointer"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Form Body */}
+        <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5">
+          {error && (
+            <div
+              role="alert"
+              className="rounded-[12px] px-4 py-2.5 text-[13px] font-medium"
+              style={{
+                backgroundColor: 'rgba(255, 69, 58, 0.14)',
+                color: 'var(--red)',
+                boxShadow: 'inset 0 0 0 1px var(--red)',
+              }}
+            >
+              {error}
+            </div>
+          )}
+
+          {/* Required Field 1: Title */}
+          <div className="space-y-1.5">
+            <label
+              htmlFor="entry-title-input"
+              className="block text-[12.5px] font-semibold"
+              style={{ color: 'var(--label-2)' }}
+            >
+              Title <span style={{ color: 'var(--red)' }}>*</span>
+            </label>
+            <input
+              ref={titleRef}
+              id="entry-title-input"
+              type="text"
+              required
+              value={title}
+              onChange={(e) => {
+                setTitle(e.target.value);
+                if (error) setError(null);
+              }}
+              placeholder="e.g. Overlord"
+              className="h-11 w-full rounded-[12px] px-3.5 text-[15px] font-medium"
+              style={{
+                backgroundColor: 'var(--surface-2)',
+                color: 'var(--label)',
+                boxShadow: 'inset 0 0 0 1px var(--hairline)',
+              }}
+            />
+          </div>
+
+          {/* Required Field 2: Main Category */}
+          <div className="space-y-1.5">
+            <span
+              className="block text-[12.5px] font-semibold"
+              style={{ color: 'var(--label-2)' }}
+            >
+              Main Category <span style={{ color: 'var(--red)' }}>*</span>
+            </span>
+            <div className="grid grid-cols-3 gap-2">
+              {(['anime', 'manga', 'movie'] as MainCategory[]).map((cat) => {
+                const selected = category === cat;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => setCategory(cat)}
+                    className="h-10 rounded-[11px] text-[13.5px] font-semibold transition-all cursor-pointer"
+                    style={{
+                      backgroundColor: selected
+                        ? 'var(--cta-primary-bg)'
+                        : 'var(--surface-2)',
+                      color: selected
+                        ? 'var(--cta-primary-fg)'
+                        : 'var(--label-2)',
+                      boxShadow: selected
+                        ? 'none'
+                        : 'inset 0 0 0 1px var(--hairline)',
+                    }}
+                  >
+                    {CATEGORY_LABELS[cat].plural}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Required Fields 3 & 4: Subcategory + Section / Status */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <label
+                htmlFor="entry-subcategory-select"
+                className="block text-[12.5px] font-semibold"
+                style={{ color: 'var(--label-2)' }}
+              >
+                Subcategory <span style={{ color: 'var(--red)' }}>*</span>
+              </label>
+              <div className="relative">
+                <select
+                  id="entry-subcategory-select"
+                  value={subcategory}
+                  onChange={(e) => setSubcategory(e.target.value)}
+                  className="h-10 w-full appearance-none rounded-[11px] pl-3 pr-8 text-[13.5px]"
+                  style={{
+                    backgroundColor: 'var(--surface-2)',
+                    color: 'var(--label)',
+                    boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                  }}
+                >
+                  {catSubcategories.map((sub) => (
+                    <option key={sub} value={sub}>
+                      {sub}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2"
+                  style={{ color: 'var(--label-3)' }}
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="entry-section-select"
+                className="block text-[12.5px] font-semibold"
+                style={{ color: 'var(--label-2)' }}
+              >
+                Section / Status <span style={{ color: 'var(--red)' }}>*</span>
+              </label>
+              <div className="relative">
+                <select
+                  id="entry-section-select"
+                  value={sectionId}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setSectionId(nextId);
+                    const sec = catSections.find((s) => s.id === nextId);
+                    if (sec?.isRewatchColumn) setIsRewatch(true);
+                    else setIsRewatch(false);
+                  }}
+                  className="h-10 w-full appearance-none rounded-[11px] pl-3 pr-8 text-[13.5px]"
+                  style={{
+                    backgroundColor: 'var(--surface-2)',
+                    color: 'var(--label)',
+                    boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                  }}
+                >
+                  {catSections.map((sec) => (
+                    <option key={sec.id} value={sec.id}>
+                      {sec.name}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2"
+                  style={{ color: 'var(--label-3)' }}
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Optional Rating & Structural Tags */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <label
+                htmlFor="entry-rating-select"
+                className="block text-[12.5px] font-semibold"
+                style={{ color: 'var(--label-2)' }}
+              >
+                My Rating
+              </label>
+              <div className="relative">
+                <select
+                  id="entry-rating-select"
+                  value={rating}
+                  onChange={(e) => setRating(e.target.value as RatingTier)}
+                  className="h-10 w-full appearance-none rounded-[11px] pl-3 pr-8 text-[13.5px]"
+                  style={{
+                    backgroundColor: 'var(--surface-2)',
+                    color: 'var(--label)',
+                    boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                  }}
+                >
+                  {RATING_TIERS.map((tier) => (
+                    <option key={tier} value={tier}>
+                      {tier}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2"
+                  style={{ color: 'var(--label-3)' }}
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <span
+                className="block text-[12.5px] font-semibold"
+                style={{ color: 'var(--label-2)' }}
+              >
+                Visibility Tags
+              </span>
+              <div className="flex h-10 items-center gap-1.5">
+                {[
+                  { label: 'Home', active: isHome, toggle: () => setIsHome((v) => !v) },
+                  { label: 'Banner', active: isBanner, toggle: () => setIsBanner((v) => !v) },
+                  {
+                    label: CATEGORY_LABELS[category].quickRewatch,
+                    active: isRewatch,
+                    toggle: () => setIsRewatch((v) => !v),
+                  },
+                ].map((tag) => (
+                  <button
+                    key={tag.label}
+                    type="button"
+                    aria-pressed={tag.active}
+                    onClick={tag.toggle}
+                    className="flex-1 rounded-full py-1.5 text-[12px] font-semibold transition-colors cursor-pointer"
+                    style={{
+                      backgroundColor: tag.active
+                        ? 'var(--active-pill-bg)'
+                        : 'var(--inactive-pill-bg)',
+                      color: tag.active
+                        ? 'var(--active-pill-fg)'
+                        : 'var(--label-2)',
+                      boxShadow: tag.active
+                        ? 'inset 0 0 0 1px var(--active-pill-border)'
+                        : 'inset 0 0 0 1px var(--hairline)',
+                    }}
+                  >
+                    {tag.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Optional Cover Image URL with Clean Monochrome Placeholder / Live 16:9 Preview */}
+          <div className="space-y-2">
+            <label
+              htmlFor="entry-cover-url"
+              className="block text-[12.5px] font-semibold"
+              style={{ color: 'var(--label-2)' }}
+            >
+              Cover Image URL (optional)
+            </label>
+            <div className="flex items-center gap-3">
+              {coverUrl.trim() === '' ? (
+                <div
+                  data-testid="cover-url-empty-placeholder"
+                  aria-hidden="true"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px]"
+                  style={{
+                    backgroundColor: 'var(--surface-2)',
+                    color: 'var(--label-3)',
+                    boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                  }}
+                >
+                  <ImageIcon className="h-4 w-4" />
+                </div>
+              ) : (
+                <div
+                  data-testid="cover-url-preview"
+                  className="aspect-[16/9] w-[84px] shrink-0 overflow-hidden rounded-[10px]"
+                  style={{
+                    backgroundColor: '#141416',
+                    boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                  }}
+                >
+                  <Artwork
+                    src={coverUrl}
+                    fallbackSrc={
+                      mode === 'edit' &&
+                      editingEntry &&
+                      coverUrl === (editingEntry.coverUrl ?? '')
+                        ? editingEntry.fallbackCoverUrl
+                        : undefined
+                    }
+                    title={title || 'Cover'}
+                    monogramSize="sm"
+                    onStatusChange={setCoverBroken}
+                  />
+                </div>
+              )}
+              <input
+                id="entry-cover-url"
+                type="url"
+                value={coverUrl}
+                onChange={(e) => {
+                  setCoverUrl(e.target.value);
+                  setCoverBroken(false);
+                }}
+                placeholder="https://… (blank uses neutral dark fallback)"
+                className="h-10 flex-1 rounded-[11px] px-3 text-[13.5px]"
+                style={{
+                  backgroundColor: 'var(--surface-2)',
+                  color: 'var(--label)',
+                  boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                }}
+              />
+            </div>
+            {coverBroken && coverUrl.trim() !== '' && (
+              <p className="text-[12px]" style={{ color: 'var(--label-2)' }}>
+                Image couldn’t load — neutral dark monogram fallback will be shown automatically.
+              </p>
+            )}
+          </div>
+
+          {/* Optional Stream / Site URL */}
+          <div className="space-y-1.5">
+            <label
+              htmlFor="entry-stream-url"
+              className="block text-[12.5px] font-semibold"
+              style={{ color: 'var(--label-2)' }}
+            >
+              Streaming / Reading Site URL (optional)
+            </label>
+            <input
+              id="entry-stream-url"
+              type="url"
+              value={streamUrl}
+              onChange={(e) => setStreamUrl(e.target.value)}
+              placeholder="https://…"
+              className="h-10 w-full rounded-[11px] px-3 text-[13.5px]"
+              style={{
+                backgroundColor: 'var(--surface-2)',
+                color: 'var(--label)',
+                boxShadow: 'inset 0 0 0 1px var(--hairline)',
+              }}
+            />
+          </div>
+
+          {/* Optional Labels (Genre / Custom Chips) */}
+          <div className="space-y-2">
+            <label
+              htmlFor="entry-labels-input"
+              className="block text-[12.5px] font-semibold"
+              style={{ color: 'var(--label-2)' }}
+            >
+              Labels (optional, comma-separated)
+            </label>
+            <div className="flex items-center gap-2">
+              <input
+                id="entry-labels-input"
+                type="text"
+                value={labelDraft}
+                onChange={(e) => setLabelDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ',') {
+                    e.preventDefault();
+                    commitLabelDraft();
+                  }
+                }}
+                placeholder="Dark Fantasy, Isekai, Action…"
+                className="h-10 flex-1 rounded-[11px] px-3 text-[13.5px]"
+                style={{
+                  backgroundColor: 'var(--surface-2)',
+                  color: 'var(--label)',
+                  boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                }}
+              />
+              <button
+                type="button"
+                onClick={commitLabelDraft}
+                className="tv-btn-glass flex h-10 items-center gap-1 rounded-[11px] px-3 text-[12.5px] font-medium cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Add</span>
+              </button>
+            </div>
+            {labels.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {labels.map((lbl) => (
+                  <span
+                    key={lbl}
+                    className="tv-capsule inline-flex items-center gap-1 rounded-full px-2.5 py-1"
+                  >
+                    <span>{lbl}</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setLabels((prev) => prev.filter((l) => l !== lbl))
+                      }
+                      aria-label={`Remove ${lbl}`}
+                      className="cursor-pointer opacity-70 hover:opacity-100"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Optional Initial Part Setup (Add mode, Anime & Manga ONLY — never Movies) */}
+          {mode === 'add' && category !== 'movie' && (
+            <div
+              className="space-y-3 rounded-[14px] p-4"
+              style={{
+                backgroundColor: 'var(--surface-2)',
+                boxShadow: 'inset 0 0 0 1px var(--hairline)',
+              }}
+            >
+              <span
+                className="block text-[11.5px] font-semibold uppercase tracking-[0.06em]"
+                style={{ color: 'var(--label-2)' }}
+              >
+                Initial {category === 'anime' ? 'Season' : 'Part'} (optional)
+              </span>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                <input
+                  type="text"
+                  aria-label="Initial part label"
+                  value={partLabel}
+                  onChange={(e) => setPartLabel(e.target.value)}
+                  placeholder={category === 'anime' ? 'Season 1' : 'Main Story'}
+                  className="h-9 rounded-[10px] px-3 text-[13px]"
+                  style={{
+                    backgroundColor: 'var(--surface)',
+                    color: 'var(--label)',
+                    boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                  }}
+                />
+                <input
+                  type="number"
+                  min={0}
+                  step="any"
+                  aria-label="Initial current episode or chapter"
+                  value={partCurrent}
+                  onChange={(e) => setPartCurrent(e.target.value)}
+                  placeholder="Current (0)"
+                  className="tabular-nums h-9 rounded-[10px] px-3 text-[13px]"
+                  style={{
+                    backgroundColor: 'var(--surface)',
+                    color: 'var(--label)',
+                    boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                  }}
+                />
+                <input
+                  type="number"
+                  min={1}
+                  step={1}
+                  aria-label="Initial total episodes or chapters"
+                  value={partTotal}
+                  onChange={(e) => setPartTotal(e.target.value)}
+                  placeholder="Total (Ongoing)"
+                  className="tabular-nums h-9 rounded-[10px] px-3 text-[13px]"
+                  style={{
+                    backgroundColor: 'var(--surface)',
+                    color: 'var(--label)',
+                    boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                  }}
+                />
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Footer */}
+        <div
+          className="flex items-center justify-end gap-2.5 px-6 py-4"
+          style={{ borderTop: '1px solid var(--hairline)' }}
+        >
+          <button
+            type="button"
+            onClick={onClose}
+            className="tv-btn-glass rounded-full px-4 py-2 text-[13.5px] font-medium cursor-pointer"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            className="tv-btn-primary rounded-full px-6 py-2 text-[13.5px] font-semibold cursor-pointer"
+          >
+            {mode === 'add' ? 'Add Entry' : 'Save Changes'}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}

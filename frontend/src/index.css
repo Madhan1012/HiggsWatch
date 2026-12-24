@@ -1,0 +1,467 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root,
+[data-theme="dark"] {
+  --bg: #000000;
+  --surface: #1C1C1E;
+  --surface-card: #1C1C1E;
+  --surface-2: #2C2C2E;
+  --surface-3: #3A3A3C;
+  --sidebar-bg: rgba(22, 22, 24, 0.84);
+  --sidebar-active-bg: rgba(255, 255, 255, 0.13);
+  --sidebar-active-icon: #FFFFFF;
+  --sidebar-hover-bg: rgba(255, 255, 255, 0.06);
+  --vibrancy: rgba(22, 22, 24, 0.82);
+  --vibrancy-strong: rgba(28, 28, 30, 0.92);
+  --spotlight-bg: rgba(24, 24, 26, 0.92);
+  --spotlight-row-hover: rgba(255, 255, 255, 0.08);
+  --topbar-glass: rgba(16, 16, 18, 0.80);
+  --hairline: rgba(255, 255, 255, 0.10);
+  --hairline-strong: rgba(255, 255, 255, 0.18);
+  --label: #FFFFFF;
+  --label-soft: #F5F5F7;
+  --label-2: #8E8E93;
+  --label-3: #636366;
+
+  /* Strict Monochrome Apple TV CTA & Active Pill Tokens (Dark Mode) */
+  --cta-primary-bg: #FFFFFF;
+  --cta-primary-fg: #000000;
+  --cta-primary-hover: #E5E5EA;
+  --cta-glass-bg: rgba(255, 255, 255, 0.08);
+  --cta-glass-hover: rgba(255, 255, 255, 0.16);
+  --cta-glass-border: rgba(255, 255, 255, 0.14);
+  --active-pill-bg: rgba(255, 255, 255, 0.16);
+  --active-pill-border: rgba(255, 255, 255, 0.35);
+  --active-pill-fg: #FFFFFF;
+  --inactive-pill-bg: rgba(255, 255, 255, 0.07);
+  --capsule-bg: rgba(255, 255, 255, 0.10);
+  --capsule-border: rgba(255, 255, 255, 0.18);
+  --capsule-fg: #F5F5F7;
+  --focus-ring: rgba(255, 255, 255, 0.35);
+
+  /* Segmented Control Tokens */
+  --seg-track: rgba(255, 255, 255, 0.09);
+  --seg-thumb: #FFFFFF;
+  --seg-thumb-fg: #000000;
+  --seg-inactive-fg: #A1A1A6;
+  --seg-thumb-shadow: 0 2px 8px rgba(0, 0, 0, 0.36);
+
+  /* Uniform Stepper Pill Tokens */
+  --stepper-bg: rgba(255, 255, 255, 0.10);
+  --stepper-hover: rgba(255, 255, 255, 0.18);
+  --stepper-border: rgba(255, 255, 255, 0.14);
+
+  /* Scrollbar Tokens */
+  --scrollbar-thumb: rgba(255, 255, 255, 0.18);
+  --scrollbar-thumb-hover: rgba(255, 255, 255, 0.32);
+
+  /* Semantic Destructive / Status Accents (no blue primary UI) */
+  --red: #FF453A;
+  --green: #30D158;
+  --orange: #FF9F0A;
+  --backdrop: rgba(0, 0, 0, 0.62);
+  --shadow-modal: 0 32px 84px rgba(0, 0, 0, 0.78);
+  --shadow-card: 0 4px 16px rgba(0, 0, 0, 0.42);
+  --shadow-card-hover: 0 18px 42px rgba(0, 0, 0, 0.72);
+  --card-frame-hover-ring: rgba(255, 255, 255, 0.24);
+  --card-glow-opacity: 0.38;
+
+  --spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --spring-bounce: cubic-bezier(0.34, 1.45, 0.64, 1);
+
+  color-scheme: dark;
+}
+
+[data-theme="light"] {
+  --bg: #FFFFFF;
+  --surface: #F5F5F7;
+  --surface-card: #FFFFFF;
+  --surface-2: #EBEBF0;
+  --surface-3: #DFDFE6;
+  --sidebar-bg: rgba(242, 242, 247, 0.88);
+  --sidebar-active-bg: rgba(0, 0, 0, 0.08);
+  --sidebar-active-icon: #1D1D1F;
+  --sidebar-hover-bg: rgba(0, 0, 0, 0.045);
+  --vibrancy: rgba(242, 242, 247, 0.88);
+  --vibrancy-strong: rgba(255, 255, 255, 0.94);
+  --spotlight-bg: rgba(255, 255, 255, 0.94);
+  --spotlight-row-hover: rgba(0, 0, 0, 0.05);
+  --topbar-glass: rgba(255, 255, 255, 0.84);
+  --hairline: rgba(0, 0, 0, 0.08);
+  --hairline-strong: rgba(0, 0, 0, 0.14);
+  --label: #1D1D1F;
+  --label-soft: #1D1D1F;
+  --label-2: #6E6E73;
+  --label-3: #86868B;
+
+  /* Strict Monochrome Apple TV Light Mode CTAs (#1D1D1F primary — zero bright blue) */
+  --cta-primary-bg: #1D1D1F;
+  --cta-primary-fg: #FFFFFF;
+  --cta-primary-hover: #3A3A3C;
+  --cta-glass-bg: rgba(0, 0, 0, 0.055);
+  --cta-glass-hover: rgba(0, 0, 0, 0.10);
+  --cta-glass-border: rgba(0, 0, 0, 0.10);
+  --active-pill-bg: rgba(0, 0, 0, 0.08);
+  --active-pill-border: #1D1D1F;
+  --active-pill-fg: #1D1D1F;
+  --inactive-pill-bg: rgba(0, 0, 0, 0.045);
+  --capsule-bg: rgba(0, 0, 0, 0.055);
+  --capsule-border: rgba(0, 0, 0, 0.12);
+  --capsule-fg: #1D1D1F;
+  --focus-ring: rgba(0, 0, 0, 0.30);
+
+  /* High-Contrast Light Segmented Control */
+  --seg-track: rgba(0, 0, 0, 0.07);
+  --seg-thumb: #FFFFFF;
+  --seg-thumb-fg: #1D1D1F;
+  --seg-inactive-fg: #515154;
+  --seg-thumb-shadow: 0 1px 4px rgba(0, 0, 0, 0.14), 0 0 0 0.5px rgba(0, 0, 0, 0.06);
+
+  /* Uniform Stepper Pill Tokens (Light Mode) */
+  --stepper-bg: #FFFFFF;
+  --stepper-hover: #EFEFF4;
+  --stepper-border: rgba(0, 0, 0, 0.12);
+
+  /* Scrollbar Tokens */
+  --scrollbar-thumb: rgba(0, 0, 0, 0.18);
+  --scrollbar-thumb-hover: rgba(0, 0, 0, 0.32);
+
+  --red: #D70015;
+  --green: #248A3D;
+  --orange: #C96900;
+  --backdrop: rgba(0, 0, 0, 0.34);
+  --shadow-modal: 0 28px 72px rgba(0, 0, 0, 0.22);
+  --shadow-card: 0 3px 12px rgba(0, 0, 0, 0.08);
+  --shadow-card-hover: 0 14px 34px rgba(0, 0, 0, 0.16);
+  --card-frame-hover-ring: rgba(0, 0, 0, 0.16);
+  --card-glow-opacity: 0;
+
+  color-scheme: light;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    overflow: hidden;
+    background-color: var(--bg);
+    color: var(--label);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text",
+      "Plus Jakarta Sans", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  [tabindex="0"]:focus-visible {
+    outline: 1.5px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+}
+
+/* Sleek thin main viewport scrollbar matching Dark/Light mode */
+.tv-main-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+
+.tv-main-scroll::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+.tv-main-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.tv-main-scroll::-webkit-scrollbar-thumb {
+  background-color: var(--scrollbar-thumb);
+  border-radius: 999px;
+}
+
+.tv-main-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: var(--scrollbar-thumb-hover);
+}
+
+.font-display {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display",
+    "Plus Jakarta Sans", system-ui, sans-serif;
+  letter-spacing: -0.025em;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Official Apple TV Vibrancy & Glass Chrome */
+.tv-sidebar-vibrancy {
+  background-color: var(--sidebar-bg);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+}
+
+.tv-vibrancy {
+  background-color: var(--vibrancy);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+}
+
+.tv-vibrancy-strong {
+  background-color: var(--vibrancy-strong);
+  backdrop-filter: blur(36px) saturate(180%);
+  -webkit-backdrop-filter: blur(36px) saturate(180%);
+}
+
+.tv-spotlight-panel {
+  background-color: var(--spotlight-bg);
+  backdrop-filter: blur(36px) saturate(180%);
+  -webkit-backdrop-filter: blur(36px) saturate(180%);
+}
+
+.tv-topbar {
+  background-color: var(--topbar-glass);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+}
+
+.tv-topbar-transparent {
+  background: linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0.54) 0%,
+    rgba(0, 0, 0, 0.16) 65%,
+    rgba(0, 0, 0, 0) 100%
+  );
+}
+
+/* Authentic macOS / iOS Inset Grouped List */
+.tv-grouped-list {
+  background-color: var(--surface);
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1px solid var(--hairline);
+}
+
+[data-theme="dark"] .tv-grouped-list {
+  border-color: rgba(255, 255, 255, 0.06);
+}
+
+[data-theme="light"] .tv-grouped-list {
+  background-color: var(--surface-card);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.04);
+}
+
+.tv-grouped-row + .tv-grouped-row {
+  border-top: 1px solid var(--hairline);
+}
+
+/* Sidebar interactive hover */
+.tv-nav-item:hover {
+  background-color: var(--sidebar-hover-bg);
+}
+
+/* Official Apple TV Primary CTA (White in Dark Mode, Apple Blue in Light Mode) */
+.tv-btn-primary {
+  background-color: var(--cta-primary-bg);
+  color: var(--cta-primary-fg);
+  transition: transform 160ms var(--spring), background-color 180ms ease;
+}
+
+.tv-btn-primary:hover {
+  background-color: var(--cta-primary-hover);
+}
+
+.tv-btn-primary:active {
+  transform: scale(0.96);
+}
+
+/* Official Apple TV Translucent Glass Secondary CTA */
+.tv-btn-glass {
+  background-color: var(--cta-glass-bg);
+  color: var(--label);
+  border: 1px solid var(--cta-glass-border);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  transition: transform 160ms var(--spring), background-color 180ms ease;
+}
+
+.tv-btn-glass:hover {
+  background-color: var(--cta-glass-hover);
+}
+
+.tv-btn-glass:active {
+  transform: scale(0.96);
+}
+
+/* Uniform Stepper Pill (+1, +5, +12, +24) */
+.tv-stepper-pill {
+  background-color: var(--stepper-bg);
+  color: var(--label);
+  border: 1px solid var(--stepper-border);
+  transition: transform 150ms var(--spring), background-color 160ms ease;
+}
+
+.tv-stepper-pill:hover {
+  background-color: var(--stepper-hover);
+}
+
+.tv-stepper-pill:active {
+  transform: scale(0.96);
+}
+
+/* Always-dark-backdrop hero CTA variants (stay white/frosted over dark cinema artwork in both themes) */
+.tv-hero-btn-primary {
+  background-color: #FFFFFF;
+  color: #000000;
+  transition: transform 160ms var(--spring), background-color 180ms ease;
+}
+
+.tv-hero-btn-primary:hover {
+  background-color: #E5E5EA;
+}
+
+.tv-hero-btn-primary:active {
+  transform: scale(0.96);
+}
+
+.tv-hero-btn-glass {
+  background-color: rgba(255, 255, 255, 0.16);
+  color: #FFFFFF;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  transition: transform 160ms var(--spring), background-color 180ms ease;
+}
+
+.tv-hero-btn-glass:hover {
+  background-color: rgba(255, 255, 255, 0.24);
+}
+
+.tv-hero-btn-glass:active {
+  transform: scale(0.96);
+}
+
+/* Official Apple TV 4K/HDR Monochrome Frosted Metadata Capsule */
+.tv-capsule {
+  background-color: var(--capsule-bg);
+  border: 1px solid var(--capsule-border);
+  color: var(--capsule-fg);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  line-height: 1;
+}
+
+.tv-hero-capsule {
+  background-color: rgba(20, 20, 22, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #F5F5F7;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  line-height: 1;
+}
+
+/* Apple TV Poster Card Hover Lift + Soft Ambient Glow */
+.tv-poster-card {
+  transition: transform 250ms var(--spring), box-shadow 250ms var(--spring);
+}
+
+.tv-poster-card:hover {
+  transform: scale(1.03);
+}
+
+.tv-poster-card:hover .tv-poster-frame {
+  box-shadow: var(--shadow-card-hover), 0 0 0 1px var(--card-frame-hover-ring);
+}
+
+.tv-poster-card:hover .tv-poster-glow {
+  opacity: var(--card-glow-opacity);
+}
+
+.tv-poster-glow {
+  opacity: 0;
+  transition: opacity 300ms var(--spring);
+}
+
+/* Horizontal Apple TV rail scrollbars — clean hidden chrome */
+.tv-rail-scroll {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.tv-rail-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.tv-shelf-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--hairline-strong) transparent;
+}
+
+.tv-shelf-scroll::-webkit-scrollbar {
+  height: 6px;
+}
+
+.tv-shelf-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.tv-shelf-scroll::-webkit-scrollbar-thumb {
+  background: var(--hairline-strong);
+  border-radius: 999px;
+}
+
+@keyframes tvModalPop {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes tvFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.animate-tv-modal {
+  animation: tvModalPop 240ms var(--spring) both;
+}
+
+.animate-tv-fade {
+  animation: tvFadeIn 200ms var(--spring) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tv-poster-card,
+  .tv-poster-card:hover,
+  .tv-btn-primary,
+  .tv-btn-glass,
+  .tv-hero-btn-primary,
+  .tv-hero-btn-glass,
+  .tv-stepper-pill,
+  .animate-tv-modal,
+  .animate-tv-fade {
+    animation-duration: 1ms !important;
+    transition-duration: 1ms !important;
+    transform: none !important;
+  }
+}

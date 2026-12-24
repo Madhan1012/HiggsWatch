@@ -1,0 +1,1688 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  BookOpen,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Columns3,
+  Database,
+  Download,
+  Edit3,
+  Film,
+  GripVertical,
+  Layers,
+  Palette,
+  Plus,
+  RotateCcw,
+  Tags,
+  Trash2,
+  Tv,
+  Upload,
+} from 'lucide-react';
+import {
+  getCategorySections,
+  getEffectiveSectionId,
+  storageService,
+  validateImportedState,
+} from '../services/storage';
+import {
+  CATEGORY_LABELS,
+  SWATCH_HEX_MAP,
+  type CategorySection,
+  type HiggsWatchState,
+  type IconKey,
+  type MainCategory,
+  type QuickStatusSlot,
+  type SwatchKey,
+  type ThemePreference,
+  type UserPreferences,
+} from '../types/media';
+import {
+  SectionIcon,
+  VisualColorSwatchPicker,
+  VisualIconPicker,
+} from './AppleIcons';
+import { ConfirmDialog } from './ConfirmDialog';
+import { SegmentedControl } from './SegmentedControl';
+
+const LAST_EXPORTED_KEY = 'higgswatch_last_exported_at';
+
+export type SettingsTab = 'overview' | 'sections' | 'subcategories' | 'data';
+
+interface SettingsViewProps {
+  state: HiggsWatchState;
+  themePreference: ThemePreference;
+  userPrefs: UserPreferences;
+  initialTab?: SettingsTab;
+  initialCategory?: MainCategory;
+  onChangeTheme: (pref: ThemePreference) => void;
+  onChangeUserPrefs: (patch: Partial<UserPreferences>) => void;
+  onNavigateCategory: (category: MainCategory) => void;
+  onCreateSection: (
+    category: MainCategory,
+    input: {
+      name: string;
+      icon: IconKey;
+      color: SwatchKey;
+      isRewatchColumn: boolean;
+    }
+  ) => void;
+  onUpdateSection: (
+    sectionId: string,
+    patch: {
+      name: string;
+      icon: IconKey;
+      color: SwatchKey;
+      isRewatchColumn: boolean;
+    }
+  ) => void;
+  onReorderSections: (category: MainCategory, orderedIds: string[]) => void;
+  onDeleteSection: (sectionId: string, reassignTargetSectionId: string) => void;
+  onAddSubcategory: (category: MainCategory, name: string) => void;
+  onRenameSubcategory: (
+    category: MainCategory,
+    oldName: string,
+    newName: string
+  ) => void;
+  onDeleteSubcategory: (
+    category: MainCategory,
+    name: string,
+    reassignTo: string
+  ) => void;
+  onImportState: (nextState: HiggsWatchState) => void;
+  onResetSeed: () => void;
+}
+
+const SETTINGS_TABS: ReadonlyArray<{
+  key: SettingsTab;
+  label: string;
+  icon: React.ReactNode;
+}> = [
+  {
+    key: 'overview',
+    label: 'Overview & Appearance',
+    icon: <Palette className="h-3.5 w-3.5" />,
+  },
+  {
+    key: 'sections',
+    label: 'Sections & Columns',
+    icon: <Columns3 className="h-3.5 w-3.5" />,
+  },
+  {
+    key: 'subcategories',
+    label: 'Subcategories',
+    icon: <Tags className="h-3.5 w-3.5" />,
+  },
+  {
+    key: 'data',
+    label: 'Data & Backup',
+    icon: <Database className="h-3.5 w-3.5" />,
+  },
+];
+
+/**
+ * Interactive miniature desktop preview card for Authentic macOS Appearance Picker
+ */
+function AppearancePreviewCard({
+  mode,
+  label,
+  selected,
+  onSelect,
+}: {
+  mode: ThemePreference;
+  label: string;
+  selected: boolean;
+  onSelect: () => void;
+}) {
+  const renderMiniDesktop = (isDark: boolean) => (
+    <div
+      className="flex h-full w-full overflow-hidden"
+      style={{ backgroundColor: isDark ? '#000000' : '#FFFFFF' }}
+    >
+      {/* Mini Sidebar */}
+      <div
+        className="flex w-[26%] flex-col gap-1.5 p-2"
+        style={{
+          backgroundColor: isDark ? '#161618' : '#F2F2F7',
+          borderRight: isDark
+            ? '1px solid rgba(255,255,255,0.08)'
+            : '1px solid rgba(0,0,0,0.08)',
+        }}
+      >
+        <div
+          className="h-2 w-8 rounded-full"
+          style={{ backgroundColor: isDark ? 'rgba(255,255,255,0.45)' : 'rgba(0,0,0,0.28)' }}
+        />
+        <div
+          className="mt-1 h-2.5 w-full rounded-[4px]"
+          style={{
+            backgroundColor: isDark
+              ? 'rgba(255,255,255,0.16)'
+              : 'rgba(0,0,0,0.10)',
+          }}
+        />
+        <div
+          className="h-2 w-4/5 rounded-[3px]"
+          style={{ backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)' }}
+        />
+        <div
+          className="h-2 w-3/4 rounded-[3px]"
+          style={{ backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)' }}
+        />
+      </div>
+
+      {/* Mini Main Canvas */}
+      <div className="flex flex-1 flex-col gap-2 p-2">
+        {/* Mini Hero */}
+        <div
+          className="relative h-[46%] w-full overflow-hidden rounded-[6px]"
+          style={{
+            background: isDark
+              ? 'linear-gradient(135deg, #2C2C2E 0%, #1C1C1E 60%, #09090B 100%)'
+              : 'linear-gradient(135deg, #48484A 0%, #2C2C2E 65%, #1C1C1E 100%)',
+          }}
+        >
+          <div className="absolute bottom-1.5 left-2 space-y-1">
+            <div className="h-1.5 w-10 rounded-full bg-white/85" />
+            <div className="h-1 w-6 rounded-full bg-white/45" />
+          </div>
+        </div>
+        {/* Mini Shelf Row */}
+        <div className="grid flex-1 grid-cols-3 gap-1.5">
+          {[0, 1, 2].map((i) => (
+            <div
+              key={i}
+              className="rounded-[4px]"
+              style={{
+                backgroundColor: isDark ? '#1C1C1E' : '#E8E8ED',
+                border: isDark
+                  ? '1px solid rgba(255,255,255,0.08)'
+                  : '1px solid rgba(0,0,0,0.06)',
+              }}
+            />
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={selected}
+      data-testid={`theme-card-${mode}`}
+      onClick={onSelect}
+      className="group flex flex-col items-center gap-2 text-center cursor-pointer focus-visible:rounded-[14px]"
+    >
+      <div
+        className="relative aspect-[16/10] w-full overflow-hidden rounded-[12px] transition-all duration-200"
+        style={{
+          boxShadow: selected
+            ? '0 0 0 2.5px var(--cta-primary-bg), 0 8px 24px rgba(0, 0, 0, 0.22)'
+            : '0 0 0 1px var(--hairline-strong)',
+        }}
+      >
+        {mode === 'dark' && renderMiniDesktop(true)}
+        {mode === 'light' && renderMiniDesktop(false)}
+        {mode === 'auto' && (
+          <div className="relative h-full w-full">
+            <div className="absolute inset-0">{renderMiniDesktop(false)}</div>
+            <div
+              className="absolute inset-0"
+              style={{ clipPath: 'polygon(50% 0, 100% 0, 100% 100%, 50% 100%)' }}
+            >
+              {renderMiniDesktop(true)}
+            </div>
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 left-1/2 w-[1px] -translate-x-1/2 bg-white/40"
+            />
+          </div>
+        )}
+      </div>
+      <span
+        className={`text-[13px] transition-colors ${
+          selected ? 'font-semibold' : 'font-medium'
+        }`}
+        style={{ color: selected ? 'var(--label)' : 'var(--label-2)' }}
+      >
+        {label}
+      </span>
+    </button>
+  );
+}
+
+/**
+ * Full macOS / iPadOS System Settings Split-Pane Workspace
+ */
+export function SettingsView({
+  state,
+  themePreference,
+  userPrefs,
+  initialTab = 'overview',
+  initialCategory = 'anime',
+  onChangeTheme,
+  onChangeUserPrefs,
+  onNavigateCategory,
+  onCreateSection,
+  onUpdateSection,
+  onReorderSections,
+  onDeleteSection,
+  onAddSubcategory,
+  onRenameSubcategory,
+  onDeleteSubcategory,
+  onImportState,
+  onResetSeed,
+}: SettingsViewProps) {
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
+  const [secCategory, setSecCategory] = useState<MainCategory>(initialCategory);
+  const [subCategory, setSubCategory] = useState<MainCategory>(initialCategory);
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
+
+  // Embedded Section Manager State
+  const [editingSecId, setEditingSecId] = useState<string | null>(null);
+  const [secNameDraft, setSecNameDraft] = useState('');
+  const [secIconDraft, setSecIconDraft] = useState<IconKey>('sparkles');
+  const [secColorDraft, setSecColorDraft] = useState<SwatchKey>('blue');
+  const [secRewatchDraft, setSecRewatchDraft] = useState(false);
+  const [secError, setSecError] = useState<string | null>(null);
+  const [draggingSecId, setDraggingSecId] = useState<string | null>(null);
+  const [dragOverSecId, setDragOverSecId] = useState<string | null>(null);
+  const [deletingSec, setDeletingSec] = useState<CategorySection | null>(null);
+  const [reassignSecId, setReassignSecId] = useState('');
+
+  // Subcategories State
+  const [newSubDraft, setNewSubDraft] = useState('');
+  const [subError, setSubError] = useState<string | null>(null);
+  const [renamingSub, setRenamingSub] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [deletingSub, setDeletingSub] = useState<string | null>(null);
+  const [reassignSub, setReassignSub] = useState('');
+
+  // Data & Backup State
+  const [lastExportedAt, setLastExportedAt] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem(LAST_EXPORTED_KEY);
+    } catch {
+      return null;
+    }
+  });
+  const [isDragOverFile, setIsDragOverFile] = useState(false);
+  const [pendingImport, setPendingImport] = useState<HiggsWatchState | null>(
+    null
+  );
+  const [pendingFileName, setPendingFileName] = useState<string>('');
+  const [importError, setImportError] = useState<string | null>(null);
+  const [confirmReset, setConfirmReset] = useState(false);
+
+  // Derived stats
+  const libraryStats = useMemo(() => {
+    const anime = state.entries.filter((e) => e.category === 'anime').length;
+    const manga = state.entries.filter((e) => e.category === 'manga').length;
+    const movie = state.entries.filter((e) => e.category === 'movie').length;
+    const partsCount = state.entries.reduce((acc, e) => acc + e.parts.length, 0);
+    const labelSet = new Set<string>();
+    for (const e of state.entries) {
+      for (const l of e.labels) labelSet.add(l);
+    }
+    const totalSubcategories =
+      (state.subcategories.anime?.length ?? 0) +
+      (state.subcategories.manga?.length ?? 0) +
+      (state.subcategories.movie?.length ?? 0);
+    return {
+      anime,
+      manga,
+      movie,
+      partsCount,
+      uniqueLabels: labelSet.size,
+      totalSubcategories,
+    };
+  }, [state]);
+
+  const catSections = useMemo(
+    () => getCategorySections(state, secCategory),
+    [state, secCategory]
+  );
+
+  const sectionCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const entry of state.entries) {
+      if (entry.category !== secCategory) continue;
+      const eff = getEffectiveSectionId(entry, catSections);
+      map.set(eff, (map.get(eff) ?? 0) + 1);
+    }
+    return map;
+  }, [state.entries, secCategory, catSections]);
+
+  const subcategories = state.subcategories[subCategory] ?? [];
+
+  // Section Editor Helpers
+  const startCreateSection = () => {
+    setEditingSecId(null);
+    setSecNameDraft('');
+    setSecIconDraft('sparkles');
+    setSecColorDraft('blue');
+    setSecRewatchDraft(false);
+    setSecError(null);
+  };
+
+  const startEditSection = (sec: CategorySection) => {
+    setEditingSecId(sec.id);
+    setSecNameDraft(sec.name);
+    setSecIconDraft(sec.icon);
+    setSecColorDraft(sec.color);
+    setSecRewatchDraft(Boolean(sec.isRewatchColumn));
+    setSecError(null);
+  };
+
+  const handleSaveSection = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = secNameDraft.trim();
+    if (!cleaned) {
+      setSecError('Section name is required.');
+      return;
+    }
+    const duplicate = catSections.some(
+      (s) =>
+        s.id !== editingSecId && s.name.toLowerCase() === cleaned.toLowerCase()
+    );
+    if (duplicate) {
+      setSecError('A section with this name already exists in this category.');
+      return;
+    }
+
+    if (editingSecId) {
+      onUpdateSection(editingSecId, {
+        name: cleaned,
+        icon: secIconDraft,
+        color: secColorDraft,
+        isRewatchColumn: secRewatchDraft,
+      });
+    } else {
+      onCreateSection(secCategory, {
+        name: cleaned,
+        icon: secIconDraft,
+        color: secColorDraft,
+        isRewatchColumn: secRewatchDraft,
+      });
+    }
+    startCreateSection();
+  };
+
+  const handleDropReorderSection = (targetId: string) => {
+    if (!draggingSecId || draggingSecId === targetId) {
+      setDraggingSecId(null);
+      setDragOverSecId(null);
+      return;
+    }
+    const ids = catSections.map((s) => s.id);
+    const fromIdx = ids.indexOf(draggingSecId);
+    const toIdx = ids.indexOf(targetId);
+    if (fromIdx !== -1 && toIdx !== -1) {
+      ids.splice(fromIdx, 1);
+      ids.splice(toIdx, 0, draggingSecId);
+      onReorderSections(secCategory, ids);
+    }
+    setDraggingSecId(null);
+    setDragOverSecId(null);
+  };
+
+  const openDeleteSectionDialog = (sec: CategorySection) => {
+    const others = catSections.filter((s) => s.id !== sec.id);
+    if (others.length === 0) return;
+    setReassignSecId(others[0].id);
+    setDeletingSec(sec);
+  };
+
+  // Subcategory Helpers
+  const handleAddSubSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = newSubDraft.trim();
+    if (!cleaned) return;
+    if (subcategories.some((s) => s.toLowerCase() === cleaned.toLowerCase())) {
+      setSubError('Subcategory already exists.');
+      return;
+    }
+    onAddSubcategory(subCategory, cleaned);
+    setNewSubDraft('');
+    setSubError(null);
+  };
+
+  const handleRenameSubSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!renamingSub) return;
+    const cleaned = renameDraft.trim();
+    if (!cleaned) return;
+    if (
+      cleaned.toLowerCase() !== renamingSub.toLowerCase() &&
+      subcategories.some((s) => s.toLowerCase() === cleaned.toLowerCase())
+    ) {
+      setSubError('Another subcategory already uses that name.');
+      return;
+    }
+    onRenameSubcategory(subCategory, renamingSub, cleaned);
+    setRenamingSub(null);
+    setRenameDraft('');
+    setSubError(null);
+  };
+
+  const openDeleteSub = (sub: string) => {
+    const others = subcategories.filter((s) => s !== sub);
+    if (others.length === 0) return;
+    setReassignSub(others[0]);
+    setDeletingSub(sub);
+  };
+
+  // Backup Export / Import Helpers
+  const handleExportJson = () => {
+    const json = storageService.exportJson(state);
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `higgswatch-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+
+    const stamp = new Date().toISOString();
+    setLastExportedAt(stamp);
+    try {
+      localStorage.setItem(LAST_EXPORTED_KEY, stamp);
+    } catch {
+      // ignore
+    }
+  };
+
+  const processBackupFile = (file: File) => {
+    setImportError(null);
+    setPendingImport(null);
+    setPendingFileName(file.name);
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result ?? ''));
+        const validated = validateImportedState(parsed);
+        setPendingImport(validated);
+      } catch (err) {
+        setImportError(
+          err instanceof Error ? err.message : 'Invalid JSON backup file.'
+        );
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (file) processBackupFile(file);
+  };
+
+  const handleFileDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragOverFile(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) processBackupFile(file);
+  };
+
+  const pendingSubCount = pendingImport
+    ? (pendingImport.subcategories.anime?.length ?? 0) +
+      (pendingImport.subcategories.manga?.length ?? 0) +
+      (pendingImport.subcategories.movie?.length ?? 0)
+    : 0;
+
+  return (
+    <div
+      data-testid="settings-view"
+      className="flex min-h-[calc(100vh-56px)] w-full flex-1 flex-col md:flex-row"
+    >
+      {/* Left macOS System Settings Sidebar (w-[240px] shrink-0) */}
+      <aside
+        aria-label="Settings sections"
+        data-testid="settings-sidebar"
+        className="w-full shrink-0 px-4 py-5 md:w-[240px] md:px-3.5 md:py-7"
+        style={{
+          borderRight: '1px solid var(--hairline)',
+          borderBottom: '1px solid var(--hairline)',
+        }}
+      >
+        <nav className="flex gap-1 overflow-x-auto md:flex-col md:space-y-1">
+          {SETTINGS_TABS.map((tab) => {
+            const active = activeTab === tab.key;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                data-testid={`settings-tab-${tab.key}`}
+                aria-current={active ? 'page' : undefined}
+                onClick={() => setActiveTab(tab.key)}
+                className={`flex shrink-0 items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left text-[13.5px] transition-colors cursor-pointer md:w-full ${
+                  active ? '' : 'tv-nav-item'
+                }`}
+                style={{
+                  backgroundColor: active
+                    ? 'var(--sidebar-active-bg)'
+                    : 'transparent',
+                  color: active ? 'var(--label)' : 'var(--label-2)',
+                  fontWeight: active ? 600 : 500,
+                }}
+              >
+                <span
+                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px]"
+                  style={{
+                    backgroundColor: active
+                      ? 'var(--cta-primary-bg)'
+                      : 'var(--surface-2)',
+                    color: active ? 'var(--cta-primary-fg)' : 'var(--label-2)',
+                  }}
+                >
+                  {tab.icon}
+                </span>
+                <span className="truncate whitespace-nowrap">{tab.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+      </aside>
+
+      {/* Right Settings Detail Pane (flex-1 p-8 lg:p-10, full-width max-w-6xl) */}
+      <div
+        data-testid="settings-detail-pane"
+        className="min-w-0 flex-1 p-6 sm:p-8 lg:p-10"
+      >
+        <div className="w-full max-w-6xl space-y-8">
+          {/* ========================================================== */}
+          {/* TAB 1: OVERVIEW & APPEARANCE                               */}
+          {/* ========================================================== */}
+          {activeTab === 'overview' && (
+            <div data-testid="settings-panel-overview" className="space-y-8">
+              <div>
+                <h2
+                  className="font-display text-[24px] font-bold tracking-tight"
+                  style={{ color: 'var(--label)' }}
+                >
+                  Overview & Appearance
+                </h2>
+                <p
+                  className="mt-1 text-[13.5px]"
+                  style={{ color: 'var(--label-2)' }}
+                >
+                  Customize your HiggsWatch appearance, browsing defaults, and inspect your library at a glance.
+                </p>
+              </div>
+
+              {/* 1. Library Overview Strip: 4 macOS Metric Tiles */}
+              <section aria-label="Library overview" className="space-y-2.5">
+                <h3
+                  className="px-1 text-[11.5px] font-semibold uppercase tracking-[0.06em]"
+                  style={{ color: 'var(--label-2)' }}
+                >
+                  Library Overview
+                </h3>
+                <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-4">
+                  {(
+                    [
+                      {
+                        label: 'Anime',
+                        value: libraryStats.anime,
+                        sub: 'Jump to Anime',
+                        icon: <Tv className="h-4 w-4" />,
+                        onClick: () => onNavigateCategory('anime'),
+                      },
+                      {
+                        label: 'Manga',
+                        value: libraryStats.manga,
+                        sub: 'Jump to Manga',
+                        icon: <BookOpen className="h-4 w-4" />,
+                        onClick: () => onNavigateCategory('manga'),
+                      },
+                      {
+                        label: 'Movies',
+                        value: libraryStats.movie,
+                        sub: 'Jump to Movies',
+                        icon: <Film className="h-4 w-4" />,
+                        onClick: () => onNavigateCategory('movie'),
+                      },
+                    ] as const
+                  ).map((tile) => (
+                    <button
+                      key={tile.label}
+                      type="button"
+                      onClick={tile.onClick}
+                      className="tv-grouped-list group flex flex-col justify-between p-4 text-left transition-transform duration-150 hover:-translate-y-0.5 cursor-pointer"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span
+                          className="flex h-8 w-8 items-center justify-center rounded-[9px]"
+                          style={{
+                            backgroundColor: 'var(--surface-2)',
+                            color: 'var(--label)',
+                          }}
+                        >
+                          {tile.icon}
+                        </span>
+                        <ChevronRight
+                          className="h-4 w-4 opacity-50 transition-transform group-hover:translate-x-0.5"
+                          style={{ color: 'var(--label-3)' }}
+                        />
+                      </div>
+                      <div className="mt-3">
+                        <p
+                          className="font-display tabular-nums text-[26px] leading-none font-bold"
+                          style={{ color: 'var(--label)' }}
+                        >
+                          {tile.value}
+                        </p>
+                        <p
+                          className="mt-1 text-[12.5px] font-medium"
+                          style={{ color: 'var(--label-2)' }}
+                        >
+                          {tile.label}
+                        </p>
+                      </div>
+                    </button>
+                  ))}
+
+                  <div className="tv-grouped-list flex flex-col justify-between p-4">
+                    <span
+                      className="flex h-8 w-8 items-center justify-center rounded-[9px]"
+                      style={{
+                        backgroundColor: 'var(--surface-2)',
+                        color: 'var(--label)',
+                      }}
+                    >
+                      <Layers className="h-4 w-4" />
+                    </span>
+                    <div className="mt-3">
+                      <p
+                        className="font-display tabular-nums text-[26px] leading-none font-bold"
+                        style={{ color: 'var(--label)' }}
+                      >
+                        {libraryStats.partsCount}
+                      </p>
+                      <p
+                        className="mt-1 text-[12.5px] font-medium"
+                        style={{ color: 'var(--label-2)' }}
+                      >
+                        Parts · {libraryStats.uniqueLabels} Labels
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              {/* 2. Authentic macOS Visual Appearance Picker (3 Interactive Desktop Previews) */}
+              <section aria-label="Appearance" className="space-y-2.5">
+                <h3
+                  className="px-1 text-[11.5px] font-semibold uppercase tracking-[0.06em]"
+                  style={{ color: 'var(--label-2)' }}
+                >
+                  Appearance
+                </h3>
+                <div className="tv-grouped-list p-5">
+                  <div
+                    role="radiogroup"
+                    aria-label="Theme appearance"
+                    className="grid grid-cols-1 gap-5 sm:grid-cols-3"
+                  >
+                    <AppearancePreviewCard
+                      mode="dark"
+                      label="Dark"
+                      selected={themePreference === 'dark'}
+                      onSelect={() => onChangeTheme('dark')}
+                    />
+                    <AppearancePreviewCard
+                      mode="light"
+                      label="Light"
+                      selected={themePreference === 'light'}
+                      onSelect={() => onChangeTheme('light')}
+                    />
+                    <AppearancePreviewCard
+                      mode="auto"
+                      label="System"
+                      selected={themePreference === 'auto'}
+                      onSelect={() => onChangeTheme('auto')}
+                    />
+                  </div>
+                </div>
+              </section>
+
+              {/* 3. Home & Browsing Preferences */}
+              <section
+                aria-label="Home and browsing preferences"
+                className="space-y-2.5"
+              >
+                <h3
+                  className="px-1 text-[11.5px] font-semibold uppercase tracking-[0.06em]"
+                  style={{ color: 'var(--label-2)' }}
+                >
+                  Home & Browsing Preferences
+                </h3>
+                <div className="tv-grouped-list">
+                  <div className="tv-grouped-row flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+                    <div>
+                      <p
+                        className="text-[14px] font-semibold"
+                        style={{ color: 'var(--label)' }}
+                      >
+                        Default Home Quick Filter
+                      </p>
+                      <p
+                        className="text-[12.5px]"
+                        style={{ color: 'var(--label-2)' }}
+                      >
+                        Choose which status rail appears first when opening Home.
+                      </p>
+                    </div>
+                    <SegmentedControl<QuickStatusSlot>
+                      ariaLabel="Default Home Quick Filter"
+                      size="sm"
+                      value={userPrefs.defaultHomeQuickSlot}
+                      onChange={(val) =>
+                        onChangeUserPrefs({ defaultHomeQuickSlot: val })
+                      }
+                      options={[
+                        { value: 'watching', label: 'Watching' },
+                        { value: 'to_watch', label: 'To Watch' },
+                        { value: 'rewatch', label: 'ReWatch' },
+                      ]}
+                    />
+                  </div>
+
+                  <div className="tv-grouped-row flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+                    <div>
+                      <p
+                        className="text-[14px] font-semibold"
+                        style={{ color: 'var(--label)' }}
+                      >
+                        Default Category Filter Rail
+                      </p>
+                      <p
+                        className="text-[12.5px]"
+                        style={{ color: 'var(--label-2)' }}
+                      >
+                        Start Anime, Manga, and Movies with the right filter rail collapsed or expanded.
+                      </p>
+                    </div>
+                    <SegmentedControl<'collapsed' | 'expanded'>
+                      ariaLabel="Default Category Filter Rail state"
+                      size="sm"
+                      value={
+                        userPrefs.defaultCategoryFilterRailOpen
+                          ? 'expanded'
+                          : 'collapsed'
+                      }
+                      onChange={(val) =>
+                        onChangeUserPrefs({
+                          defaultCategoryFilterRailOpen: val === 'expanded',
+                        })
+                      }
+                      options={[
+                        { value: 'collapsed', label: 'Collapsed' },
+                        { value: 'expanded', label: 'Expanded' },
+                      ]}
+                    />
+                  </div>
+                </div>
+              </section>
+            </div>
+          )}
+
+          {/* ========================================================== */}
+          {/* TAB 2: SECTIONS & COLUMNS (EMBEDDED 2-COLUMN WORKSPACE)    */}
+          {/* ========================================================== */}
+          {activeTab === 'sections' && (
+            <div data-testid="settings-panel-sections" className="space-y-6">
+              <div className="flex flex-wrap items-end justify-between gap-4">
+                <div>
+                  <h2
+                    className="font-display text-[24px] font-bold tracking-tight"
+                    style={{ color: 'var(--label)' }}
+                  >
+                    Sections & Columns
+                  </h2>
+                  <p
+                    className="mt-1 text-[13.5px]"
+                    style={{ color: 'var(--label-2)' }}
+                  >
+                    Drag to reorder, rename, customize icons and swatches, or add custom sections per category.
+                  </p>
+                </div>
+
+                <SegmentedControl<MainCategory>
+                  ariaLabel="Select category sections"
+                  size="sm"
+                  value={secCategory}
+                  onChange={(cat) => {
+                    setSecCategory(cat);
+                    startCreateSection();
+                  }}
+                  options={[
+                    { value: 'anime', label: 'Anime' },
+                    { value: 'manga', label: 'Manga' },
+                    { value: 'movie', label: 'Movies' },
+                  ]}
+                />
+              </div>
+
+              {/* Embedded 2-Column Workspace: Left (~55%) Reorderable List | Right (~45%) Live Editor */}
+              <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
+                {/* Left Column: Drag-to-Reorder Section List */}
+                <div className="space-y-3 xl:col-span-7">
+                  <div className="flex items-center justify-between px-1">
+                    <span
+                      className="text-[11.5px] font-semibold uppercase tracking-[0.06em]"
+                      style={{ color: 'var(--label-2)' }}
+                    >
+                      {CATEGORY_LABELS[secCategory].plural} Sections (
+                      {catSections.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={startCreateSection}
+                      className="inline-flex items-center gap-1 text-[12.5px] font-semibold cursor-pointer transition-opacity hover:opacity-75"
+                      style={{ color: 'var(--label)' }}
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>New Section</span>
+                    </button>
+                  </div>
+
+                  <div className="tv-grouped-list">
+                    {catSections.map((sec) => {
+                      const count = sectionCounts.get(sec.id) ?? 0;
+                      const isEditing = editingSecId === sec.id;
+                      const isDragOver = dragOverSecId === sec.id;
+
+                      return (
+                        <div
+                          key={sec.id}
+                          draggable
+                          onDragStart={() => setDraggingSecId(sec.id)}
+                          onDragEnd={() => {
+                            setDraggingSecId(null);
+                            setDragOverSecId(null);
+                          }}
+                          onDragOver={(e) => {
+                            e.preventDefault();
+                            setDragOverSecId(sec.id);
+                          }}
+                          onDrop={() => handleDropReorderSection(sec.id)}
+                          className="tv-grouped-row flex items-center justify-between gap-3 px-4 py-3 transition-colors"
+                          style={{
+                            backgroundColor: isDragOver
+                              ? 'var(--active-pill-bg)'
+                              : isEditing
+                              ? 'var(--sidebar-active-bg)'
+                              : undefined,
+                          }}
+                        >
+                          <div className="flex min-w-0 items-center gap-3">
+                            <GripVertical
+                              aria-hidden="true"
+                              className="h-4 w-4 shrink-0 cursor-grab opacity-45"
+                              style={{ color: 'var(--label-2)' }}
+                            />
+                            <span
+                              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px]"
+                              style={{
+                                backgroundColor: `${SWATCH_HEX_MAP[sec.color]}20`,
+                                color: SWATCH_HEX_MAP[sec.color],
+                              }}
+                            >
+                              <SectionIcon
+                                icon={sec.icon}
+                                className="h-4 w-4"
+                              />
+                            </span>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <span
+                                  className="h-2 w-2 shrink-0 rounded-full"
+                                  style={{
+                                    backgroundColor: SWATCH_HEX_MAP[sec.color],
+                                  }}
+                                />
+                                <p
+                                  className="truncate text-[14px] font-semibold"
+                                  style={{ color: 'var(--label)' }}
+                                >
+                                  {sec.name}
+                                </p>
+                                {sec.isRewatchColumn && (
+                                  <span className="tv-capsule rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.04em]">
+                                    {CATEGORY_LABELS[secCategory].quickRewatch}
+                                  </span>
+                                )}
+                              </div>
+                              <p
+                                className="tabular-nums text-[12px]"
+                                style={{ color: 'var(--label-3)' }}
+                              >
+                                {count} {count === 1 ? 'entry' : 'entries'}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex shrink-0 items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => startEditSection(sec)}
+                              aria-label={`Edit ${sec.name}`}
+                              className="tv-nav-item flex h-8 w-8 items-center justify-center rounded-full cursor-pointer"
+                              style={{ color: 'var(--label-2)' }}
+                            >
+                              <Edit3 className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={catSections.length <= 1}
+                              onClick={() => openDeleteSectionDialog(sec)}
+                              aria-label={`Delete ${sec.name}`}
+                              className="tv-nav-item flex h-8 w-8 items-center justify-center rounded-full cursor-pointer disabled:opacity-25 disabled:cursor-default"
+                              style={{
+                                color:
+                                  catSections.length > 1
+                                    ? 'var(--red)'
+                                    : undefined,
+                              }}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Right Column: Live Create / Edit Section Card */}
+                <form
+                  onSubmit={handleSaveSection}
+                  data-testid="settings-section-editor"
+                  className="tv-grouped-list h-fit space-y-5 p-5 xl:col-span-5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <h3
+                      className="font-display text-[16px] font-bold"
+                      style={{ color: 'var(--label)' }}
+                    >
+                      {editingSecId ? 'Edit Section' : 'Create Section'}
+                    </h3>
+                    {/* Live Pill Preview */}
+                    <span
+                      className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12px] font-semibold"
+                      style={{
+                        backgroundColor: `${SWATCH_HEX_MAP[secColorDraft]}1F`,
+                        color: 'var(--label)',
+                        border: `1px solid ${SWATCH_HEX_MAP[secColorDraft]}55`,
+                      }}
+                    >
+                      <span style={{ color: SWATCH_HEX_MAP[secColorDraft] }}>
+                        <SectionIcon
+                          icon={secIconDraft}
+                          className="h-3.5 w-3.5"
+                        />
+                      </span>
+                      <span className="max-w-[110px] truncate">
+                        {secNameDraft.trim() || 'Preview'}
+                      </span>
+                    </span>
+                  </div>
+
+                  {secError && (
+                    <p
+                      role="alert"
+                      className="rounded-[10px] px-3 py-2 text-[12.5px] font-medium"
+                      style={{
+                        backgroundColor: 'rgba(255, 69, 58, 0.14)',
+                        color: 'var(--red)',
+                      }}
+                    >
+                      {secError}
+                    </p>
+                  )}
+
+                  {/* Section Name */}
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="settings-sec-name"
+                      className="block text-[12px] font-semibold"
+                      style={{ color: 'var(--label-2)' }}
+                    >
+                      Section Name
+                    </label>
+                    <input
+                      id="settings-sec-name"
+                      type="text"
+                      value={secNameDraft}
+                      onChange={(e) => {
+                        setSecNameDraft(e.target.value);
+                        if (secError) setSecError(null);
+                      }}
+                      placeholder="e.g. Seasonal Favorites"
+                      className="h-10 w-full rounded-[10px] px-3 text-[13.5px] focus:outline-none"
+                      style={{
+                        backgroundColor: 'var(--surface-2)',
+                        color: 'var(--label)',
+                        border: '1px solid var(--hairline)',
+                      }}
+                    />
+                  </div>
+
+                  {/* Visual Icon Grid */}
+                  <div className="space-y-2">
+                    <span
+                      className="block text-[12px] font-semibold"
+                      style={{ color: 'var(--label-2)' }}
+                    >
+                      Icon
+                    </span>
+                    <VisualIconPicker
+                      value={secIconDraft}
+                      onChange={setSecIconDraft}
+                    />
+                  </div>
+
+                  {/* Visual Apple Color Swatches (No Hex Input) */}
+                  <div className="space-y-2">
+                    <span
+                      className="block text-[12px] font-semibold"
+                      style={{ color: 'var(--label-2)' }}
+                    >
+                      Color
+                    </span>
+                    <VisualColorSwatchPicker
+                      value={secColorDraft}
+                      onChange={setSecColorDraft}
+                    />
+                  </div>
+
+                  {/* Exclusive ReWatch/ReRead Column Toggle */}
+                  <label className="flex items-center justify-between gap-3 pt-1 cursor-pointer">
+                    <span
+                      className="text-[12.5px] font-medium"
+                      style={{ color: 'var(--label-2)' }}
+                    >
+                      Designate as {CATEGORY_LABELS[secCategory].quickRewatch}{' '}
+                      column
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={secRewatchDraft}
+                      onChange={(e) => setSecRewatchDraft(e.target.checked)}
+                      className="h-4 w-4 accent-[#1D1D1F] dark:accent-white cursor-pointer"
+                    />
+                  </label>
+
+                  {/* Save / Cancel */}
+                  <div className="flex items-center justify-end gap-2 pt-1">
+                    {editingSecId && (
+                      <button
+                        type="button"
+                        onClick={startCreateSection}
+                        className="tv-btn-glass h-9 rounded-full px-4 text-[13px] font-semibold cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    )}
+                    <button
+                      type="submit"
+                      className="tv-btn-primary h-9 rounded-full px-5 text-[13px] font-semibold cursor-pointer"
+                    >
+                      {editingSecId ? 'Save Section' : 'Create Section'}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
+
+          {/* ========================================================== */}
+          {/* TAB 3: SUBCATEGORIES                                       */}
+          {/* ========================================================== */}
+          {activeTab === 'subcategories' && (
+            <div
+              data-testid="settings-panel-subcategories"
+              className="space-y-6"
+            >
+              <div className="flex flex-wrap items-end justify-between gap-4">
+                <div>
+                  <h2
+                    className="font-display text-[24px] font-bold tracking-tight"
+                    style={{ color: 'var(--label)' }}
+                  >
+                    Subcategories
+                  </h2>
+                  <p
+                    className="mt-1 text-[13.5px]"
+                    style={{ color: 'var(--label-2)' }}
+                  >
+                    Organize formats and languages within Anime, Manga, and Movies.
+                  </p>
+                </div>
+
+                <SegmentedControl<MainCategory>
+                  ariaLabel="Select category subcategories"
+                  size="sm"
+                  value={subCategory}
+                  onChange={(cat) => {
+                    setSubCategory(cat);
+                    setRenamingSub(null);
+                    setSubError(null);
+                  }}
+                  options={[
+                    { value: 'anime', label: 'Anime' },
+                    { value: 'manga', label: 'Manga' },
+                    { value: 'movie', label: 'Movies' },
+                  ]}
+                />
+              </div>
+
+              {subError && (
+                <p
+                  role="alert"
+                  className="rounded-[12px] px-4 py-2.5 text-[13px] font-medium"
+                  style={{
+                    backgroundColor: 'rgba(255, 69, 58, 0.14)',
+                    color: 'var(--red)',
+                  }}
+                >
+                  {subError}
+                </p>
+              )}
+
+              <div className="tv-grouped-list">
+                {subcategories.map((sub) => {
+                  const count = state.entries.filter(
+                    (e) => e.category === subCategory && e.subcategory === sub
+                  ).length;
+
+                  if (renamingSub === sub) {
+                    return (
+                      <form
+                        key={sub}
+                        onSubmit={handleRenameSubSubmit}
+                        className="tv-grouped-row flex items-center gap-2 px-5 py-3"
+                      >
+                        <input
+                          type="text"
+                          autoFocus
+                          value={renameDraft}
+                          onChange={(e) => setRenameDraft(e.target.value)}
+                          className="h-8 flex-1 bg-transparent text-[14px] focus:outline-none"
+                          style={{ color: 'var(--label)' }}
+                        />
+                        <button
+                          type="submit"
+                          className="tv-btn-primary h-8 rounded-full px-3.5 text-[12px] font-semibold cursor-pointer"
+                        >
+                          Save
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setRenamingSub(null)}
+                          className="tv-btn-glass h-8 rounded-full px-3.5 text-[12px] cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </form>
+                    );
+                  }
+
+                  return (
+                    <div
+                      key={sub}
+                      className="tv-grouped-row flex items-center justify-between gap-3 px-5 py-3.5"
+                    >
+                      <div className="flex items-center gap-3">
+                        <span
+                          className="text-[14.5px] font-medium"
+                          style={{ color: 'var(--label)' }}
+                        >
+                          {sub}
+                        </span>
+                        <span
+                          className="tabular-nums text-[12.5px]"
+                          style={{ color: 'var(--label-3)' }}
+                        >
+                          {count} {count === 1 ? 'entry' : 'entries'}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRenamingSub(sub);
+                            setRenameDraft(sub);
+                            setSubError(null);
+                          }}
+                          aria-label={`Rename ${sub}`}
+                          className="tv-nav-item flex h-8 w-8 items-center justify-center rounded-full cursor-pointer"
+                          style={{ color: 'var(--label-2)' }}
+                        >
+                          <Edit3 className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={subcategories.length <= 1}
+                          onClick={() => openDeleteSub(sub)}
+                          aria-label={`Delete ${sub}`}
+                          className="tv-nav-item flex h-8 w-8 items-center justify-center rounded-full cursor-pointer disabled:opacity-25 disabled:cursor-default"
+                          style={{
+                            color:
+                              subcategories.length > 1
+                                ? 'var(--red)'
+                                : undefined,
+                          }}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {/* Embedded + Add Subcategory Row */}
+                <form
+                  onSubmit={handleAddSubSubmit}
+                  className="tv-grouped-row flex items-center gap-3 px-5 py-3"
+                >
+                  <Plus
+                    className="h-4 w-4 shrink-0"
+                    style={{ color: 'var(--label-2)' }}
+                  />
+                  <input
+                    type="text"
+                    value={newSubDraft}
+                    onChange={(e) => {
+                      setNewSubDraft(e.target.value);
+                      if (subError) setSubError(null);
+                    }}
+                    placeholder={`Add ${CATEGORY_LABELS[subCategory].name} subcategory…`}
+                    className="h-8 flex-1 bg-transparent text-[14px] focus:outline-none"
+                    style={{ color: 'var(--label)' }}
+                  />
+                  <button
+                    type="submit"
+                    className="tv-btn-primary inline-flex h-8 items-center gap-1 rounded-full px-4 text-[12.5px] font-semibold cursor-pointer"
+                  >
+                    <span>Add</span>
+                  </button>
+                </form>
+              </div>
+            </div>
+          )}
+
+          {/* ========================================================== */}
+          {/* TAB 4: DATA & BACKUP                                       */}
+          {/* ========================================================== */}
+          {activeTab === 'data' && (
+            <div data-testid="settings-panel-data" className="space-y-6">
+              <div>
+                <h2
+                  className="font-display text-[24px] font-bold tracking-tight"
+                  style={{ color: 'var(--label)' }}
+                >
+                  Data & Backup
+                </h2>
+                <p
+                  className="mt-1 text-[13.5px]"
+                  style={{ color: 'var(--label-2)' }}
+                >
+                  Export, restore, or reset your local HiggsWatch ledger. All records stay stored privately on this device.
+                </p>
+              </div>
+
+              {/* 1. Export Library Card */}
+              <div className="tv-grouped-list p-5">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div className="space-y-1">
+                    <h3
+                      className="text-[15px] font-semibold"
+                      style={{ color: 'var(--label)' }}
+                    >
+                      Export Library
+                    </h3>
+                    <p
+                      className="tabular-nums text-[13px]"
+                      style={{ color: 'var(--label-2)' }}
+                    >
+                      {state.entries.length} entries · {state.sections.length}{' '}
+                      sections · {libraryStats.totalSubcategories} subcategories
+                    </p>
+                    <p
+                      className="text-[12px]"
+                      style={{ color: 'var(--label-3)' }}
+                    >
+                      {lastExportedAt
+                        ? `Last exported ${new Date(lastExportedAt).toLocaleString()}`
+                        : 'Never exported on this device'}
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleExportJson}
+                    data-testid="export-json-btn"
+                    className="tv-btn-primary inline-flex h-10 shrink-0 items-center gap-2 rounded-full px-5 text-[13.5px] font-semibold cursor-pointer whitespace-nowrap"
+                  >
+                    <Download className="h-4 w-4" />
+                    <span>Export JSON</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* 2. Import Library Card with Drag-and-Drop .json Dropzone */}
+              <div className="tv-grouped-list space-y-4 p-5">
+                <div>
+                  <h3
+                    className="text-[15px] font-semibold"
+                    style={{ color: 'var(--label)' }}
+                  >
+                    Import Library
+                  </h3>
+                  <p
+                    className="mt-0.5 text-[13px]"
+                    style={{ color: 'var(--label-2)' }}
+                  >
+                    Drop a HiggsWatch `.json` backup file below or choose a file to preview and restore.
+                  </p>
+                </div>
+
+                <div
+                  data-testid="import-dropzone"
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setIsDragOverFile(true);
+                  }}
+                  onDragLeave={() => setIsDragOverFile(false)}
+                  onDrop={handleFileDrop}
+                  className="flex flex-col items-center justify-center rounded-[14px] px-6 py-8 text-center transition-colors"
+                  style={{
+                    backgroundColor: isDragOverFile
+                      ? 'var(--active-pill-bg)'
+                      : 'var(--surface-2)',
+                    border: isDragOverFile
+                      ? '1.5px dashed var(--active-pill-border)'
+                      : '1.5px dashed var(--hairline-strong)',
+                  }}
+                >
+                  <Upload
+                    className="h-6 w-6"
+                    style={{ color: 'var(--label-2)' }}
+                  />
+                  <p
+                    className="mt-2.5 text-[13.5px] font-medium"
+                    style={{ color: 'var(--label)' }}
+                  >
+                    Drop your JSON backup here
+                  </p>
+                  <p
+                    className="mt-0.5 text-[12px]"
+                    style={{ color: 'var(--label-3)' }}
+                  >
+                    Validated before overwriting local storage
+                  </p>
+                  <button
+                    type="button"
+                    data-testid="import-json-btn"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="tv-btn-glass mt-4 inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-[13px] font-semibold cursor-pointer"
+                  >
+                    <span>Choose File</span>
+                  </button>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="application/json,.json"
+                    onChange={handleFileChange}
+                    className="hidden"
+                    aria-label="Choose JSON backup file"
+                  />
+                </div>
+
+                {importError && (
+                  <div
+                    role="alert"
+                    className="rounded-[12px] px-4 py-3 text-[13px] font-medium"
+                    style={{
+                      backgroundColor: 'rgba(255, 69, 58, 0.14)',
+                      color: 'var(--red)',
+                    }}
+                  >
+                    {importError}
+                  </div>
+                )}
+
+                {pendingImport && (
+                  <div
+                    data-testid="import-preview-card"
+                    className="flex flex-wrap items-center justify-between gap-4 rounded-[12px] p-4"
+                    style={{
+                      backgroundColor: 'rgba(48, 209, 88, 0.12)',
+                      border: '1px solid rgba(48, 209, 88, 0.32)',
+                    }}
+                  >
+                    <div className="flex items-start gap-2.5">
+                      <CheckCircle2
+                        className="mt-0.5 h-4 w-4 shrink-0"
+                        style={{ color: 'var(--green)' }}
+                      />
+                      <div>
+                        <p
+                          className="text-[13.5px] font-semibold"
+                          style={{ color: 'var(--label)' }}
+                        >
+                          Ready to import {pendingImport.entries.length} entries
+                        </p>
+                        <p
+                          className="tabular-nums text-[12px]"
+                          style={{ color: 'var(--label-2)' }}
+                        >
+                          {pendingFileName} · {pendingImport.sections.length}{' '}
+                          sections · {pendingSubCount} subcategories
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setPendingImport(null)}
+                        className="tv-btn-glass h-8 rounded-full px-3.5 text-[12.5px] font-semibold cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="confirm-import-btn"
+                        onClick={() => {
+                          onImportState(pendingImport);
+                          setPendingImport(null);
+                        }}
+                        className="tv-btn-primary h-8 rounded-full px-4 text-[12.5px] font-semibold cursor-pointer"
+                      >
+                        Confirm Restore
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* 3. Danger Zone Card */}
+              <div
+                className="rounded-[16px] p-5"
+                style={{
+                  backgroundColor: 'rgba(255, 69, 58, 0.06)',
+                  border: '1px solid rgba(255, 69, 58, 0.24)',
+                }}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div className="flex items-start gap-3">
+                    <AlertTriangle
+                      className="mt-0.5 h-5 w-5 shrink-0"
+                      style={{ color: 'var(--red)' }}
+                    />
+                    <div>
+                      <h3
+                        className="text-[15px] font-semibold"
+                        style={{ color: 'var(--red)' }}
+                      >
+                        Danger Zone
+                      </h3>
+                      <p
+                        className="mt-0.5 text-[13px]"
+                        style={{ color: 'var(--label-2)' }}
+                      >
+                        Clear your local library entries and restore the default sections and subcategories.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmReset(true)}
+                    className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-4 text-[13px] font-semibold text-white cursor-pointer whitespace-nowrap"
+                    style={{ backgroundColor: 'var(--red)' }}
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>Clear Library</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Confirm Delete Section with Reassignment */}
+      <ConfirmDialog
+        open={Boolean(deletingSec)}
+        title={`Delete section “${deletingSec?.name ?? ''}”?`}
+        description="Entries in this section will be reassigned to the target section you choose."
+        confirmLabel="Delete Section"
+        destructive
+        onCancel={() => setDeletingSec(null)}
+        onConfirm={() => {
+          if (deletingSec && reassignSecId) {
+            onDeleteSection(deletingSec.id, reassignSecId);
+            if (editingSecId === deletingSec.id) startCreateSection();
+          }
+          setDeletingSec(null);
+        }}
+      >
+        <div className="space-y-1.5">
+          <label
+            htmlFor="settings-reassign-sec"
+            className="block text-[12px] font-semibold"
+            style={{ color: 'var(--label-2)' }}
+          >
+            Reassign entries to
+          </label>
+          <div className="relative">
+            <select
+              id="settings-reassign-sec"
+              value={reassignSecId}
+              onChange={(e) => setReassignSecId(e.target.value)}
+              className="h-10 w-full appearance-none rounded-[11px] pl-3 pr-8 text-[13.5px]"
+              style={{
+                backgroundColor: 'var(--surface-2)',
+                color: 'var(--label)',
+                border: '1px solid var(--hairline)',
+              }}
+            >
+              {catSections
+                .filter((s) => s.id !== deletingSec?.id)
+                .map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+            </select>
+            <ChevronDown
+              aria-hidden="true"
+              className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2"
+              style={{ color: 'var(--label-3)' }}
+            />
+          </div>
+        </div>
+      </ConfirmDialog>
+
+      {/* Confirm Delete Subcategory with Reassignment */}
+      <ConfirmDialog
+        open={Boolean(deletingSub)}
+        title={`Delete subcategory “${deletingSub ?? ''}”?`}
+        description="Any entries assigned to this subcategory will be moved to the replacement you select."
+        confirmLabel="Delete Subcategory"
+        destructive
+        onCancel={() => setDeletingSub(null)}
+        onConfirm={() => {
+          if (deletingSub && reassignSub) {
+            onDeleteSubcategory(subCategory, deletingSub, reassignSub);
+          }
+          setDeletingSub(null);
+        }}
+      >
+        <div className="space-y-1.5">
+          <label
+            htmlFor="reassign-sub-select"
+            className="block text-[12px] font-semibold"
+            style={{ color: 'var(--label-2)' }}
+          >
+            Reassign entries to
+          </label>
+          <div className="relative">
+            <select
+              id="reassign-sub-select"
+              value={reassignSub}
+              onChange={(e) => setReassignSub(e.target.value)}
+              className="h-10 w-full appearance-none rounded-[11px] pl-3 pr-8 text-[13.5px]"
+              style={{
+                backgroundColor: 'var(--surface-2)',
+                color: 'var(--label)',
+                border: '1px solid var(--hairline)',
+              }}
+            >
+              {subcategories
+                .filter((s) => s !== deletingSub)
+                .map((sub) => (
+                  <option key={sub} value={sub}>
+                    {sub}
+                  </option>
+                ))}
+            </select>
+            <ChevronDown
+              aria-hidden="true"
+              className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2"
+              style={{ color: 'var(--label-3)' }}
+            />
+          </div>
+        </div>
+      </ConfirmDialog>
+
+      {/* Confirm Clear Library */}
+      <ConfirmDialog
+        open={confirmReset}
+        title="Clear local library?"
+        description="This removes all local entries and restores the default sections and subcategories."
+        confirmLabel="Clear Library"
+        destructive
+        onCancel={() => setConfirmReset(false)}
+        onConfirm={() => {
+          setConfirmReset(false);
+          onResetSeed();
+        }}
+      />
+    </div>
+  );
+}

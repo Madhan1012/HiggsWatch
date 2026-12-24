@@ -1,0 +1,1241 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowLeft,
+  ChevronDown,
+  Edit3,
+  ExternalLink,
+  Home,
+  Link2,
+  Play,
+  Plus,
+  Repeat,
+  Search,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {
+  formatCardProgress,
+  getCategorySections,
+  getEffectiveSectionId,
+  isEntryInCompletedSection,
+  sanitizeUrl,
+} from '../services/storage';
+import {
+  CATEGORY_LABELS,
+  RATING_TIERS,
+  type HiggsWatchState,
+  type MediaEntry,
+  type MediaPart,
+  type RatingTier,
+  type ResolvedTheme,
+} from '../types/media';
+import { CoverArt } from './Artwork';
+import { ConfirmDialog } from './ConfirmDialog';
+import { MediaCard } from './MediaCard';
+
+interface DetailViewProps {
+  entry: MediaEntry;
+  state: HiggsWatchState;
+  resolvedTheme: ResolvedTheme;
+  onBack: () => void;
+  onOpenEditModal: () => void;
+  onDeleteEntry: (entryId: string) => void;
+  onUpdateFlags: (
+    entryId: string,
+    patch: Partial<
+      Pick<MediaEntry, 'isHome' | 'isBanner' | 'isRewatch' | 'rating' | 'labels'>
+    >
+  ) => void;
+  onMoveToSection: (entryId: string, sectionId: string) => void;
+  onUpdatePartCounter: (
+    entryId: string,
+    partId: string,
+    mode: 'increment' | 'set',
+    value: number
+  ) => void;
+  onAddPart: (
+    entryId: string,
+    input: { label: string; total: number | null; streamUrl?: string }
+  ) => void;
+  onEditPart: (
+    entryId: string,
+    partId: string,
+    patch: { label: string; total: number | null; streamUrl?: string }
+  ) => void;
+  onDeletePart: (entryId: string, partId: string) => void;
+  onToggleRelated: (
+    entryIdA: string,
+    entryIdB: string,
+    bidirectional: boolean
+  ) => void;
+  onOpenRelatedEntry: (entryId: string) => void;
+}
+
+export function DetailView({
+  entry,
+  state,
+  resolvedTheme,
+  onBack,
+  onOpenEditModal,
+  onDeleteEntry,
+  onUpdateFlags,
+  onMoveToSection,
+  onUpdatePartCounter,
+  onAddPart,
+  onEditPart,
+  onDeletePart,
+  onToggleRelated,
+  onOpenRelatedEntry,
+}: DetailViewProps) {
+  const orderedParts = useMemo(
+    () => [...entry.parts].sort((a, b) => a.order - b.order),
+    [entry.parts]
+  );
+
+  const [selectedPartId, setSelectedPartId] = useState<string>(
+    () => orderedParts[orderedParts.length - 1]?.id ?? ''
+  );
+  const [customInc, setCustomInc] = useState('');
+  const [jumpInput, setJumpInput] = useState('');
+
+  // Label quick add
+  const [addingLabel, setAddingLabel] = useState(false);
+  const [newLabelText, setNewLabelText] = useState('');
+
+  // Part modal (Add / Edit Season or Part)
+  const [partModalMode, setPartModalMode] = useState<'add' | 'edit' | null>(
+    null
+  );
+  const [partLabelDraft, setPartLabelDraft] = useState('');
+  const [partTotalDraft, setPartTotalDraft] = useState('');
+  const [partUrlDraft, setPartUrlDraft] = useState('');
+  const [partError, setPartError] = useState<string | null>(null);
+
+  // Related picker modal
+  const [relatedModalOpen, setRelatedModalOpen] = useState(false);
+  const [relatedQuery, setRelatedQuery] = useState('');
+  const [bidirectionalLink, setBidirectionalLink] = useState(true);
+
+  // Confirm dialogs
+  const [confirmDeleteEntry, setConfirmDeleteEntry] = useState(false);
+  const [confirmDeletePart, setConfirmDeletePart] = useState<MediaPart | null>(
+    null
+  );
+
+  useEffect(() => {
+    const firstIncomplete = orderedParts.find(
+      (p) => p.total === null || p.current < p.total
+    );
+    const defaultPart = firstIncomplete ?? orderedParts[orderedParts.length - 1];
+    setSelectedPartId(defaultPart?.id ?? '');
+    setCustomInc('');
+    setJumpInput('');
+    setAddingLabel(false);
+    setRelatedModalOpen(false);
+    setPartModalMode(null);
+  }, [entry.id]);
+
+  useEffect(() => {
+    if (
+      orderedParts.length > 0 &&
+      !orderedParts.some((p) => p.id === selectedPartId)
+    ) {
+      setSelectedPartId(orderedParts[orderedParts.length - 1].id);
+    }
+  }, [orderedParts, selectedPartId]);
+
+  const activePart =
+    orderedParts.find((p) => p.id === selectedPartId) ?? orderedParts[0] ?? null;
+
+  const sections = useMemo(
+    () => getCategorySections(state, entry.category),
+    [state, entry.category]
+  );
+  const effectiveSectionId = getEffectiveSectionId(entry, sections);
+
+  const safeStreamUrl = sanitizeUrl(entry.streamUrl, false);
+  const safePartUrl = activePart ? sanitizeUrl(activePart.streamUrl, false) : '';
+
+  const relatedEntries = useMemo(
+    () =>
+      entry.relatedIds
+        .map((id) => state.entries.find((e) => e.id === id))
+        .filter((e): e is MediaEntry => Boolean(e)),
+    [entry.relatedIds, state.entries]
+  );
+
+  const linkableCandidates = useMemo(() => {
+    const q = relatedQuery.trim().toLowerCase();
+    return state.entries.filter((candidate) => {
+      if (candidate.id === entry.id) return false;
+      if (!q) return true;
+      return (
+        candidate.title.toLowerCase().includes(q) ||
+        candidate.category.toLowerCase().includes(q) ||
+        candidate.subcategory.toLowerCase().includes(q)
+      );
+    });
+  }, [state.entries, entry.id, relatedQuery]);
+
+  const handleAddLabelSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = newLabelText.trim();
+    if (!cleaned) return;
+    if (!entry.labels.includes(cleaned)) {
+      onUpdateFlags(entry.id, { labels: [...entry.labels, cleaned] });
+    }
+    setNewLabelText('');
+    setAddingLabel(false);
+  };
+
+  const handleRemoveLabel = (label: string) => {
+    onUpdateFlags(entry.id, {
+      labels: entry.labels.filter((l) => l !== label),
+    });
+  };
+
+  const handleCustomIncrement = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activePart) return;
+    const val = Number(customInc);
+    if (!Number.isFinite(val) || val <= 0) return;
+    onUpdatePartCounter(entry.id, activePart.id, 'increment', val);
+    setCustomInc('');
+  };
+
+  const handleDirectJump = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activePart) return;
+    const val = Number(jumpInput);
+    if (!Number.isFinite(val) || val < 0) return;
+    onUpdatePartCounter(entry.id, activePart.id, 'set', val);
+    setJumpInput('');
+  };
+
+  const openAddPartModal = () => {
+    const nextIdx = orderedParts.length + 1;
+    setPartLabelDraft(
+      entry.category === 'anime' ? `Season ${nextIdx}` : `Part ${nextIdx}`
+    );
+    setPartTotalDraft('');
+    setPartUrlDraft('');
+    setPartError(null);
+    setPartModalMode('add');
+  };
+
+  const openEditPartModal = () => {
+    if (!activePart) return;
+    setPartLabelDraft(activePart.label);
+    setPartTotalDraft(activePart.total !== null ? String(activePart.total) : '');
+    setPartUrlDraft(activePart.streamUrl ?? '');
+    setPartError(null);
+    setPartModalMode('edit');
+  };
+
+  const handleSavePartModal = (e: React.FormEvent) => {
+    e.preventDefault();
+    const label = partLabelDraft.trim();
+    if (!label) {
+      setPartError('Part name is required.');
+      return;
+    }
+    let total: number | null = null;
+    if (partTotalDraft.trim() !== '') {
+      const n = Number(partTotalDraft);
+      if (!Number.isInteger(n) || n <= 0) {
+        setPartError(
+          'Total must be a positive whole number or blank for ongoing.'
+        );
+        return;
+      }
+      total = n;
+    }
+    const trimmedUrl = partUrlDraft.trim();
+    if (trimmedUrl && !sanitizeUrl(trimmedUrl, false)) {
+      setPartError('Season URL must start with http:// or https://.');
+      return;
+    }
+
+    if (partModalMode === 'add') {
+      onAddPart(entry.id, {
+        label,
+        total,
+        streamUrl: trimmedUrl || undefined,
+      });
+    } else if (partModalMode === 'edit' && activePart) {
+      onEditPart(entry.id, activePart.id, {
+        label,
+        total,
+        streamUrl: trimmedUrl || undefined,
+      });
+    }
+    setPartModalMode(null);
+  };
+
+  const isCompletedManga =
+    entry.category === 'manga' && isEntryInCompletedSection(entry, state.sections);
+  const showMangaTotal = isCompletedManga && activePart?.total !== null;
+
+  const progressPercent =
+    activePart && activePart.total && activePart.total > 0
+      ? Math.min(100, Math.round((activePart.current / activePart.total) * 100))
+      : null;
+
+  const catMeta = CATEGORY_LABELS[entry.category];
+  const heroProgress = formatCardProgress(entry, state.sections);
+  const inlineMeta = [
+    catMeta.name.toUpperCase(),
+    entry.subcategory.toUpperCase(),
+    entry.rating.toUpperCase(),
+    ...(heroProgress ? [heroProgress.toUpperCase()] : []),
+  ];
+
+  const isLight = resolvedTheme === 'light';
+
+  const togglePillStyle = (active: boolean): React.CSSProperties => ({
+    backgroundColor: active
+      ? 'rgba(255, 255, 255, 0.16)'
+      : 'rgba(255, 255, 255, 0.07)',
+    color: active ? '#FFFFFF' : 'rgba(255, 255, 255, 0.82)',
+    border: active
+      ? '1px solid rgba(255, 255, 255, 0.35)'
+      : '1px solid rgba(255, 255, 255, 0.14)',
+    backdropFilter: 'blur(18px)',
+    WebkitBackdropFilter: 'blur(18px)',
+  });
+
+  const detailHeroSection = (
+    <section
+      className={`relative flex w-full flex-col justify-between overflow-hidden ${
+        isLight
+          ? 'rounded-[20px] shadow-[0_20px_50px_rgba(0,0,0,0.16)]'
+          : 'bg-black'
+      }`}
+      style={{
+        minHeight: isLight
+          ? 'clamp(310px, 40vh, 420px)'
+          : 'clamp(320px, 43vh, 440px)',
+      }}
+    >
+      <div className="absolute inset-0">
+        <CoverArt key={entry.id} entry={entry} monogramSize="lg" eager />
+      </div>
+
+      {/* Seamless gradient scrim */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0"
+        style={{
+          background: isLight
+            ? 'linear-gradient(to top, rgba(0,0,0,0.88) 0%, rgba(0,0,0,0.52) 38%, rgba(0,0,0,0.16) 72%, rgba(0,0,0,0.34) 100%), radial-gradient(ellipse 65% 85% at 12% 88%, rgba(0,0,0,0.68) 0%, rgba(0,0,0,0) 75%)'
+            : 'linear-gradient(to top, #000000 0%, rgba(0,0,0,0.78) 36%, rgba(0,0,0,0.22) 72%, rgba(0,0,0,0.44) 100%), linear-gradient(to right, rgba(0,0,0,0.78) 0%, rgba(0,0,0,0.28) 55%, rgba(0,0,0,0.36) 100%)',
+        }}
+      />
+
+      {/* Floating Top Controls: Back (top-left) + Edit & Delete (top-right) */}
+      <div className="relative z-10 flex items-center justify-between px-8 pt-5 lg:px-10">
+        <button
+          type="button"
+          onClick={onBack}
+          className="tv-hero-btn-glass inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[13px] font-semibold cursor-pointer"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          <span>Back</span>
+        </button>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onOpenEditModal}
+            data-testid="detail-edit-btn"
+            className="tv-hero-btn-glass inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[13px] font-semibold cursor-pointer"
+          >
+            <Edit3 className="h-3.5 w-3.5" />
+            <span>Edit</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setConfirmDeleteEntry(true)}
+            aria-label={`Delete ${entry.title}`}
+            title="Delete entry"
+            className="tv-hero-btn-glass flex h-9 w-9 items-center justify-center rounded-full cursor-pointer hover:text-[#FF453A]"
+          >
+            <Trash2 className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* Clean 2-Column Apple TV Hero Footer */}
+      <div className="relative z-10 w-full px-8 pt-16 pb-7 lg:px-10 sm:pt-20">
+        <div className="grid grid-cols-1 items-end gap-5 lg:grid-cols-12">
+          {/* Left Column (~60%): Title + ONE inline metadata line + ONLY Open Site solid white + Apple Blue tinted glass toggles */}
+          <div className="space-y-3 lg:col-span-7">
+            <div className="space-y-1.5">
+              <h1 className="font-display text-[32px] leading-[1.06] font-bold tracking-[-0.03em] text-white sm:text-[42px] text-balance">
+                {entry.title}
+              </h1>
+              <p className="tabular-nums text-[12px] font-semibold tracking-[0.06em] text-white/78">
+                {inlineMeta.join(' · ')}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 pt-0.5">
+              {safeStreamUrl && (
+                <a
+                  href={safeStreamUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="detail-open-site-cta"
+                  className="tv-hero-btn-primary inline-flex h-10 items-center gap-2 rounded-full px-5 text-[14px] font-semibold whitespace-nowrap shrink-0"
+                >
+                  <Play className="h-3.5 w-3.5 fill-current" />
+                  <span>Open Site</span>
+                  <ExternalLink className="h-3.5 w-3.5 opacity-75" />
+                </a>
+              )}
+
+              {/* Translucent Apple Blue tinted glass toggles (never solid white competing with Open Site) */}
+              <button
+                type="button"
+                data-testid="detail-toggle-home"
+                aria-pressed={entry.isHome}
+                title={entry.isHome ? 'Pinned to Home' : 'Show on Home'}
+                onClick={() =>
+                  onUpdateFlags(entry.id, { isHome: !entry.isHome })
+                }
+                className="inline-flex h-10 items-center gap-1.5 rounded-full px-3.5 text-[12.5px] font-semibold transition-all cursor-pointer whitespace-nowrap shrink-0 hover:brightness-110"
+                style={togglePillStyle(entry.isHome)}
+              >
+                <Home className="h-3.5 w-3.5" />
+                <span>Home</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="detail-toggle-banner"
+                aria-pressed={entry.isBanner}
+                title={
+                  entry.isBanner ? 'Featured in Banner' : 'Feature in Banner'
+                }
+                onClick={() =>
+                  onUpdateFlags(entry.id, { isBanner: !entry.isBanner })
+                }
+                className="inline-flex h-10 items-center gap-1.5 rounded-full px-3.5 text-[12.5px] font-semibold transition-all cursor-pointer whitespace-nowrap shrink-0 hover:brightness-110"
+                style={togglePillStyle(entry.isBanner)}
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>Banner</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="detail-toggle-rewatch"
+                aria-pressed={entry.isRewatch}
+                title={
+                  entry.isRewatch
+                    ? `In ${catMeta.quickRewatch} shelf`
+                    : `Move to ${catMeta.quickRewatch}`
+                }
+                onClick={() =>
+                  onUpdateFlags(entry.id, { isRewatch: !entry.isRewatch })
+                }
+                className="inline-flex h-10 items-center gap-1.5 rounded-full px-3.5 text-[12.5px] font-semibold transition-all cursor-pointer whitespace-nowrap shrink-0 hover:brightness-110"
+                style={togglePillStyle(entry.isRewatch)}
+              >
+                <Repeat className="h-3.5 w-3.5" />
+                <span>{catMeta.quickRewatch}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Right Column (~40%): Status & Rating dropdowns + subtle monochrome Labels row */}
+          <div className="space-y-3 lg:col-span-5 lg:text-right">
+              <div className="flex flex-wrap items-center gap-2 lg:justify-end">
+                {/* Manual Status / Section Dropdown */}
+                <div className="relative">
+                  <label htmlFor="detail-section-select" className="sr-only">
+                    Section / Status
+                  </label>
+                  <select
+                    id="detail-section-select"
+                    data-testid="detail-section-select"
+                    value={effectiveSectionId}
+                    onChange={(e) => onMoveToSection(entry.id, e.target.value)}
+                    className="tv-hero-btn-glass h-9 appearance-none rounded-full pl-3.5 pr-8 text-[13px] font-semibold cursor-pointer"
+                  >
+                    {sections.map((sec) => (
+                      <option
+                        key={sec.id}
+                        value={sec.id}
+                        className="bg-[#1C1C1E] text-white"
+                      >
+                        {sec.name}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2 text-white/75"
+                  />
+                </div>
+
+                {/* Manual Rating Dropdown */}
+                <div className="relative">
+                  <label htmlFor="detail-rating-select" className="sr-only">
+                    My Rating
+                  </label>
+                  <select
+                    id="detail-rating-select"
+                    data-testid="detail-rating-select"
+                    value={entry.rating}
+                    onChange={(e) =>
+                      onUpdateFlags(entry.id, {
+                        rating: e.target.value as RatingTier,
+                      })
+                    }
+                    className="tv-hero-btn-glass h-9 appearance-none rounded-full pl-3.5 pr-8 text-[13px] font-semibold cursor-pointer"
+                  >
+                    {RATING_TIERS.map((tier) => (
+                      <option
+                        key={tier}
+                        value={tier}
+                        className="bg-[#1C1C1E] text-white"
+                      >
+                        {tier}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2 text-white/75"
+                  />
+                </div>
+              </div>
+
+              {/* Subtle Monochrome Labels Row + Quick Add */}
+              <div className="flex flex-wrap items-center gap-1.5 lg:justify-end">
+                {entry.labels.map((label) => (
+                  <span
+                    key={label}
+                    className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 text-[11.5px] font-medium text-white/85"
+                  >
+                    <span>{label}</span>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveLabel(label)}
+                      aria-label={`Remove label ${label}`}
+                      className="opacity-60 hover:opacity-100 cursor-pointer"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </span>
+                ))}
+
+                {!addingLabel ? (
+                  <button
+                    type="button"
+                    onClick={() => setAddingLabel(true)}
+                    className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 text-[11.5px] font-medium text-white/75 transition-colors hover:bg-white/20 hover:text-white cursor-pointer"
+                  >
+                    <Plus className="h-3 w-3" />
+                    <span>Label</span>
+                  </button>
+                ) : (
+                  <form
+                    onSubmit={handleAddLabelSubmit}
+                    className="inline-flex items-center gap-1"
+                  >
+                    <input
+                      type="text"
+                      autoFocus
+                      aria-label="New label name"
+                      value={newLabelText}
+                      onChange={(e) => setNewLabelText(e.target.value)}
+                      placeholder="Label…"
+                      className="h-7 w-28 rounded-full bg-white/15 px-2.5 text-[11.5px] text-white placeholder-white/60 backdrop-blur-md focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      className="tv-hero-btn-primary h-7 rounded-full px-2.5 text-[11px] font-semibold cursor-pointer"
+                    >
+                      Add
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddingLabel(false);
+                        setNewLabelText('');
+                      }}
+                      aria-label="Cancel adding label"
+                      className="tv-hero-btn-glass flex h-7 w-7 items-center justify-center rounded-full cursor-pointer"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </form>
+                )}
+              </div>
+            </div>
+        </div>
+      </div>
+    </section>
+  );
+
+  return (
+    <div data-testid="detail-view" className="flex w-full flex-1 flex-col pb-16">
+      {/* 1. Full-Bleed (Dark) or Rounded Floating (Light) Apple TV Hero Header */}
+      {isLight ? (
+        <div className="w-full px-8 pt-4 lg:px-10">{detailHeroSection}</div>
+      ) : (
+        detailHeroSection
+      )}
+
+      {/* Main Content Body: Full-Width px-8 lg:px-10 aligned with Hero */}
+      <div className="w-full space-y-7 px-8 pt-5 lg:px-10">
+        {/* 2. Compact Seasons / Parts Section (ANIME & MANGA ONLY — hidden for Movies) */}
+        {entry.category !== 'movie' && (
+          <section
+            aria-label="Seasons and progress"
+            data-testid="seasons-section"
+            className="space-y-3"
+          >
+            {/* Horizontal Season Selector Pills + inline + Add Season */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div
+                role="tablist"
+                aria-label="Select season or part"
+                className="tv-shelf-scroll flex items-center gap-1.5 overflow-x-auto pb-0.5"
+              >
+                {orderedParts.map((part) => {
+                  const selected = activePart?.id === part.id;
+                  return (
+                    <button
+                      key={part.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={selected}
+                      onClick={() => {
+                        setSelectedPartId(part.id);
+                        setCustomInc('');
+                        setJumpInput('');
+                      }}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[13px] font-semibold transition-all cursor-pointer whitespace-nowrap"
+                      style={{
+                        backgroundColor: selected
+                          ? 'var(--cta-primary-bg)'
+                          : 'var(--surface)',
+                        color: selected
+                          ? 'var(--cta-primary-fg)'
+                          : 'var(--label-2)',
+                        boxShadow: selected
+                          ? 'none'
+                          : 'inset 0 0 0 1px var(--hairline)',
+                      }}
+                    >
+                      <span>{part.label}</span>
+                      <span
+                        className="tabular-nums text-[11.5px]"
+                        style={{ opacity: selected ? 0.72 : 0.7 }}
+                      >
+                        {entry.category === 'manga'
+                          ? isCompletedManga && part.total !== null
+                            ? `${part.current}/${part.total}`
+                            : `Ch. ${part.current}`
+                          : `${part.current}/${part.total ?? '∞'}`}
+                      </span>
+                    </button>
+                  );
+                })}
+
+                <button
+                  type="button"
+                  onClick={openAddPartModal}
+                  className="tv-btn-glass inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-[12.5px] font-medium cursor-pointer whitespace-nowrap"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>
+                    {entry.category === 'anime' ? 'Add Season' : 'Add Part'}
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            {/* Compact Active Season Card with Progress on Top + Unified Horizontal Control Bar */}
+            {activePart ? (
+              <div
+                data-testid={`active-part-panel-${activePart.id}`}
+                className="space-y-3.5 rounded-[16px] px-5 py-4"
+                style={{
+                  backgroundColor: 'var(--surface)',
+                  border: '1px solid var(--hairline)',
+                }}
+              >
+                {/* Row 1: Season label + Progress readout */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <h2
+                      className="font-display text-[17px] font-bold"
+                      style={{ color: 'var(--label)' }}
+                    >
+                      {activePart.label}
+                    </h2>
+                    {safePartUrl && (
+                      <a
+                        href={safePartUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-[12px] font-medium opacity-75 transition-opacity hover:underline hover:opacity-100"
+                        style={{ color: 'var(--label)' }}
+                      >
+                        <span>Season Link</span>
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                    )}
+                  </div>
+
+                  <p
+                    className="tabular-nums text-[13.5px] font-semibold"
+                    style={{ color: 'var(--label-2)' }}
+                    data-testid="active-part-counter"
+                  >
+                    {entry.category === 'manga' ? (
+                      showMangaTotal ? (
+                        <>
+                          Chapter {activePart.current} / {activePart.total}
+                          {progressPercent !== null ? ` · ${progressPercent}%` : ''}
+                        </>
+                      ) : (
+                        <>Chapter {activePart.current}</>
+                      )
+                    ) : (
+                      <>
+                        {catMeta.unitSingular} {activePart.current} /{' '}
+                        {activePart.total !== null ? activePart.total : 'Ongoing'}
+                        {progressPercent !== null ? ` · ${progressPercent}%` : ''}
+                      </>
+                    )}
+                  </p>
+                </div>
+
+                {/* Progress Bar: strictly hidden for non-completed Manga (no misleading partial bar) */}
+                {(entry.category === 'anime' || showMangaTotal) && (
+                  <div
+                    data-testid="detail-progress-bar"
+                    className="h-[4px] w-full overflow-hidden rounded-full"
+                    style={{ backgroundColor: 'var(--surface-2)' }}
+                  >
+                    <div
+                      className="h-full rounded-full transition-[width] duration-300"
+                      style={{
+                        width: `${
+                          progressPercent !== null
+                            ? progressPercent
+                            : activePart.current > 0
+                            ? 35
+                            : 0
+                        }%`,
+                        backgroundColor: 'var(--cta-primary-bg)',
+                      }}
+                    />
+                  </div>
+                )}
+
+                {/* Unified Horizontal Binge Control Bar — 4 Uniform Stepper Pills (+1, +5, +12, +24) */}
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-0.5">
+                  <div
+                    data-testid="binge-steppers"
+                    className="flex flex-wrap items-center gap-1.5"
+                  >
+                    {[1, 5, 12, 24].map((step) => (
+                      <button
+                        key={step}
+                        type="button"
+                        onClick={() =>
+                          onUpdatePartCounter(
+                            entry.id,
+                            activePart.id,
+                            'increment',
+                            step
+                          )
+                        }
+                        aria-label={`Add ${step} to ${activePart.label}`}
+                        className="tv-stepper-pill tabular-nums h-9 min-w-[50px] rounded-full px-3.5 text-[13px] font-semibold cursor-pointer"
+                      >
+                        +{step}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {/* Custom Increment: +[input] Apply */}
+                    <form
+                      onSubmit={handleCustomIncrement}
+                      className="flex h-9 items-center rounded-full pl-3 pr-1"
+                      style={{
+                        backgroundColor: 'var(--surface-2)',
+                        boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                      }}
+                    >
+                      <label htmlFor="custom-increment-input" className="sr-only">
+                        Custom increment
+                      </label>
+                      <span
+                        className="text-[12.5px] font-semibold"
+                        style={{ color: 'var(--label-2)' }}
+                      >
+                        +
+                      </span>
+                      <input
+                        id="custom-increment-input"
+                        type="number"
+                        min={1}
+                        step="any"
+                        value={customInc}
+                        onChange={(e) => setCustomInc(e.target.value)}
+                        placeholder="Custom"
+                        className="tabular-nums w-[74px] bg-transparent px-1.5 text-[12.5px] focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                        style={{ color: 'var(--label)' }}
+                      />
+                      <button
+                        type="submit"
+                        className="tv-btn-glass h-7 rounded-full px-2.5 text-[11.5px] font-semibold cursor-pointer"
+                      >
+                        Apply
+                      </button>
+                    </form>
+
+                    {/* Direct Jump: Jump to [input] Set */}
+                    <form
+                      onSubmit={handleDirectJump}
+                      className="flex h-9 items-center rounded-full pl-3 pr-1"
+                      style={{
+                        backgroundColor: 'var(--surface-2)',
+                        boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                      }}
+                    >
+                      <label htmlFor="direct-jump-input" className="sr-only">
+                        Jump to exact number
+                      </label>
+                      <span
+                        className="text-[11.5px] font-medium whitespace-nowrap"
+                        style={{ color: 'var(--label-2)' }}
+                      >
+                        Jump to
+                      </span>
+                      <input
+                        id="direct-jump-input"
+                        type="number"
+                        min={0}
+                        step="any"
+                        value={jumpInput}
+                        onChange={(e) => setJumpInput(e.target.value)}
+                        placeholder={String(activePart.current)}
+                        className="tabular-nums w-[54px] bg-transparent px-1.5 text-[12.5px] focus:outline-none"
+                        style={{ color: 'var(--label)' }}
+                      />
+                      <button
+                        type="submit"
+                        className="tv-btn-glass h-7 rounded-full px-2.5 text-[11.5px] font-semibold cursor-pointer"
+                      >
+                        Set
+                      </button>
+                    </form>
+
+                    {/* Subtle icon actions for Edit / Delete Part */}
+                    <span
+                      className="hidden h-5 w-[1px] sm:inline-block"
+                      style={{ backgroundColor: 'var(--hairline-strong)' }}
+                      aria-hidden="true"
+                    />
+                    <button
+                      type="button"
+                      onClick={openEditPartModal}
+                      aria-label={`Edit ${activePart.label}`}
+                      title="Edit part"
+                      className="tv-btn-glass flex h-9 w-9 items-center justify-center rounded-full cursor-pointer"
+                    >
+                      <Edit3 className="h-3.5 w-3.5" />
+                    </button>
+                    {orderedParts.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeletePart(activePart)}
+                        aria-label={`Delete ${activePart.label}`}
+                        title="Delete part"
+                        className="tv-btn-glass flex h-9 w-9 items-center justify-center rounded-full cursor-pointer"
+                        style={{ color: 'var(--red)' }}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div
+                className="flex items-center justify-between rounded-[16px] px-5 py-4"
+                style={{ backgroundColor: 'var(--surface)' }}
+              >
+                <p className="text-[13.5px]" style={{ color: 'var(--label-2)' }}>
+                  No seasons or parts yet.
+                </p>
+                <button
+                  type="button"
+                  onClick={openAddPartModal}
+                  className="tv-btn-primary rounded-full px-4 py-1.5 text-[12.5px] font-semibold cursor-pointer"
+                >
+                  Add First Part
+                </button>
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* 3. Related Media Shelf (Visible comfortably near/within the initial fold) */}
+        <section
+          aria-label="Related media"
+          data-testid="related-section"
+          className="space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2
+              className="font-display text-[19px] font-bold sm:text-[20px]"
+              style={{ color: 'var(--label)' }}
+            >
+              Related
+            </h2>
+            <button
+              type="button"
+              onClick={() => {
+                setRelatedQuery('');
+                setRelatedModalOpen(true);
+              }}
+              className="tv-btn-glass inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-[12.5px] font-medium cursor-pointer"
+            >
+              <Link2 className="h-3.5 w-3.5" />
+              <span>Link Related</span>
+            </button>
+          </div>
+
+          {relatedEntries.length > 0 ? (
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5">
+              {relatedEntries.map((rel) => (
+                <MediaCard
+                  key={rel.id}
+                  entry={rel}
+                  sections={state.sections}
+                  showCategoryBadge
+                  onOpen={onOpenRelatedEntry}
+                />
+              ))}
+            </div>
+          ) : (
+            <p className="text-[13.5px]" style={{ color: 'var(--label-3)' }}>
+              No related titles linked yet. Connect movies, spin-offs, or source manga across categories.
+            </p>
+          )}
+        </section>
+      </div>
+
+      {/* Add / Edit Part Modal */}
+      {partModalMode && (
+        <div
+          className="fixed inset-0 z-[65] flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={
+            partModalMode === 'add'
+              ? 'Add Season or Part'
+              : 'Edit Season or Part'
+          }
+        >
+          <button
+            type="button"
+            aria-label="Close part modal"
+            onClick={() => setPartModalMode(null)}
+            className="fixed inset-0 backdrop-blur-[8px]"
+            style={{ backgroundColor: 'var(--backdrop)' }}
+          />
+          <form
+            onSubmit={handleSavePartModal}
+            className="tv-vibrancy-strong animate-tv-modal relative z-10 w-full max-w-[440px] space-y-4 rounded-[20px] p-6"
+            style={{
+              boxShadow:
+                'var(--shadow-modal), inset 0 0 0 1px var(--hairline-strong)',
+            }}
+          >
+            <h3
+              className="font-display text-[19px] font-bold"
+              style={{ color: 'var(--label)' }}
+            >
+              {partModalMode === 'add' ? 'Add Season / Part' : 'Edit Part'}
+            </h3>
+
+            {partError && (
+              <p
+                role="alert"
+                className="text-[13px] font-medium"
+                style={{ color: 'var(--red)' }}
+              >
+                {partError}
+              </p>
+            )}
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="part-label-input"
+                className="block text-[12.5px] font-medium"
+                style={{ color: 'var(--label-2)' }}
+              >
+                Label *
+              </label>
+              <input
+                id="part-label-input"
+                type="text"
+                autoFocus
+                value={partLabelDraft}
+                onChange={(e) => setPartLabelDraft(e.target.value)}
+                placeholder="Season 5"
+                className="h-10 w-full rounded-[11px] px-3 text-[14px]"
+                style={{
+                  backgroundColor: 'var(--surface-2)',
+                  color: 'var(--label)',
+                  boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                }}
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="part-total-input"
+                className="block text-[12.5px] font-medium"
+                style={{ color: 'var(--label-2)' }}
+              >
+                Total {catMeta.unitSingular}s (leave blank for Ongoing)
+              </label>
+              <input
+                id="part-total-input"
+                type="number"
+                min={1}
+                step={1}
+                value={partTotalDraft}
+                onChange={(e) => setPartTotalDraft(e.target.value)}
+                placeholder="Ongoing"
+                className="tabular-nums h-10 w-full rounded-[11px] px-3 text-[14px]"
+                style={{
+                  backgroundColor: 'var(--surface-2)',
+                  color: 'var(--label)',
+                  boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                }}
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="part-url-input"
+                className="block text-[12.5px] font-medium"
+                style={{ color: 'var(--label-2)' }}
+              >
+                Season / Part Stream URL (optional)
+              </label>
+              <input
+                id="part-url-input"
+                type="url"
+                value={partUrlDraft}
+                onChange={(e) => setPartUrlDraft(e.target.value)}
+                placeholder="https://…"
+                className="h-10 w-full rounded-[11px] px-3 text-[14px]"
+                style={{
+                  backgroundColor: 'var(--surface-2)',
+                  color: 'var(--label)',
+                  boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                }}
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setPartModalMode(null)}
+                className="tv-btn-glass rounded-full px-4 py-2 text-[13.5px] font-medium cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="tv-btn-primary rounded-full px-5 py-2 text-[13.5px] font-semibold cursor-pointer"
+              >
+                Save
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Link Related Entry Modal */}
+      {relatedModalOpen && (
+        <div
+          className="fixed inset-0 z-[65] flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Link related media"
+        >
+          <button
+            type="button"
+            aria-label="Close related modal"
+            onClick={() => setRelatedModalOpen(false)}
+            className="fixed inset-0 backdrop-blur-[8px]"
+            style={{ backgroundColor: 'var(--backdrop)' }}
+          />
+          <div
+            className="tv-vibrancy-strong animate-tv-modal relative z-10 flex max-h-[82vh] w-full max-w-[520px] flex-col overflow-hidden rounded-[20px]"
+            style={{
+              boxShadow:
+                'var(--shadow-modal), inset 0 0 0 1px var(--hairline-strong)',
+            }}
+          >
+            <div
+              className="flex items-center justify-between px-5 py-4"
+              style={{ borderBottom: '1px solid var(--hairline)' }}
+            >
+              <h3
+                className="font-display text-[18px] font-bold"
+                style={{ color: 'var(--label)' }}
+              >
+                Link Related Entry
+              </h3>
+              <button
+                type="button"
+                onClick={() => setRelatedModalOpen(false)}
+                aria-label="Close modal"
+                className="tv-btn-glass flex h-8 w-8 items-center justify-center rounded-full cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 p-5">
+              <div
+                className="flex items-center gap-2 rounded-[12px] px-3"
+                style={{
+                  backgroundColor: 'var(--surface-2)',
+                  boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                }}
+              >
+                <Search className="h-4 w-4" style={{ color: 'var(--label-3)' }} />
+                <input
+                  type="text"
+                  autoFocus
+                  value={relatedQuery}
+                  onChange={(e) => setRelatedQuery(e.target.value)}
+                  placeholder="Search entries across Anime, Manga, Movies…"
+                  className="h-10 flex-1 bg-transparent text-[14px] focus:outline-none"
+                  style={{ color: 'var(--label)' }}
+                />
+              </div>
+
+              <label
+                className="flex items-center gap-2.5 text-[13px] cursor-pointer"
+                style={{ color: 'var(--label-2)' }}
+              >
+                <input
+                  type="checkbox"
+                  checked={bidirectionalLink}
+                  onChange={(e) => setBidirectionalLink(e.target.checked)}
+                  className="h-4 w-4 accent-[#1D1D1F] dark:accent-white"
+                />
+                <span>Link both ways (bidirectional)</span>
+              </label>
+
+              <div className="max-h-[340px] space-y-1.5 overflow-y-auto pt-1">
+                {linkableCandidates.map((cand) => {
+                  const linked = entry.relatedIds.includes(cand.id);
+                  return (
+                    <div
+                      key={cand.id}
+                      className="flex items-center justify-between gap-3 rounded-[12px] p-2.5"
+                      style={{
+                        backgroundColor: 'var(--surface-2)',
+                        boxShadow: linked
+                          ? 'inset 0 0 0 1px var(--active-pill-border)'
+                          : 'inset 0 0 0 1px var(--hairline)',
+                      }}
+                    >
+                      <div className="flex min-w-0 items-center gap-3">
+                        <div className="h-10 w-16 shrink-0 overflow-hidden rounded-[8px]">
+                          <CoverArt
+                            key={cand.id}
+                            entry={cand}
+                            monogramSize="sm"
+                          />
+                        </div>
+                        <div className="min-w-0">
+                          <p
+                            className="truncate text-[14px] font-semibold"
+                            style={{ color: 'var(--label)' }}
+                          >
+                            {cand.title}
+                          </p>
+                          <p
+                            className="text-[11.5px]"
+                            style={{ color: 'var(--label-2)' }}
+                          >
+                            {CATEGORY_LABELS[cand.category].name} ·{' '}
+                            {cand.subcategory}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onToggleRelated(entry.id, cand.id, bidirectionalLink)
+                        }
+                        className={
+                          linked
+                            ? 'tv-btn-glass shrink-0 rounded-full px-3.5 py-1.5 text-[12px] font-semibold cursor-pointer'
+                            : 'tv-btn-primary shrink-0 rounded-full px-3.5 py-1.5 text-[12px] font-semibold cursor-pointer'
+                        }
+                      >
+                        {linked ? 'Unlink' : 'Link'}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirm Delete Entry */}
+      <ConfirmDialog
+        open={confirmDeleteEntry}
+        title={`Delete “${entry.title}”?`}
+        description="This removes the entry and all of its season progress from your local library."
+        confirmLabel="Delete"
+        destructive
+        onCancel={() => setConfirmDeleteEntry(false)}
+        onConfirm={() => {
+          setConfirmDeleteEntry(false);
+          onDeleteEntry(entry.id);
+        }}
+      />
+
+      {/* Confirm Delete Part */}
+      <ConfirmDialog
+        open={Boolean(confirmDeletePart)}
+        title={`Delete “${confirmDeletePart?.label ?? ''}”?`}
+        description="This permanently removes this season/part and its counter."
+        confirmLabel="Delete Part"
+        destructive
+        onCancel={() => setConfirmDeletePart(null)}
+        onConfirm={() => {
+          if (confirmDeletePart) {
+            onDeletePart(entry.id, confirmDeletePart.id);
+          }
+          setConfirmDeletePart(null);
+        }}
+      />
+    </div>
+  );
+}

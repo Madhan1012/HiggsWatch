@@ -1,0 +1,882 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { ChevronDown, GripVertical, RotateCcw, X } from 'lucide-react';
+import {
+  getCategorySections,
+  getEffectiveSectionId,
+  getQuickStatusSectionId,
+  sortEntries,
+} from '../services/storage';
+import {
+  CATEGORY_LABELS,
+  RATING_TIERS,
+  SWATCH_HEX_MAP,
+  type CategorySection,
+  type HiggsWatchState,
+  type MainCategory,
+  type QuickStatusSlot,
+  type RatingTier,
+  type ResolvedTheme,
+  type SortMode,
+} from '../types/media';
+import { SectionIcon } from './AppleIcons';
+import { HeroBanner } from './HeroBanner';
+import { MediaCard } from './MediaCard';
+
+interface CategoryViewProps {
+  category: MainCategory;
+  state: HiggsWatchState;
+  resolvedTheme: ResolvedTheme;
+  filterRailOpen: boolean;
+  onOpenEntry: (entryId: string) => void;
+  onMoveEntryToSection: (entryId: string, targetSectionId: string) => void;
+  onReorderSections: (category: MainCategory, orderedIds: string[]) => void;
+  onOpenAddForCategory: (category: MainCategory) => void;
+}
+
+export function CategoryView({
+  category,
+  state,
+  resolvedTheme,
+  filterRailOpen,
+  onOpenEntry,
+  onMoveEntryToSection,
+  onReorderSections,
+  onOpenAddForCategory,
+}: CategoryViewProps) {
+  const sections = useMemo(
+    () => getCategorySections(state, category),
+    [state, category]
+  );
+
+  // Movies defaults to 'To Watch' (so seeded Demon Slayer shows immediately); Anime/Manga default to Watching/Reading
+  const defaultQuickSlot: QuickStatusSlot =
+    category === 'movie' ? 'to_watch' : 'watching';
+
+  const [quickSlot, setQuickSlot] = useState<QuickStatusSlot | 'custom' | 'all'>(
+    defaultQuickSlot
+  );
+  const [selectedCustomSectionIds, setSelectedCustomSectionIds] = useState<string[]>([]);
+  const [otherSectionsExpanded, setOtherSectionsExpanded] = useState(false);
+
+  const [selectedSubcategory, setSelectedSubcategory] = useState<string>('all');
+  const [selectedLabels, setSelectedLabels] = useState<string[]>([]);
+  const [selectedRating, setSelectedRating] = useState<RatingTier | 'all'>('all');
+  const [sortMode, setSortMode] = useState<SortMode>('updated_desc');
+
+  // Drag state
+  const [draggingEntryId, setDraggingEntryId] = useState<string | null>(null);
+  const [dragOverSectionId, setDragOverSectionId] = useState<string | null>(null);
+  const [draggingSectionId, setDraggingSectionId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setQuickSlot(category === 'movie' ? 'to_watch' : 'watching');
+    setSelectedCustomSectionIds([]);
+    setOtherSectionsExpanded(false);
+    setSelectedSubcategory('all');
+    setSelectedLabels([]);
+    setSelectedRating('all');
+  }, [category]);
+
+  const categoryEntries = useMemo(
+    () => state.entries.filter((e) => e.category === category),
+    [state.entries, category]
+  );
+
+  const bannerEntries = useMemo(
+    () => sortEntries(categoryEntries.filter((e) => e.isBanner), 'updated_desc'),
+    [categoryEntries]
+  );
+
+  const availableLabels = useMemo(() => {
+    const set = new Set<string>();
+    for (const e of categoryEntries) {
+      for (const lbl of e.labels) set.add(lbl);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [categoryEntries]);
+
+  const subcategories = state.subcategories[category] ?? [];
+
+  const quickSectionIds = useMemo(
+    () => ({
+      to_watch: getQuickStatusSectionId(sections, category, 'to_watch'),
+      watching: getQuickStatusSectionId(sections, category, 'watching'),
+      rewatch: getQuickStatusSectionId(sections, category, 'rewatch'),
+    }),
+    [sections, category]
+  );
+
+  const otherSections = useMemo(() => {
+    const quickSet = new Set(
+      Object.values(quickSectionIds).filter(Boolean) as string[]
+    );
+    return sections.filter((s) => !quickSet.has(s.id));
+  }, [sections, quickSectionIds]);
+
+  const visibleSections: CategorySection[] = useMemo(() => {
+    if (quickSlot === 'all') return sections;
+    if (quickSlot === 'custom') {
+      if (selectedCustomSectionIds.length === 0) return sections;
+      const set = new Set(selectedCustomSectionIds);
+      return sections.filter((s) => set.has(s.id));
+    }
+    const targetId = quickSectionIds[quickSlot];
+    if (!targetId) return sections;
+    return sections.filter((s) => s.id === targetId);
+  }, [quickSlot, selectedCustomSectionIds, sections, quickSectionIds]);
+
+  const filteredEntries = useMemo(() => {
+    const list = categoryEntries.filter((entry) => {
+      if (
+        selectedSubcategory !== 'all' &&
+        entry.subcategory !== selectedSubcategory
+      ) {
+        return false;
+      }
+      if (selectedRating !== 'all' && entry.rating !== selectedRating) {
+        return false;
+      }
+      if (selectedLabels.length > 0) {
+        const hasAll = selectedLabels.every((lbl) =>
+          entry.labels.includes(lbl)
+        );
+        if (!hasAll) return false;
+      }
+      return true;
+    });
+    return sortEntries(list, sortMode);
+  }, [
+    categoryEntries,
+    selectedSubcategory,
+    selectedRating,
+    selectedLabels,
+    sortMode,
+  ]);
+
+  const sectionCountMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const entry of filteredEntries) {
+      const eff = getEffectiveSectionId(entry, sections);
+      map.set(eff, (map.get(eff) ?? 0) + 1);
+    }
+    return map;
+  }, [filteredEntries, sections]);
+
+  const toggleLabel = (lbl: string) => {
+    setSelectedLabels((prev) =>
+      prev.includes(lbl) ? prev.filter((l) => l !== lbl) : [...prev, lbl]
+    );
+  };
+
+  const toggleOtherSection = (sectionId: string) => {
+    setQuickSlot('custom');
+    setSelectedCustomSectionIds((prev) =>
+      prev.includes(sectionId)
+        ? prev.filter((id) => id !== sectionId)
+        : [...prev, sectionId]
+    );
+  };
+
+  const hasSecondaryFilters =
+    selectedSubcategory !== 'all' ||
+    selectedRating !== 'all' ||
+    selectedLabels.length > 0;
+
+  const handleCardDragStart = (e: React.DragEvent, entryId: string) => {
+    setDraggingEntryId(entryId);
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('application/x-higgswatch-entry', entryId);
+  };
+
+  const handleCardDragEnd = () => {
+    setDraggingEntryId(null);
+    setDragOverSectionId(null);
+  };
+
+  const handleDropOnSection = (e: React.DragEvent, targetSectionId: string) => {
+    e.preventDefault();
+    const entryId =
+      draggingEntryId ||
+      e.dataTransfer.getData('application/x-higgswatch-entry');
+    const draggedSecId =
+      draggingSectionId ||
+      e.dataTransfer.getData('application/x-higgswatch-section');
+
+    setDraggingEntryId(null);
+    setDraggingSectionId(null);
+    setDragOverSectionId(null);
+
+    if (entryId) {
+      onMoveEntryToSection(entryId, targetSectionId);
+      return;
+    }
+
+    if (draggedSecId && draggedSecId !== targetSectionId) {
+      const ids = sections.map((s) => s.id);
+      const fromIdx = ids.indexOf(draggedSecId);
+      const toIdx = ids.indexOf(targetSectionId);
+      if (fromIdx !== -1 && toIdx !== -1) {
+        ids.splice(fromIdx, 1);
+        ids.splice(toIdx, 0, draggedSecId);
+        onReorderSections(category, ids);
+      }
+    }
+  };
+
+  const catMeta = CATEGORY_LABELS[category];
+
+  const quickTabs: ReadonlyArray<{
+    slot: QuickStatusSlot;
+    label: string;
+    sectionId: string | null;
+  }> = [
+    {
+      slot: 'to_watch',
+      label: catMeta.quickToWatch,
+      sectionId: quickSectionIds.to_watch,
+    },
+    {
+      slot: 'watching',
+      label: catMeta.quickWatching,
+      sectionId: quickSectionIds.watching,
+    },
+    {
+      slot: 'rewatch',
+      label: catMeta.quickRewatch,
+      sectionId: quickSectionIds.rewatch,
+    },
+  ];
+
+  const gridColsClass = filterRailOpen
+    ? 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4'
+    : 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5';
+
+  return (
+    <div
+      data-testid={`category-view-${category}`}
+      className="flex flex-1 flex-col pb-16"
+    >
+      {/* Full-bleed (Dark) or Rounded Floating (Light) Category Hero Banner */}
+      {bannerEntries.length > 0 && (
+        <HeroBanner
+          entries={bannerEntries}
+          sections={state.sections}
+          resolvedTheme={resolvedTheme}
+          onOpenEntry={onOpenEntry}
+        />
+      )}
+
+      {/* Main Content Area: Full-Width Apple TV Shelves (left) + Sleek Collapsible Right Filter Rail */}
+      <div className="flex w-full flex-1 flex-col gap-6 px-8 pt-5 lg:flex-row lg:px-10">
+        {/* Primary Full-Width Apple TV Shelves Column */}
+        <div className="min-w-0 flex-1 space-y-5">
+          {/* Compact 3-Option Quick Status Segmented Pill always cleanly visible above shelves */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div
+                role="tablist"
+                aria-label={`${catMeta.plural} quick status filter`}
+                className="inline-flex items-center gap-0.5 rounded-full p-1"
+                style={{
+                  backgroundColor: 'var(--seg-track)',
+                }}
+              >
+                {quickTabs.map((tab) => {
+                  const active = quickSlot === tab.slot;
+                  const count = tab.sectionId
+                    ? sectionCountMap.get(tab.sectionId) ?? 0
+                    : 0;
+                  return (
+                    <button
+                      key={tab.slot}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => {
+                        setQuickSlot(tab.slot);
+                        setSelectedCustomSectionIds([]);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[13px] font-semibold transition-all duration-200 cursor-pointer whitespace-nowrap"
+                      style={{
+                        backgroundColor: active
+                          ? 'var(--seg-thumb)'
+                          : 'transparent',
+                        color: active
+                          ? 'var(--seg-thumb-fg)'
+                          : 'var(--seg-inactive-fg)',
+                        boxShadow: active ? 'var(--seg-thumb-shadow)' : 'none',
+                      }}
+                    >
+                      <span>{tab.label}</span>
+                      <span
+                        className="tabular-nums text-[11.5px]"
+                        style={{ opacity: active ? 0.65 : 0.7 }}
+                      >
+                        {count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Active secondary filter chips inline when applied */}
+              {selectedSubcategory !== 'all' && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedSubcategory('all')}
+                  className="tv-capsule inline-flex items-center gap-1 rounded-full px-2.5 py-1 cursor-pointer"
+                >
+                  <span>{selectedSubcategory}</span>
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+
+              {selectedRating !== 'all' && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedRating('all')}
+                  className="tv-capsule inline-flex items-center gap-1 rounded-full px-2.5 py-1 cursor-pointer"
+                >
+                  <span>{selectedRating}</span>
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+
+              {selectedLabels.map((lbl) => (
+                <button
+                  key={lbl}
+                  type="button"
+                  onClick={() => toggleLabel(lbl)}
+                  className="tv-capsule inline-flex items-center gap-1 rounded-full px-2.5 py-1 cursor-pointer"
+                >
+                  <span>{lbl}</span>
+                  <X className="h-3 w-3" />
+                </button>
+              ))}
+            </div>
+
+            {quickSlot === 'all' || quickSlot === 'custom' ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setQuickSlot(defaultQuickSlot);
+                  setSelectedCustomSectionIds([]);
+                }}
+                className="text-[12.5px] font-semibold cursor-pointer transition-opacity hover:opacity-75"
+                style={{ color: 'var(--label)' }}
+              >
+                Back to{' '}
+                {category === 'movie'
+                  ? catMeta.quickToWatch
+                  : catMeta.quickWatching}
+              </button>
+            ) : null}
+          </div>
+
+          {/* Compact Frosted Drag-Drop Dock: revealed ONLY while dragging a card */}
+          {draggingEntryId && (
+            <div
+              data-testid="drag-drop-dock"
+              className="tv-vibrancy-strong animate-tv-fade rounded-[16px] px-4 py-3"
+              style={{
+                boxShadow: 'inset 0 0 0 1px var(--active-pill-border)',
+              }}
+            >
+              <p
+                className="mb-2 text-[11px] font-semibold uppercase tracking-[0.06em]"
+                style={{ color: 'var(--label-2)' }}
+              >
+                Drop onto a section to move
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {sections.map((sec) => {
+                  const isOver = dragOverSectionId === sec.id;
+                  return (
+                    <div
+                      key={sec.id}
+                      data-testid={`drop-chip-${sec.id}`}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setDragOverSectionId(sec.id);
+                      }}
+                      onDragLeave={() =>
+                        setDragOverSectionId((prev) =>
+                          prev === sec.id ? null : prev
+                        )
+                      }
+                      onDrop={(e) => handleDropOnSection(e, sec.id)}
+                      className="inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-[12.5px] font-semibold transition-all"
+                      style={{
+                        backgroundColor: isOver
+                          ? 'var(--cta-primary-bg)'
+                          : 'var(--surface-2)',
+                        color: isOver ? 'var(--cta-primary-fg)' : 'var(--label)',
+                        boxShadow: isOver
+                          ? '0 0 0 2px var(--active-pill-border)'
+                          : 'inset 0 0 0 1px var(--hairline)',
+                      }}
+                    >
+                      <span
+                        style={{
+                          color: isOver
+                            ? 'var(--cta-primary-fg)'
+                            : SWATCH_HEX_MAP[sec.color],
+                        }}
+                      >
+                        <SectionIcon icon={sec.icon} className="h-3.5 w-3.5" />
+                      </span>
+                      <span>{sec.name}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Clean Borderless Apple TV Shelves (Zero Trello dashed empty boxes) */}
+          <div className="space-y-8">
+            {visibleSections.map((section) => {
+              const secEntries = filteredEntries.filter(
+                (entry) => getEffectiveSectionId(entry, sections) === section.id
+              );
+              const isDropTarget = dragOverSectionId === section.id;
+
+              return (
+                <section
+                  key={section.id}
+                  data-testid={`section-shelf-${section.id}`}
+                  aria-label={`${section.name} section`}
+                  draggable={visibleSections.length > 1}
+                  onDragStart={(e) => {
+                    if (draggingEntryId) return;
+                    setDraggingSectionId(section.id);
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData(
+                      'application/x-higgswatch-section',
+                      section.id
+                    );
+                  }}
+                  onDragEnd={() => {
+                    setDraggingSectionId(null);
+                    setDragOverSectionId(null);
+                  }}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setDragOverSectionId(section.id);
+                  }}
+                  onDragLeave={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                      setDragOverSectionId((prev) =>
+                        prev === section.id ? null : prev
+                      );
+                    }
+                  }}
+                  onDrop={(e) => handleDropOnSection(e, section.id)}
+                  className="rounded-[16px] transition-all duration-200"
+                  style={
+                    isDropTarget
+                      ? {
+                          padding: '14px',
+                          backgroundColor: 'var(--active-pill-bg)',
+                          boxShadow: 'inset 0 0 0 1.5px var(--active-pill-border)',
+                        }
+                      : undefined
+                  }
+                >
+                  <header className="mb-3.5 flex items-center justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      {visibleSections.length > 1 && (
+                        <GripVertical
+                          aria-hidden="true"
+                          className="h-4 w-4 shrink-0 cursor-grab opacity-40"
+                          style={{ color: 'var(--label-2)' }}
+                        />
+                      )}
+                      <span
+                        className="shrink-0"
+                        style={{ color: SWATCH_HEX_MAP[section.color] }}
+                      >
+                        <SectionIcon icon={section.icon} className="h-4 w-4" />
+                      </span>
+                      <h2
+                        className="font-display truncate text-[19px] font-bold sm:text-[20px]"
+                        style={{ color: 'var(--label)' }}
+                      >
+                        {section.name}
+                      </h2>
+                      <span
+                        className="tabular-nums text-[13px] font-medium"
+                        style={{ color: 'var(--label-3)' }}
+                        data-testid={`section-count-${section.id}`}
+                      >
+                        {secEntries.length}
+                      </span>
+                    </div>
+                  </header>
+
+                  {secEntries.length > 0 ? (
+                    <div className={`grid gap-4 ${gridColsClass}`}>
+                      {secEntries.map((entry) => (
+                        <MediaCard
+                          key={entry.id}
+                          entry={entry}
+                          sections={state.sections}
+                          draggable
+                          onOpen={onOpenEntry}
+                          onDragStart={handleCardDragStart}
+                          onDragEnd={handleCardDragEnd}
+                        />
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="flex items-center justify-between py-4">
+                      <p
+                        className="text-[13.5px]"
+                        style={{ color: 'var(--label-3)' }}
+                      >
+                        No entries in {section.name}
+                      </p>
+                      {categoryEntries.length === 0 && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenAddForCategory(category)}
+                          className="tv-btn-primary rounded-full px-4 py-1.5 text-[12.5px] font-semibold cursor-pointer"
+                        >
+                          Add {catMeta.name}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </section>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Lightweight Borderless Right-Side Filter Rail (Collapsed by default, toggled via TopBar Filter icon) */}
+        {filterRailOpen && (
+          <aside
+            aria-label="Category filters"
+            data-testid="category-filter-rail"
+            className="animate-tv-fade w-full shrink-0 lg:w-[210px] lg:pl-5"
+            style={{
+              borderLeft: '1px solid var(--hairline)',
+            }}
+          >
+            <div className="sticky top-20 space-y-5 pb-6">
+              {/* Quick Status & Collapsible Other Sections */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span
+                    className="text-[11px] font-semibold uppercase tracking-[0.06em]"
+                    style={{ color: 'var(--label-3)' }}
+                  >
+                    Sections
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setQuickSlot((prev) =>
+                        prev === 'all' ? defaultQuickSlot : 'all'
+                      )
+                    }
+                    className="text-[11.5px] font-semibold cursor-pointer transition-opacity hover:opacity-75"
+                    style={{ color: 'var(--label)' }}
+                  >
+                    {quickSlot === 'all' ? 'Focused' : 'Show all'}
+                  </button>
+                </div>
+
+                <div className="space-y-0.5">
+                  {quickTabs.map((item) => {
+                    const active = quickSlot === item.slot;
+                    const count = item.sectionId
+                      ? sectionCountMap.get(item.sectionId) ?? 0
+                      : 0;
+                    const secObj = sections.find((s) => s.id === item.sectionId);
+                    return (
+                      <button
+                        key={item.slot}
+                        type="button"
+                        onClick={() => {
+                          setQuickSlot(item.slot);
+                          setSelectedCustomSectionIds([]);
+                        }}
+                        className="flex w-full items-center justify-between rounded-[9px] px-2.5 py-1.5 text-[13px] font-medium transition-colors cursor-pointer"
+                        style={{
+                          backgroundColor: active
+                            ? 'var(--sidebar-active-bg)'
+                            : 'transparent',
+                          color: active ? 'var(--label)' : 'var(--label-2)',
+                        }}
+                      >
+                        <span className="flex min-w-0 items-center gap-2">
+                          {secObj && (
+                            <span style={{ color: SWATCH_HEX_MAP[secObj.color] }}>
+                              <SectionIcon
+                                icon={secObj.icon}
+                                className="h-3.5 w-3.5"
+                              />
+                            </span>
+                          )}
+                          <span className="truncate">{item.label}</span>
+                        </span>
+                        <span className="tabular-nums text-[11.5px] opacity-65">
+                          {count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Compact collapsible Other Sections accordion */}
+                {otherSections.length > 0 && (
+                  <div className="pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setOtherSectionsExpanded((v) => !v)}
+                      aria-expanded={otherSectionsExpanded}
+                      className="flex w-full items-center justify-between py-1 text-[12px] font-medium cursor-pointer"
+                      style={{ color: 'var(--label-2)' }}
+                    >
+                      <span>Other Sections</span>
+                      <ChevronDown
+                        className={`h-3.5 w-3.5 transition-transform ${
+                          otherSectionsExpanded ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
+
+                    {otherSectionsExpanded && (
+                      <div className="mt-1 space-y-0.5">
+                        {otherSections.map((sec) => {
+                          const active =
+                            quickSlot === 'all' ||
+                            (quickSlot === 'custom' &&
+                              selectedCustomSectionIds.includes(sec.id));
+                          const count = sectionCountMap.get(sec.id) ?? 0;
+                          return (
+                            <button
+                              key={sec.id}
+                              type="button"
+                              onClick={() => toggleOtherSection(sec.id)}
+                              className="flex w-full items-center justify-between rounded-[9px] px-2.5 py-1.5 text-[12.5px] transition-colors cursor-pointer"
+                              style={{
+                                backgroundColor: active
+                                  ? 'var(--sidebar-active-bg)'
+                                  : 'transparent',
+                                color: active ? 'var(--label)' : 'var(--label-2)',
+                              }}
+                            >
+                              <span className="flex min-w-0 items-center gap-2">
+                                <span style={{ color: SWATCH_HEX_MAP[sec.color] }}>
+                                  <SectionIcon
+                                    icon={sec.icon}
+                                    className="h-3.5 w-3.5"
+                                  />
+                                </span>
+                                <span className="truncate">{sec.name}</span>
+                              </span>
+                              <span className="tabular-nums text-[11px] opacity-65">
+                                {count}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Subcategory Filter */}
+              <div
+                className="space-y-2 pt-4"
+                style={{ borderTop: '1px solid var(--hairline)' }}
+              >
+                <span
+                  className="block text-[11px] font-semibold uppercase tracking-[0.06em]"
+                  style={{ color: 'var(--label-3)' }}
+                >
+                  Subcategory
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSubcategory('all')}
+                    className="rounded-full px-2.5 py-1 text-[11.5px] font-medium cursor-pointer transition-colors"
+                    style={{
+                      backgroundColor:
+                        selectedSubcategory === 'all'
+                          ? 'var(--cta-primary-bg)'
+                          : 'var(--surface)',
+                      color:
+                        selectedSubcategory === 'all'
+                          ? 'var(--cta-primary-fg)'
+                          : 'var(--label-2)',
+                    }}
+                  >
+                    All
+                  </button>
+                  {subcategories.map((sub) => {
+                    const active = selectedSubcategory === sub;
+                    return (
+                      <button
+                        key={sub}
+                        type="button"
+                        onClick={() =>
+                          setSelectedSubcategory(active ? 'all' : sub)
+                        }
+                        className="rounded-full px-2.5 py-1 text-[11.5px] font-medium cursor-pointer transition-colors"
+                        style={{
+                          backgroundColor: active
+                            ? 'var(--cta-primary-bg)'
+                            : 'var(--surface)',
+                          color: active
+                            ? 'var(--cta-primary-fg)'
+                            : 'var(--label-2)',
+                        }}
+                      >
+                        {sub}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Rating Tier Filter */}
+              <div
+                className="space-y-2 pt-4"
+                style={{ borderTop: '1px solid var(--hairline)' }}
+              >
+                <label
+                  htmlFor="category-rating-filter"
+                  className="block text-[11px] font-semibold uppercase tracking-[0.06em]"
+                  style={{ color: 'var(--label-3)' }}
+                >
+                  Rating
+                </label>
+                <div className="relative">
+                  <select
+                    id="category-rating-filter"
+                    value={selectedRating}
+                    onChange={(e) =>
+                      setSelectedRating(e.target.value as RatingTier | 'all')
+                    }
+                    className="h-8 w-full appearance-none rounded-[9px] pl-2.5 pr-7 text-[12.5px] font-medium cursor-pointer"
+                    style={{
+                      backgroundColor: 'var(--surface)',
+                      color: 'var(--label)',
+                      boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                    }}
+                  >
+                    <option value="all">All Ratings</option>
+                    {[...RATING_TIERS].reverse().map((tier) => (
+                      <option key={tier} value={tier}>
+                        {tier}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-1/2 right-2 h-3.5 w-3.5 -translate-y-1/2"
+                    style={{ color: 'var(--label-3)' }}
+                  />
+                </div>
+              </div>
+
+              {/* Labels Multi-Select */}
+              {availableLabels.length > 0 && (
+                <div
+                  className="space-y-2 pt-4"
+                  style={{ borderTop: '1px solid var(--hairline)' }}
+                >
+                  <span
+                    className="block text-[11px] font-semibold uppercase tracking-[0.06em]"
+                    style={{ color: 'var(--label-3)' }}
+                  >
+                    Labels
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {availableLabels.map((lbl) => {
+                      const active = selectedLabels.includes(lbl);
+                      return (
+                        <button
+                          key={lbl}
+                          type="button"
+                          onClick={() => toggleLabel(lbl)}
+                          className="rounded-md px-2 py-1 text-[11px] font-medium cursor-pointer transition-colors"
+                          style={{
+                            backgroundColor: active
+                              ? 'var(--cta-primary-bg)'
+                              : 'var(--surface)',
+                            color: active
+                              ? 'var(--cta-primary-fg)'
+                              : 'var(--label-2)',
+                          }}
+                        >
+                          {lbl}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Sort Dropdown */}
+              <div
+                className="space-y-2 pt-4"
+                style={{ borderTop: '1px solid var(--hairline)' }}
+              >
+                <label
+                  htmlFor="category-sort-select"
+                  className="block text-[11px] font-semibold uppercase tracking-[0.06em]"
+                  style={{ color: 'var(--label-3)' }}
+                >
+                  Sort By
+                </label>
+                <div className="relative">
+                  <select
+                    id="category-sort-select"
+                    value={sortMode}
+                    onChange={(e) => setSortMode(e.target.value as SortMode)}
+                    className="h-8 w-full appearance-none rounded-[9px] pl-2.5 pr-7 text-[12.5px] font-medium cursor-pointer"
+                    style={{
+                      backgroundColor: 'var(--surface)',
+                      color: 'var(--label)',
+                      boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                    }}
+                  >
+                    <option value="updated_desc">Recently Updated</option>
+                    <option value="title_asc">Title A–Z</option>
+                    <option value="rating_desc">Rating High–Low</option>
+                  </select>
+                  <ChevronDown
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-1/2 right-2 h-3.5 w-3.5 -translate-y-1/2"
+                    style={{ color: 'var(--label-3)' }}
+                  />
+                </div>
+              </div>
+
+              {hasSecondaryFilters && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedSubcategory('all');
+                    setSelectedRating('all');
+                    setSelectedLabels([]);
+                  }}
+                  className="tv-btn-glass flex w-full items-center justify-center gap-1.5 rounded-full py-1.5 text-[12px] font-medium cursor-pointer"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  <span>Reset filters</span>
+                </button>
+              )}
+            </div>
+          </aside>
+        )}
+      </div>
+    </div>
+  );
+}

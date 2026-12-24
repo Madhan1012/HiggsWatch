@@ -1,0 +1,32 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+build/
+coverage/
+frontend/dist/
+backend/internal/web/dist/*
+!backend/internal/web/dist/.gitkeep
+
+# Compiled binaries
+higgswatch
+bin/
+
+# Databases
+*.db
+*.db-*
+
+# Environment files
+.env
+.env*
+!.env.example
+
+# Logs and editor scratch files
+*.log
+.DS_Store
+.vscode/
+.idea/
+.antigravity/
+*.swp
+*~
