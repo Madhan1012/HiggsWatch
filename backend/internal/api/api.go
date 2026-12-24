@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"higgswatch/internal/lookup"
 	"higgswatch/internal/models"
 	"higgswatch/internal/service"
 )
@@ -15,12 +16,32 @@ const maxJSONBodyBytes = 10 << 20 // 10 MiB limit for import backups
 
 // Handler wraps the REST API routes using Go 1.22+ http.ServeMux routing.
 type Handler struct {
-	svc *service.Service
+	svc    *service.Service
+	lookup *lookup.Client
 }
 
 // New constructs a Handler backed by svc.
-func New(svc *service.Service) *Handler {
-	return &Handler{svc: svc}
+func New(svc *service.Service, opts ...Option) *Handler {
+	h := &Handler{
+		svc:    svc,
+		lookup: lookup.NewClient(lookup.Options{}),
+	}
+	for _, opt := range opts {
+		opt(h)
+	}
+	return h
+}
+
+// Option customizes a Handler.
+type Option func(*Handler)
+
+// WithLookupClient injects a custom metadata lookup client.
+func WithLookupClient(c *lookup.Client) Option {
+	return func(h *Handler) {
+		if c != nil {
+			h.lookup = c
+		}
+	}
 }
 
 // Register mounts all API routes and /healthz onto mux.
@@ -56,6 +77,9 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/export", h.handleExport)
 	mux.HandleFunc("POST /api/v1/import", h.handleImport)
 	mux.HandleFunc("POST /api/v1/reset", h.handleReset)
+
+	mux.HandleFunc("GET /api/v1/lookup", h.handleLookup)
+	mux.HandleFunc("GET /api/v1/lookup/detail", h.handleLookupDetail)
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {
@@ -394,4 +418,67 @@ func (h *Handler) handleReset(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, boot)
+}
+
+func writeLookupError(w http.ResponseWriter, err error) {
+	var rl *lookup.RateLimitError
+	if errors.As(err, &rl) {
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{
+			"error": map[string]any{
+				"code":        "rate_limited",
+				"retry_after": rl.RetryAfter,
+				"message":     rl.Error(),
+			},
+		})
+		return
+	}
+	var br *lookup.BadRequestError
+	if errors.As(err, &br) {
+		writeJSON(w, http.StatusBadRequest, map[string]any{
+			"error": map[string]any{
+				"code":    "bad_request",
+				"message": br.Error(),
+			},
+		})
+		return
+	}
+	var nf *lookup.NotFoundError
+	if errors.As(err, &nf) {
+		writeJSON(w, http.StatusNotFound, map[string]any{
+			"error": map[string]any{
+				"code":    "not_found",
+				"message": nf.Error(),
+			},
+		})
+		return
+	}
+	writeJSON(w, http.StatusBadGateway, map[string]any{
+		"error": map[string]any{
+			"code":    "upstream_error",
+			"message": err.Error(),
+		},
+	})
+}
+
+func (h *Handler) handleLookup(w http.ResponseWriter, r *http.Request) {
+	cat := models.MainCategory(strings.ToLower(strings.TrimSpace(r.URL.Query().Get("category"))))
+	q := r.URL.Query().Get("q")
+	results, err := h.lookup.Search(r.Context(), cat, q)
+	if err != nil {
+		writeLookupError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"results": results})
+}
+
+func (h *Handler) handleLookupDetail(w http.ResponseWriter, r *http.Request) {
+	cat := models.MainCategory(strings.ToLower(strings.TrimSpace(r.URL.Query().Get("category"))))
+	provider := r.URL.Query().Get("provider")
+	id := r.URL.Query().Get("id")
+	detail, err := h.lookup.GetDetail(r.Context(), cat, provider, id)
+	if err != nil {
+		writeLookupError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, detail)
 }

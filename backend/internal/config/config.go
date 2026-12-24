@@ -16,10 +16,11 @@ const (
 
 // Config holds runtime server configuration loaded from environment variables.
 type Config struct {
-	Host   string
-	Port   int
-	DBPath string
-	LogLvl string
+	Host      string
+	Port      int
+	DBPath    string
+	LogLvl    string
+	TMDBToken string
 }
 
 // Addr returns the host:port listen address.
@@ -62,9 +63,10 @@ func Load() (Config, error) {
 	}
 
 	return Config{
-		Host:   host,
-		Port:   port,
-		DBPath: dbPath,
-		LogLvl: strings.ToLower(logLvl),
+		Host:      host,
+		Port:      port,
+		DBPath:    dbPath,
+		LogLvl:    strings.ToLower(logLvl),
+		TMDBToken: strings.TrimSpace(os.Getenv("HIGGSWATCH_TMDB_TOKEN")),
 	}, nil
 }

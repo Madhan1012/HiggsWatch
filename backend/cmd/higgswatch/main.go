@@ -14,6 +14,7 @@ import (
 	"higgswatch/internal/api"
 	"higgswatch/internal/config"
 	"higgswatch/internal/db"
+	"higgswatch/internal/lookup"
 	"higgswatch/internal/service"
 	"higgswatch/internal/web"
 )
@@ -50,7 +51,8 @@ func main() {
 
 	svc := service.New(conn)
 	mux := http.NewServeMux()
-	api.New(svc).Register(mux)
+	lookupClient := lookup.NewClient(lookup.Options{TMDBToken: cfg.TMDBToken})
+	api.New(svc, api.WithLookupClient(lookupClient)).Register(mux)
 
 	spa, err := web.Handler()
 	if err != nil {
