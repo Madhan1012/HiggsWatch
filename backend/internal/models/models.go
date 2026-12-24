@@ -1,0 +1,193 @@
+package models
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"net/url"
+	"strings"
+	"time"
+)
+
+const StateVersion = 3
+
+// MainCategory matches frontend MainCategory.
+type MainCategory string
+
+const (
+	CategoryAnime MainCategory = "anime"
+	CategoryManga MainCategory = "manga"
+	CategoryMovie MainCategory = "movie"
+)
+
+var ValidCategories = map[MainCategory]bool{
+	CategoryAnime: true,
+	CategoryManga: true,
+	CategoryMovie: true,
+}
+
+var AllCategories = []MainCategory{
+	CategoryAnime,
+	CategoryManga,
+	CategoryMovie,
+}
+
+var ValidRatings = map[string]bool{
+	"Unrated":   true,
+	"Slop":      true,
+	"Good Slop": true,
+	"Decent":    true,
+	"Good":      true,
+	"Nice":      true,
+	"Best":      true,
+	"Goated":    true,
+	"Cinema":    true,
+}
+
+var ValidIcons = map[string]bool{
+	"play":     true,
+	"bookmark": true,
+	"clock":    true,
+	"pause":    true,
+	"repeat":   true,
+	"check":    true,
+	"xcircle":  true,
+	"flame":    true,
+	"sparkles": true,
+	"star":     true,
+	"heart":    true,
+	"book":     true,
+	"film":     true,
+	"tv":       true,
+	"layers":   true,
+	"archive":  true,
+	"flag":     true,
+	"zap":      true,
+}
+
+var ValidSwatches = map[string]bool{
+	"white":  true,
+	"blue":   true,
+	"green":  true,
+	"orange": true,
+	"red":    true,
+	"purple": true,
+	"pink":   true,
+	"teal":   true,
+	"indigo": true,
+	"gray":   true,
+}
+
+var ValidQuickSlots = map[string]bool{
+	"to_watch": true,
+	"watching": true,
+	"rewatch":  true,
+}
+
+// CategorySection matches frontend CategorySection JSON shape.
+type CategorySection struct {
+	ID              string       `json:"id"`
+	Category        MainCategory `json:"category"`
+	Name            string       `json:"name"`
+	Icon            string       `json:"icon"`
+	Color           string       `json:"color"`
+	Order           int          `json:"order"`
+	IsRewatchColumn bool         `json:"isRewatchColumn,omitempty"`
+	QuickSlot       string       `json:"quickSlot,omitempty"`
+}
+
+// SubcategoryRecord represents a row in the subcategories table (used by API CRUD).
+type SubcategoryRecord struct {
+	ID       string       `json:"id"`
+	Category MainCategory `json:"category"`
+	Name     string       `json:"name"`
+	Order    int          `json:"order"`
+}
+
+// MediaPart matches frontend MediaPart JSON shape.
+type MediaPart struct {
+	ID        string   `json:"id"`
+	Label     string   `json:"label"`
+	Current   float64  `json:"current"`
+	Total     *int     `json:"total"`
+	StreamURL string   `json:"streamUrl,omitempty"`
+	Order     int      `json:"order"`
+}
+
+// MediaEntry matches frontend MediaEntry JSON shape.
+type MediaEntry struct {
+	ID               string       `json:"id"`
+	Title            string       `json:"title"`
+	Category         MainCategory `json:"category"`
+	Subcategory      string       `json:"subcategory"`
+	SectionID        string       `json:"sectionId"`
+	IsHome           bool         `json:"isHome"`
+	IsBanner         bool         `json:"isBanner"`
+	IsRewatch        bool         `json:"isRewatch"`
+	Labels           []string     `json:"labels"`
+	Rating           string       `json:"rating"`
+	CoverURL         string       `json:"coverUrl,omitempty"`
+	FallbackCoverURL string       `json:"fallbackCoverUrl,omitempty"`
+	StreamURL        string       `json:"streamUrl,omitempty"`
+	Parts            []MediaPart  `json:"parts"`
+	RelatedIDs       []string     `json:"relatedIds"`
+	CreatedAt        string       `json:"createdAt"`
+	UpdatedAt        string       `json:"updatedAt"`
+}
+
+// Preferences matches the synced client preferences stored in SQLite.
+type Preferences struct {
+	Theme                         string `json:"theme"`
+	DefaultHomeQuickSlot          string `json:"defaultHomeQuickSlot"`
+	DefaultCategoryFilterRailOpen bool   `json:"defaultCategoryFilterRailOpen"`
+	SidebarCollapsed              bool   `json:"sidebarCollapsed"`
+	LastExportedAt                string `json:"lastExportedAt,omitempty"`
+}
+
+// BootstrapPayload is returned by GET /api/v1/bootstrap.
+type BootstrapPayload struct {
+	Version       int                       `json:"version"`
+	Entries       []MediaEntry              `json:"entries"`
+	Sections      []CategorySection         `json:"sections"`
+	Subcategories map[MainCategory][]string `json:"subcategories"`
+	Preferences   Preferences               `json:"preferences"`
+}
+
+// ExportPayload is returned by GET /api/v1/export and accepted by POST /api/v1/import.
+type ExportPayload struct {
+	Version       int                       `json:"version"`
+	ExportedAt    string                    `json:"exportedAt"`
+	Entries       []MediaEntry              `json:"entries"`
+	Sections      []CategorySection         `json:"sections"`
+	Subcategories map[MainCategory][]string `json:"subcategories"`
+	Preferences   *Preferences              `json:"preferences,omitempty"`
+}
+
+// GenerateID creates a prefixed random identifier.
+func GenerateID(prefix string) string {
+	b := make([]byte, 4)
+	_, _ = rand.Read(b)
+	return fmt.Sprintf("%s_%s_%s", prefix, fmt.Sprintf("%x", time.Now().UnixMilli()), hex.EncodeToString(b))
+}
+
+// NowISO returns the current UTC timestamp in RFC3339 format.
+func NowISO() string {
+	return time.Now().UTC().Format(time.RFC3339Nano)
+}
+
+// ValidateOptionalURL verifies an optional URL is empty or uses http/https scheme.
+func ValidateOptionalURL(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", nil
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return "", fmt.Errorf("invalid URL: %w", err)
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if (scheme != "http" && scheme != "https") || u.Host == "" {
+		return "", fmt.Errorf("URL must use http:// or https:// scheme with a valid host")
+	}
+	return u.String(), nil
+}
