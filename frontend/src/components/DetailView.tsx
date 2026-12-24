@@ -369,8 +369,28 @@ export function DetailView({
       {/* Clean 2-Column Apple TV Hero Footer */}
       <div className="relative z-10 w-full px-8 pt-16 pb-7 lg:px-10 sm:pt-20">
         <div className="grid grid-cols-1 items-end gap-5 lg:grid-cols-12">
-          {/* Left Column (~60%): Title + ONE inline metadata line + ONLY Open Site solid white + Apple Blue tinted glass toggles */}
-          <div className="space-y-3 lg:col-span-7">
+          {/* Left Column (~60%): Optional vertical 2:3 Manga poster + Title + inline metadata + actions */}
+          <div className="flex items-end gap-5 lg:col-span-7">
+            {entry.category === 'manga' && (
+              <div
+                data-testid="detail-manga-poster"
+                className="hidden aspect-[2/3] w-28 shrink-0 overflow-hidden rounded-[12px] sm:block md:w-32"
+                style={{
+                  backgroundColor: '#141416',
+                  boxShadow:
+                    '0 14px 36px rgba(0,0,0,0.55), 0 0 0 1px rgba(255,255,255,0.16)',
+                }}
+              >
+                <CoverArt
+                  key={`${entry.id}-portrait`}
+                  entry={entry}
+                  monogramSize="md"
+                  objectPosition="top"
+                  eager
+                />
+              </div>
+            )}
+            <div className="min-w-0 flex-1 space-y-3">
             <div className="space-y-1.5">
               <h1 className="font-display text-[32px] leading-[1.06] font-bold tracking-[-0.03em] text-white sm:text-[42px] text-balance">
                 {entry.title}
@@ -446,6 +466,7 @@ export function DetailView({
                 <Repeat className="h-3.5 w-3.5" />
                 <span>{catMeta.quickRewatch}</span>
               </button>
+            </div>
             </div>
           </div>
 

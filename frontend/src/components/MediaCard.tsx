@@ -71,6 +71,8 @@ export function MediaCard({
     metaParts.push(entry.subcategory.toUpperCase());
   }
 
+  const isManga = entry.category === 'manga';
+
   return (
     <article
       draggable={draggable}
@@ -100,14 +102,20 @@ export function MediaCard({
         <CoverArt entry={entry} eager={false} />
       </div>
 
-      {/* Widescreen poster frame */}
+      {/* Poster frame: vertical 2:3 for Manga, widescreen 16:9 for Anime/Movies */}
       <div
-        className="tv-poster-frame relative aspect-[16/9] w-full overflow-hidden rounded-[14px]"
+        className={`tv-poster-frame relative ${
+          isManga ? 'aspect-[2/3]' : 'aspect-[16/9]'
+        } w-full overflow-hidden rounded-[14px]`}
         style={{
           boxShadow: 'var(--shadow-card), 0 0 0 1px var(--hairline)',
         }}
       >
-        <CoverArt entry={entry} eager />
+        <CoverArt
+          entry={entry}
+          eager
+          objectPosition={isManga ? 'top' : 'center'}
+        />
 
         {/* Subtle resting bottom inner shadow for Apple TV depth + progress bar contrast */}
         <div

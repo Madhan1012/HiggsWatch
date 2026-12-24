@@ -807,7 +807,11 @@ export function EntryModal({
               ) : (
                 <div
                   data-testid="cover-url-preview"
-                  className="aspect-[16/9] w-[84px] shrink-0 overflow-hidden rounded-[10px]"
+                  className={`${
+                    category === 'manga'
+                      ? 'aspect-[2/3] w-[58px]'
+                      : 'aspect-[16/9] w-[84px]'
+                  } shrink-0 overflow-hidden rounded-[10px]`}
                   style={{
                     backgroundColor: '#141416',
                     boxShadow: 'inset 0 0 0 1px var(--hairline)',
@@ -824,6 +828,7 @@ export function EntryModal({
                     }
                     title={title || 'Cover'}
                     monogramSize="sm"
+                    objectPosition={category === 'manga' ? 'top' : 'center'}
                     onStatusChange={setCoverBroken}
                   />
                 </div>

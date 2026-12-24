@@ -221,6 +221,20 @@ func pickCover(banner, extraLarge, large string) (url string, hasBanner bool) {
 	return "", false
 }
 
+// pickMangaCover prefers vertical portrait cover art (extraLarge -> large) for 2:3 Manga posters.
+func pickMangaCover(extraLarge, large, banner string) (url string, hasBanner bool) {
+	if x := strings.TrimSpace(extraLarge); x != "" {
+		return x, strings.TrimSpace(banner) != ""
+	}
+	if l := strings.TrimSpace(large); l != "" {
+		return l, strings.TrimSpace(banner) != ""
+	}
+	if b := strings.TrimSpace(banner); b != "" {
+		return b, true
+	}
+	return "", false
+}
+
 // MapAnimeSubcategory maps AniList format + duration to HiggsWatch anime subcategory names.
 func MapAnimeSubcategory(format string, duration *int) string {
 	switch strings.ToUpper(strings.TrimSpace(format)) {
@@ -439,7 +453,13 @@ func (c *Client) searchAniList(ctx context.Context, mediaType, format, q string,
 
 	out := make([]Candidate, 0, len(raw.Data.Page.Media))
 	for _, m := range raw.Data.Page.Media {
-		cover, hasBanner := pickCover(m.BannerImage, m.CoverImage.ExtraLarge, m.CoverImage.Large)
+		var cover string
+		var hasBanner bool
+		if targetCat == models.CategoryManga {
+			cover, hasBanner = pickMangaCover(m.CoverImage.ExtraLarge, m.CoverImage.Large, m.BannerImage)
+		} else {
+			cover, hasBanner = pickCover(m.BannerImage, m.CoverImage.ExtraLarge, m.CoverImage.Large)
+		}
 		year := 0
 		if m.SeasonYear != nil && *m.SeasonYear > 0 {
 			year = *m.SeasonYear
@@ -649,7 +669,13 @@ func (c *Client) getAniListDetail(ctx context.Context, category models.MainCateg
 	if err != nil {
 		return Detail{}, err
 	}
-	cover, hasBanner := pickCover(m.BannerImage, m.CoverImage.ExtraLarge, m.CoverImage.Large)
+	var cover string
+	var hasBanner bool
+	if category == models.CategoryManga {
+		cover, hasBanner = pickMangaCover(m.CoverImage.ExtraLarge, m.CoverImage.Large, m.BannerImage)
+	} else {
+		cover, hasBanner = pickCover(m.BannerImage, m.CoverImage.ExtraLarge, m.CoverImage.Large)
+	}
 	year := 0
 	if m.SeasonYear != nil && *m.SeasonYear > 0 {
 		year = *m.SeasonYear

@@ -24,6 +24,7 @@ export interface ArtworkProps {
   className?: string;
   monogramSize?: 'sm' | 'md' | 'lg';
   eager?: boolean;
+  objectPosition?: 'center' | 'top';
   onStatusChange?: (failed: boolean) => void;
 }
 
@@ -41,6 +42,7 @@ export const Artwork = React.memo(function Artwork({
   className = '',
   monogramSize = 'md',
   eager = true,
+  objectPosition = 'center',
   onStatusChange,
 }: ArtworkProps) {
   const safeSrc = sanitizeUrl(src, true);
@@ -86,7 +88,9 @@ export const Artwork = React.memo(function Artwork({
               setFallbackFailed(true);
             }
           }}
-          className={`block h-full w-full object-cover ${className}`}
+          className={`block h-full w-full object-cover ${
+            objectPosition === 'top' ? 'object-top' : 'object-center'
+          } ${className}`}
         />
       </div>
     );
@@ -129,12 +133,14 @@ export const CoverArt = React.memo(function CoverArt({
   className = '',
   monogramSize = 'md',
   eager = true,
+  objectPosition = 'center',
   onStatusChange,
 }: {
   entry: Pick<MediaEntry, 'id' | 'title' | 'coverUrl' | 'fallbackCoverUrl'>;
   className?: string;
   monogramSize?: 'sm' | 'md' | 'lg';
   eager?: boolean;
+  objectPosition?: 'center' | 'top';
   onStatusChange?: (failed: boolean) => void;
 }) {
   return (
@@ -146,6 +152,7 @@ export const CoverArt = React.memo(function CoverArt({
       className={className}
       monogramSize={monogramSize}
       eager={eager}
+      objectPosition={objectPosition}
       onStatusChange={onStatusChange}
     />
   );

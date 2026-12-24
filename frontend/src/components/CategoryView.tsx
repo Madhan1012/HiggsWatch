@@ -1,5 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ChevronDown, GripVertical, RotateCcw, X } from 'lucide-react';
+import {
+  ChevronDown,
+  Columns3,
+  GripVertical,
+  LayoutGrid,
+  LayoutList,
+  RotateCcw,
+  X,
+} from 'lucide-react';
 import {
   getCategorySections,
   getEffectiveSectionId,
@@ -20,7 +28,20 @@ import {
 } from '../types/media';
 import { SectionIcon } from './AppleIcons';
 import { HeroBanner } from './HeroBanner';
+import { KanbanBoard } from './KanbanBoard';
 import { MediaCard } from './MediaCard';
+
+type ViewMode = 'list' | 'kanban';
+
+function readStoredViewMode(category: MainCategory): ViewMode {
+  if (typeof window === 'undefined') return 'list';
+  try {
+    const val = window.localStorage.getItem(`higgswatch_view_mode_${category}`);
+    return val === 'kanban' ? 'kanban' : 'list';
+  } catch {
+    return 'list';
+  }
+}
 
 interface CategoryViewProps {
   category: MainCategory;
@@ -29,8 +50,10 @@ interface CategoryViewProps {
   filterRailOpen: boolean;
   onOpenEntry: (entryId: string) => void;
   onMoveEntryToSection: (entryId: string, targetSectionId: string) => void;
+  onIncrementPart: (entryId: string, partId: string) => void;
   onReorderSections: (category: MainCategory, orderedIds: string[]) => void;
   onOpenAddForCategory: (category: MainCategory) => void;
+  onOpenSectionManager: (category: MainCategory) => void;
 }
 
 export function CategoryView({
@@ -40,8 +63,10 @@ export function CategoryView({
   filterRailOpen,
   onOpenEntry,
   onMoveEntryToSection,
+  onIncrementPart,
   onReorderSections,
   onOpenAddForCategory,
+  onOpenSectionManager,
 }: CategoryViewProps) {
   const sections = useMemo(
     () => getCategorySections(state, category),
@@ -62,6 +87,9 @@ export function CategoryView({
   const [selectedLabels, setSelectedLabels] = useState<string[]>([]);
   const [selectedRating, setSelectedRating] = useState<RatingTier | 'all'>('all');
   const [sortMode, setSortMode] = useState<SortMode>('updated_desc');
+  const [viewMode, setViewMode] = useState<ViewMode>(() =>
+    readStoredViewMode(category)
+  );
 
   // Drag state
   const [draggingEntryId, setDraggingEntryId] = useState<string | null>(null);
@@ -75,7 +103,17 @@ export function CategoryView({
     setSelectedSubcategory('all');
     setSelectedLabels([]);
     setSelectedRating('all');
+    setViewMode(readStoredViewMode(category));
   }, [category]);
+
+  const handleSetViewMode = (mode: ViewMode) => {
+    setViewMode(mode);
+    try {
+      window.localStorage.setItem(`higgswatch_view_mode_${category}`, mode);
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   const categoryEntries = useMemo(
     () => state.entries.filter((e) => e.category === category),
@@ -247,7 +285,12 @@ export function CategoryView({
     },
   ];
 
-  const gridColsClass = filterRailOpen
+  const isManga = category === 'manga';
+  const gridColsClass = isManga
+    ? filterRailOpen
+      ? 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5'
+      : 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 2xl:grid-cols-6'
+    : filterRailOpen
     ? 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4'
     : 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5';
 
@@ -270,54 +313,56 @@ export function CategoryView({
       <div className="flex w-full flex-1 flex-col gap-6 px-8 pt-5 lg:flex-row lg:px-10">
         {/* Primary Full-Width Apple TV Shelves Column */}
         <div className="min-w-0 flex-1 space-y-5">
-          {/* Compact 3-Option Quick Status Segmented Pill always cleanly visible above shelves */}
+          {/* Category Toolbar: Quick Status Pills (List mode) + View Toggle (List / Kanban) + Manage Sections */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2.5">
-              <div
-                role="tablist"
-                aria-label={`${catMeta.plural} quick status filter`}
-                className="inline-flex items-center gap-0.5 rounded-full p-1"
-                style={{
-                  backgroundColor: 'var(--seg-track)',
-                }}
-              >
-                {quickTabs.map((tab) => {
-                  const active = quickSlot === tab.slot;
-                  const count = tab.sectionId
-                    ? sectionCountMap.get(tab.sectionId) ?? 0
-                    : 0;
-                  return (
-                    <button
-                      key={tab.slot}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      onClick={() => {
-                        setQuickSlot(tab.slot);
-                        setSelectedCustomSectionIds([]);
-                      }}
-                      className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[13px] font-semibold transition-all duration-200 cursor-pointer whitespace-nowrap"
-                      style={{
-                        backgroundColor: active
-                          ? 'var(--seg-thumb)'
-                          : 'transparent',
-                        color: active
-                          ? 'var(--seg-thumb-fg)'
-                          : 'var(--seg-inactive-fg)',
-                        boxShadow: active ? 'var(--seg-thumb-shadow)' : 'none',
-                      }}
-                    >
-                      <span>{tab.label}</span>
-                      <span
-                        className="tabular-nums text-[11.5px]"
-                        style={{ opacity: active ? 0.65 : 0.7 }}
+              {viewMode === 'list' && (
+                <div
+                  role="tablist"
+                  aria-label={`${catMeta.plural} quick status filter`}
+                  className="inline-flex items-center gap-0.5 rounded-full p-1"
+                  style={{
+                    backgroundColor: 'var(--seg-track)',
+                  }}
+                >
+                  {quickTabs.map((tab) => {
+                    const active = quickSlot === tab.slot;
+                    const count = tab.sectionId
+                      ? sectionCountMap.get(tab.sectionId) ?? 0
+                      : 0;
+                    return (
+                      <button
+                        key={tab.slot}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => {
+                          setQuickSlot(tab.slot);
+                          setSelectedCustomSectionIds([]);
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[13px] font-semibold transition-all duration-200 cursor-pointer whitespace-nowrap"
+                        style={{
+                          backgroundColor: active
+                            ? 'var(--seg-thumb)'
+                            : 'transparent',
+                          color: active
+                            ? 'var(--seg-thumb-fg)'
+                            : 'var(--seg-inactive-fg)',
+                          boxShadow: active ? 'var(--seg-thumb-shadow)' : 'none',
+                        }}
                       >
-                        {count}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+                        <span>{tab.label}</span>
+                        <span
+                          className="tabular-nums text-[11.5px]"
+                          style={{ opacity: active ? 0.65 : 0.7 }}
+                        >
+                          {count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
 
               {/* Active secondary filter chips inline when applied */}
               {selectedSubcategory !== 'all' && (
@@ -355,24 +400,106 @@ export function CategoryView({
               ))}
             </div>
 
-            {quickSlot === 'all' || quickSlot === 'custom' ? (
+            <div className="flex items-center gap-2">
+              {viewMode === 'list' && (quickSlot === 'all' || quickSlot === 'custom') ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuickSlot(defaultQuickSlot);
+                    setSelectedCustomSectionIds([]);
+                  }}
+                  className="text-[12.5px] font-semibold cursor-pointer transition-opacity hover:opacity-75"
+                  style={{ color: 'var(--label)' }}
+                >
+                  Back to{' '}
+                  {category === 'movie'
+                    ? catMeta.quickToWatch
+                    : catMeta.quickWatching}
+                </button>
+              ) : null}
+
+              {/* List / Kanban View Toggle (persisted per category in localStorage) */}
+              <div
+                role="group"
+                aria-label="View mode"
+                data-testid="view-mode-toggle"
+                className="inline-flex items-center gap-0.5 rounded-full p-0.5"
+                style={{
+                  backgroundColor: 'var(--seg-track)',
+                  boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                }}
+              >
+                <button
+                  type="button"
+                  data-testid="view-mode-list"
+                  aria-label="List view"
+                  aria-pressed={viewMode === 'list'}
+                  title="List view"
+                  onClick={() => handleSetViewMode('list')}
+                  className="flex h-7 w-8 items-center justify-center rounded-full transition-all cursor-pointer"
+                  style={{
+                    backgroundColor:
+                      viewMode === 'list' ? 'var(--seg-thumb)' : 'transparent',
+                    color:
+                      viewMode === 'list'
+                        ? 'var(--seg-thumb-fg)'
+                        : 'var(--seg-inactive-fg)',
+                    boxShadow:
+                      viewMode === 'list' ? 'var(--seg-thumb-shadow)' : 'none',
+                  }}
+                >
+                  <LayoutGrid className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  data-testid="view-mode-kanban"
+                  aria-label="Kanban board view"
+                  aria-pressed={viewMode === 'kanban'}
+                  title="Kanban board view"
+                  onClick={() => handleSetViewMode('kanban')}
+                  className="flex h-7 w-8 items-center justify-center rounded-full transition-all cursor-pointer"
+                  style={{
+                    backgroundColor:
+                      viewMode === 'kanban' ? 'var(--seg-thumb)' : 'transparent',
+                    color:
+                      viewMode === 'kanban'
+                        ? 'var(--seg-thumb-fg)'
+                        : 'var(--seg-inactive-fg)',
+                    boxShadow:
+                      viewMode === 'kanban' ? 'var(--seg-thumb-shadow)' : 'none',
+                  }}
+                >
+                  <LayoutList className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              {/* Compact Sub-Section Manager Button */}
               <button
                 type="button"
-                onClick={() => {
-                  setQuickSlot(defaultQuickSlot);
-                  setSelectedCustomSectionIds([]);
-                }}
-                className="text-[12.5px] font-semibold cursor-pointer transition-opacity hover:opacity-75"
-                style={{ color: 'var(--label)' }}
+                onClick={() => onOpenSectionManager(category)}
+                aria-label="Manage sub-sections"
+                title="Manage sub-sections"
+                className="tv-btn-glass flex h-8 w-8 items-center justify-center rounded-full cursor-pointer"
               >
-                Back to{' '}
-                {category === 'movie'
-                  ? catMeta.quickToWatch
-                  : catMeta.quickWatching}
+                <Columns3 className="h-3.5 w-3.5" />
               </button>
-            ) : null}
+            </div>
           </div>
 
+          {/* Kanban Board View */}
+          {viewMode === 'kanban' ? (
+            <KanbanBoard
+              category={category}
+              sections={sections}
+              entries={filteredEntries}
+              sortMode={sortMode}
+              onChangeSort={setSortMode}
+              onOpenEntry={onOpenEntry}
+              onMoveEntryToSection={onMoveEntryToSection}
+              onIncrementPart={onIncrementPart}
+            />
+          ) : (
+            <>
           {/* Compact Frosted Drag-Drop Dock: revealed ONLY while dragging a card */}
           {draggingEntryId && (
             <div
@@ -551,6 +678,8 @@ export function CategoryView({
               );
             })}
           </div>
+            </>
+          )}
         </div>
 
         {/* Lightweight Borderless Right-Side Filter Rail (Collapsed by default, toggled via TopBar Filter icon) */}

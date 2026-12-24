@@ -506,10 +506,45 @@ export default function App() {
   const handleMoveEntryToSection = useCallback(
     (entryId: string, targetSectionId: string) => {
       const snapshot = stateRef.current;
-      setState((prev) => moveEntryToSection(prev, entryId, targetSectionId));
+      const entry = snapshot.entries.find((e) => e.id === entryId);
+      const targetSec = snapshot.sections.find((s) => s.id === targetSectionId);
+      if (!entry || !targetSec) return;
+
+      const catSections = snapshot.sections.filter(
+        (s) => s.category === entry.category
+      );
+      const completedSec = catSections.find(
+        (s) =>
+          s.id === `${entry.category}-completed` ||
+          s.name.trim().toLowerCase() === 'completed'
+      );
+
+      let nextSectionId = targetSectionId;
+      let nextIsRewatch = false;
+      if (targetSec.isRewatchColumn) {
+        nextIsRewatch = true;
+        nextSectionId = completedSec?.id ?? entry.sectionId;
+      }
+
+      setState((prev) => ({
+        ...prev,
+        entries: prev.entries.map((e) =>
+          e.id === entryId
+            ? {
+                ...e,
+                sectionId: nextSectionId,
+                isRewatch: nextIsRewatch,
+                updatedAt: new Date().toISOString(),
+              }
+            : e
+        ),
+      }));
 
       void apiClient
-        .updateMedia(entryId, { sectionId: targetSectionId })
+        .updateMedia(entryId, {
+          sectionId: nextSectionId,
+          isRewatch: nextIsRewatch,
+        })
         .then((saved) => {
           setState((prev) => ({
             ...prev,
@@ -1133,8 +1168,14 @@ export default function App() {
               filterRailOpen={categoryFilterOpen}
               onOpenEntry={openEntryDetail}
               onMoveEntryToSection={handleMoveEntryToSection}
+              onIncrementPart={(entryId, partId) =>
+                handleUpdatePartCounter(entryId, partId, 'increment', 1)
+              }
               onReorderSections={handleReorderSections}
               onOpenAddForCategory={(cat) => openAddModal(cat)}
+              onOpenSectionManager={(cat) =>
+                setSectionManager({ open: true, category: cat })
+              }
             />
           )}
 
