@@ -513,7 +513,38 @@ export default function App() {
           ...(coverChanged ? { fallbackCoverUrl: '' } : {}),
           streamUrl: payload.streamUrl ?? '',
         })
-        .then((saved) => {
+        .then(async (saved) => {
+          // If user clicked Refresh Metadata in Edit mode, non-destructively sync season/episode/chapter totals.
+          if (payload.category !== 'movie' && payload.autoParts && payload.autoParts.length > 0) {
+            const orderedExisting = [...saved.parts].sort((a, b) => a.order - b.order);
+            for (let idx = 0; idx < payload.autoParts.length; idx++) {
+              const ap = payload.autoParts[idx];
+              if (idx < orderedExisting.length) {
+                const ex = orderedExisting[idx];
+                if (ap.total !== null && ap.total > 0 && ex.total !== ap.total) {
+                  try {
+                    const updatedPart = await apiClient.updatePart(ex.id, { total: ap.total });
+                    orderedExisting[idx] = updatedPart;
+                  } catch {
+                    // keep going
+                  }
+                }
+              } else {
+                try {
+                  const createdPart = await apiClient.addPart(editId, {
+                    label: ap.label,
+                    current: 0,
+                    total: ap.total,
+                    order: idx,
+                  });
+                  orderedExisting.push(createdPart);
+                } catch {
+                  // keep going
+                }
+              }
+            }
+            saved = { ...saved, parts: orderedExisting };
+          }
           setState((prev) => ({
             ...prev,
             entries: prev.entries.map((e) => (e.id === editId ? saved : e)),

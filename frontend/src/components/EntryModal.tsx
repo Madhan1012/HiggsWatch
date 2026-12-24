@@ -325,7 +325,7 @@ export function EntryModal({
             }
         : {}),
       initialPart,
-      autoParts: mode === 'add' && autoParts && autoParts.length > 0 ? autoParts : undefined,
+      autoParts: autoParts && autoParts.length > 0 ? autoParts : undefined,
     });
   };
 
@@ -382,15 +382,24 @@ export function EntryModal({
       if (detail.labels && detail.labels.length > 0) {
         setLabels((prev) => Array.from(new Set([...prev, ...detail.labels])));
       }
-      if (mode === 'add' && category !== 'movie' && detail.parts?.length > 0) {
+      if (category === 'manga' && detail.latestChapter && detail.latestChapter > 0) {
+        const isManualCh = mode === 'edit' && chapterCountSource === 'manual' && !overwriteManual;
+        if (!isManualCh) {
+          setLatestChapterDraft(String(detail.latestChapter));
+          setChapterCountSource(detail.chapterCountSource || cand.provider);
+        }
+      }
+      if (category !== 'movie' && detail.parts?.length > 0) {
         setAutoParts(detail.parts);
-        setPartLabel(detail.parts[0].label);
-        setPartCurrent('0');
-        setPartTotal(
-          detail.parts[0].total !== null && detail.parts[0].total !== undefined
-            ? String(detail.parts[0].total)
-            : ''
-        );
+        if (mode === 'add') {
+          setPartLabel(detail.parts[0].label);
+          setPartCurrent('0');
+          setPartTotal(
+            detail.parts[0].total !== null && detail.parts[0].total !== undefined
+              ? String(detail.parts[0].total)
+              : ''
+          );
+        }
       }
       setLookupOpen(false);
     } catch (err) {
@@ -515,10 +524,11 @@ export function EntryModal({
               </button>
             </div>
 
-            {mode === 'add' && autoParts && autoParts.length > 1 && (
+            {autoParts && autoParts.length > 0 && (
               <p className="text-[12px]" style={{ color: 'var(--label-2)' }}>
-                Auto-fill queued {autoParts.length} seasons (
-                {autoParts.map((p) => p.label).join(', ')}).
+                {mode === 'edit'
+                  ? `Will sync ${autoParts.length} ${category === 'anime' ? 'season' : 'part'}${autoParts.length > 1 ? 's' : ''} (${autoParts.map((p) => (p.total ? `${p.label}: ${p.total}` : p.label)).join(', ')}) on save without changing your current progress.`
+                  : `Auto-fill queued ${autoParts.length} seasons (${autoParts.map((p) => p.label).join(', ')}).`}
               </p>
             )}
 
