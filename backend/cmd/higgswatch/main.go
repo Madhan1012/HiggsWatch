@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"log/slog"
 	"net"
 	"net/http"
@@ -15,16 +16,23 @@ import (
 	"higgswatch/internal/config"
 	"higgswatch/internal/db"
 	"higgswatch/internal/lookup"
+	"higgswatch/internal/scanner"
 	"higgswatch/internal/service"
 	"higgswatch/internal/web"
 )
 
 func main() {
+	coverSourcePrio := flag.String("cover-source-priority", "", "Optional cover source priority override (e.g. manga=anilist,mangadex;anime=anilist,tmdb;movie=tmdb,fanart)")
+	forceOverwriteManual := flag.Bool("force-overwrite-manual", false, "Allow routine scanner to overwrite manually tagged artwork")
+	flag.Parse()
+
 	cfg, err := config.Load()
 	if err != nil {
 		slog.Error("failed to load config", "error", err)
 		os.Exit(1)
 	}
+	cfg.CoverSourcePriority = *coverSourcePrio
+	cfg.ForceOverwriteManual = *forceOverwriteManual
 
 	level := slog.LevelInfo
 	switch cfg.LogLvl {
@@ -51,8 +59,15 @@ func main() {
 
 	svc := service.New(conn)
 	mux := http.NewServeMux()
-	lookupClient := lookup.NewClient(lookup.Options{TMDBToken: cfg.TMDBToken})
-	api.New(svc, api.WithLookupClient(lookupClient)).Register(mux)
+	lookupClient := lookup.NewClient(lookup.Options{
+		TMDBToken: cfg.TMDBToken,
+		FanartKey: cfg.FanartKey,
+	})
+	sc := scanner.New(conn, svc, lookupClient, scanner.Options{
+		OverrideForce: cfg.ForceOverwriteManual,
+		OverridePrio:  cfg.CoverSourcePriority,
+	})
+	api.New(svc, api.WithLookupClient(lookupClient), api.WithScanner(sc)).Register(mux)
 
 	spa, err := web.Handler()
 	if err != nil {
@@ -78,6 +93,9 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	sc.StartScheduler(ctx)
+	defer sc.Shutdown()
 
 	go func() {
 		logger.Info("higgswatch listening", "addr", cfg.Addr(), "db", cfg.DBPath)

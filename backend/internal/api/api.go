@@ -9,6 +9,7 @@ import (
 
 	"higgswatch/internal/lookup"
 	"higgswatch/internal/models"
+	"higgswatch/internal/scanner"
 	"higgswatch/internal/service"
 )
 
@@ -16,8 +17,9 @@ const maxJSONBodyBytes = 10 << 20 // 10 MiB limit for import backups
 
 // Handler wraps the REST API routes using Go 1.22+ http.ServeMux routing.
 type Handler struct {
-	svc    *service.Service
-	lookup *lookup.Client
+	svc     *service.Service
+	lookup  *lookup.Client
+	scanner *scanner.Scanner
 }
 
 // New constructs a Handler backed by svc.
@@ -41,6 +43,13 @@ func WithLookupClient(c *lookup.Client) Option {
 		if c != nil {
 			h.lookup = c
 		}
+	}
+}
+
+// WithScanner injects the routine metadata scanner service.
+func WithScanner(s *scanner.Scanner) Option {
+	return func(h *Handler) {
+		h.scanner = s
 	}
 }
 
@@ -80,6 +89,11 @@ func (h *Handler) Register(mux *http.ServeMux) {
 
 	mux.HandleFunc("GET /api/v1/lookup", h.handleLookup)
 	mux.HandleFunc("GET /api/v1/lookup/detail", h.handleLookupDetail)
+
+	mux.HandleFunc("GET /api/v1/scanner/status", h.handleScannerStatus)
+	mux.HandleFunc("POST /api/v1/scanner/run", h.handleScannerRun)
+	mux.HandleFunc("POST /api/v1/scanner/stop", h.handleScannerStop)
+	mux.HandleFunc("PATCH /api/v1/scanner/config", h.handleScannerConfig)
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {
@@ -475,10 +489,76 @@ func (h *Handler) handleLookupDetail(w http.ResponseWriter, r *http.Request) {
 	cat := models.MainCategory(strings.ToLower(strings.TrimSpace(r.URL.Query().Get("category"))))
 	provider := r.URL.Query().Get("provider")
 	id := r.URL.Query().Get("id")
-	detail, err := h.lookup.GetDetail(r.Context(), cat, provider, id)
+	preferVol1 := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("preferVol1"))) != "false"
+	detail, err := h.lookup.GetDetailWithOptions(r.Context(), cat, provider, id, lookup.QueryOptions{
+		PreferVol1: preferVol1,
+	})
 	if err != nil {
 		writeLookupError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, detail)
+}
+
+func (h *Handler) handleScannerStatus(w http.ResponseWriter, _ *http.Request) {
+	if h.scanner == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "scanner not initialized"})
+		return
+	}
+	st, err := h.scanner.Status()
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
+func (h *Handler) handleScannerRun(w http.ResponseWriter, r *http.Request) {
+	if h.scanner == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "scanner not initialized"})
+		return
+	}
+	var body struct {
+		Mode                 string `json:"mode"`
+		ForceOverwriteManual bool   `json:"forceOverwriteManual"`
+	}
+	_ = decodeJSON(r, &body)
+	if err := h.scanner.Start(body.Mode, body.ForceOverwriteManual); err != nil {
+		if errors.Is(err, scanner.ErrAlreadyRunning) {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+			return
+		}
+		writeError(w, err)
+		return
+	}
+	st, _ := h.scanner.Status()
+	writeJSON(w, http.StatusAccepted, st)
+}
+
+func (h *Handler) handleScannerStop(w http.ResponseWriter, _ *http.Request) {
+	if h.scanner == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "scanner not initialized"})
+		return
+	}
+	h.scanner.Stop()
+	st, _ := h.scanner.Status()
+	writeJSON(w, http.StatusOK, st)
+}
+
+func (h *Handler) handleScannerConfig(w http.ResponseWriter, r *http.Request) {
+	if h.scanner == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "scanner not initialized"})
+		return
+	}
+	var patch scanner.ConfigPatch
+	if err := decodeJSON(r, &patch); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+		return
+	}
+	cfg, err := h.scanner.UpdateConfig(patch)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, cfg)
 }
