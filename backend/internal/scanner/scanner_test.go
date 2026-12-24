@@ -1,6 +1,7 @@
 package scanner
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -15,72 +16,102 @@ import (
 	"higgswatch/internal/service"
 )
 
-func TestScannerProtectsManualAndFlagsMissing(t *testing.T) {
-	conn, err := db.Open(filepath.Join(t.TempDir(), "scan.db"))
+func waitForIdle(t *testing.T, sc *Scanner) {
+	t.Helper()
+	for i := 0; i < 100; i++ {
+		st, _ := sc.Status()
+		if !st.Running {
+			return
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatal("scanner did not finish in time")
+}
+
+func TestScannerPinnedIDNonDestructiveSyncAndReviewQueue(t *testing.T) {
+	conn, err := db.Open(filepath.Join(t.TempDir(), "scan_v11.db"))
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
 	defer conn.Close()
 	svc := service.New(conn)
 
-	// Create 1 manual entry + 1 entry missing cover/banner.
-	manualEntry, err := svc.CreateMedia(service.CreateMediaInput{
-		Title:       "Manual Show",
+	// 1. Pinned anime with existing current_ep = 7 (MUST NOT be overwritten!).
+	aniID := 100
+	tot12 := 12
+	pinned, err := svc.CreateMedia(service.CreateMediaInput{
+		Title:       "My Pinned Anime",
 		Category:    models.CategoryAnime,
 		Subcategory: "Default",
 		SectionID:   "anime-watching",
-		CoverURL:    "https://custom.example.com/my-cover.jpg",
-		CoverSource: "manual",
+		AniListID:   &aniID,
+		Parts:       []models.MediaPart{{ID: "p1", Label: "Season 1", Current: 7, Total: &tot12, Order: 0}},
 	})
 	if err != nil {
-		t.Fatalf("create manual entry: %v", err)
+		t.Fatalf("create pinned: %v", err)
 	}
-	missingEntry, err := svc.CreateMedia(service.CreateMediaInput{
-		Title:       "Unmatched Show",
+
+	// 2. Low-confidence typo entry -> should route to scanner_review_queue.
+	typo, err := svc.CreateMedia(service.CreateMediaInput{
+		Title:       "Bruno Stray Dogs",
+		Category:    models.CategoryAnime,
+		Subcategory: "Default",
+		SectionID:   "anime-completed",
+	})
+	if err != nil {
+		t.Fatalf("create typo: %v", err)
+	}
+
+	// 3. Manual cover entry -> MUST be protected.
+	manual, err := svc.CreateMedia(service.CreateMediaInput{
+		Title:       "Manual Show",
 		Category:    models.CategoryAnime,
 		Subcategory: "Default",
 		SectionID:   "anime-to-watch",
+		CoverURL:    "https://custom.example.com/my.jpg",
+		CoverSource: "manual",
 	})
 	if err != nil {
-		t.Fatalf("create missing entry: %v", err)
+		t.Fatalf("create manual: %v", err)
 	}
 
-	// Mock AniList returning empty for Unmatched and a different cover for Manual Show.
+	futureAir := time.Now().Unix() + 86400*2
 	aniSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			Query     string         `json:"query"`
 			Variables map[string]any `json:"variables"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
-		if req.Variables["search"] == "Manual Show" {
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"data": map[string]any{
-					"Page": map[string]any{
-						"media": []map[string]any{
-							{
-								"id":         10,
-								"title":      map[string]any{"english": "Manual Show"},
-								"coverImage": map[string]any{"extraLarge": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx10.png"},
-								"format":     "TV",
-							},
-						},
-					},
-				},
-			})
-			return
+		if id, ok := req.Variables["id"].(float64); ok {
+			switch int(id) {
+			case 100:
+				_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"Media": map[string]any{
+					"id": 100, "type": "ANIME", "title": map[string]any{"english": "My Pinned Anime"},
+					"coverImage":        map[string]any{"extraLarge": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx100.png"},
+					"bannerImage":       "https://s4.anilist.co/file/anilistcdn/media/anime/banner/100.jpg",
+					"format":            "TV", "episodes": 12, "status": "RELEASING",
+					"nextAiringEpisode": map[string]any{"episode": 8, "airingAt": futureAir},
+					"relations":         map[string]any{"edges": []map[string]any{{"relationType": "SEQUEL", "node": map[string]any{"id": 101, "type": "ANIME", "format": "TV"}}}},
+				}}})
+				return
+			case 101:
+				_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"Media": map[string]any{
+					"id": 101, "type": "ANIME", "title": map[string]any{"english": "My Pinned Anime S2"},
+					"format": "TV", "episodes": 13,
+				}}})
+				return
+			case 200:
+				_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"Media": map[string]any{
+					"id": 200, "type": "ANIME", "title": map[string]any{"english": "Bungo Stray Dogs"},
+					"coverImage": map[string]any{"extraLarge": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx200.png"},
+					"format":     "TV", "episodes": 12, "status": "FINISHED",
+				}}})
+				return
+			}
 		}
-		if id, ok := req.Variables["id"].(float64); ok && int(id) == 10 {
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"data": map[string]any{
-					"Media": map[string]any{
-						"id":          10,
-						"title":       map[string]any{"english": "Manual Show"},
-						"coverImage":  map[string]any{"extraLarge": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx10.png"},
-						"bannerImage": "https://s4.anilist.co/file/anilistcdn/media/anime/banner/10.jpg",
-						"format":      "TV",
-					},
-				},
-			})
+		if req.Variables["search"] == "Manual Show" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"Page": map[string]any{"media": []map[string]any{
+				{"id": 300, "title": map[string]any{"english": "Manual Show"}, "coverImage": map[string]any{"extraLarge": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx300.png"}, "format": "TV"},
+			}}}})
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"Page": map[string]any{"media": []any{}}}})
@@ -90,38 +121,54 @@ func TestScannerProtectsManualAndFlagsMissing(t *testing.T) {
 	lc := lookup.NewClient(lookup.Options{AniListURL: aniSrv.URL, SkipValidation: true})
 	sc := New(conn, svc, lc, Options{DisablePacing: true})
 
-	if err := sc.Start("all", false); err != nil {
-		t.Fatalf("Start failed: %v", err)
+	// Run batch of all entries.
+	if err := sc.StartWithRequest(RunRequest{Mode: "all", Scope: &ScopeConfig{Type: "all"}}); err != nil {
+		t.Fatalf("start: %v", err)
 	}
-	// Starting a second scan while running should return ErrAlreadyRunning (409).
 	if err := sc.Start("missing_only", false); err != nil && !errors.Is(err, ErrAlreadyRunning) {
-		t.Fatalf("expected ErrAlreadyRunning or already completed, got %v", err)
+		t.Fatalf("expected ErrAlreadyRunning, got %v", err)
+	}
+	waitForIdle(t, sc)
+
+	// Verify pinned entry got Season 2 appended WITHOUT touching current_ep=7, and nextAiring saved.
+	afterPinned, _ := svc.GetMedia(pinned.ID)
+	if len(afterPinned.Parts) != 2 || afterPinned.Parts[0].Current != 7 || afterPinned.Parts[1].Current != 0 {
+		t.Errorf("non-destructive season sync failed: %+v", afterPinned.Parts)
+	}
+	if afterPinned.NextAiringEp == nil || *afterPinned.NextAiringEp != 8 {
+		t.Errorf("expected nextAiringEp=8, got %v", afterPinned.NextAiringEp)
 	}
 
-	// Wait for completion.
-	for i := 0; i < 50; i++ {
-		st, _ := sc.Status()
-		if !st.Running {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
+	// Verify manual cover protected.
+	afterManual, _ := svc.GetMedia(manual.ID)
+	if afterManual.CoverSource != "manual" || afterManual.CoverURL != "https://custom.example.com/my.jpg" {
+		t.Errorf("manual cover overwritten: %+v", afterManual)
 	}
 
-	// Manual cover MUST NOT be overwritten.
-	afterManual, err := svc.GetMedia(manualEntry.ID)
+	// Verify typo entry queued for review, then resolve with fixDisplayTitle=true.
+	queue, err := sc.ListReviewQueue()
+	if err != nil || len(queue) != 1 || queue[0].MediaID != typo.ID {
+		t.Fatalf("expected typo in review queue, got %+v err=%v", queue, err)
+	}
+	resolved, err := sc.ResolveReview(context.Background(), typo.ID, ResolveReviewInput{
+		Provider:        "anilist",
+		ExternalID:      "200",
+		FixDisplayTitle: true,
+	})
 	if err != nil {
-		t.Fatalf("get manual entry: %v", err)
+		t.Fatalf("resolve review: %v", err)
 	}
-	if afterManual.CoverURL != "https://custom.example.com/my-cover.jpg" || afterManual.CoverSource != "manual" {
-		t.Errorf("manual cover was overwritten! got url=%s src=%s", afterManual.CoverURL, afterManual.CoverSource)
+	if resolved.Title != "Bungo Stray Dogs" || resolved.AniListID == nil || *resolved.AniListID != 200 {
+		t.Errorf("unexpected resolved entry: %+v", resolved)
+	}
+	queue2, _ := sc.ListReviewQueue()
+	if len(queue2) != 0 {
+		t.Errorf("expected empty review queue after resolve, got %d", len(queue2))
 	}
 
-	// Unmatched entry MUST remain flagged missing_official_cover.
-	afterMissing, err := svc.GetMedia(missingEntry.ID)
-	if err != nil {
-		t.Fatalf("get missing entry: %v", err)
-	}
-	if len(afterMissing.ArtworkFlags) == 0 {
-		t.Errorf("expected missing artwork flags on unmatched entry")
+	// Verify smart active-only routine scan skips Completed typo entry.
+	targets := sc.selectTargets([]models.MediaEntry{afterPinned, resolved}, RunRequest{SmartActiveOnly: true})
+	if len(targets) != 1 || targets[0].ID != afterPinned.ID {
+		t.Errorf("smart active-only filter failed: got %d targets", len(targets))
 	}
 }

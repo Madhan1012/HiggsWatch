@@ -105,6 +105,10 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/scanner/run", h.handleScannerRun)
 	mux.HandleFunc("POST /api/v1/scanner/stop", h.handleScannerStop)
 	mux.HandleFunc("PATCH /api/v1/scanner/config", h.handleScannerConfig)
+	mux.HandleFunc("GET /api/v1/scanner/review", h.handleScannerReviewList)
+	mux.HandleFunc("POST /api/v1/scanner/review/{mediaId}/search", h.handleScannerReviewSearch)
+	mux.HandleFunc("POST /api/v1/scanner/review/{mediaId}/resolve", h.handleScannerReviewResolve)
+	mux.HandleFunc("DELETE /api/v1/scanner/review/{mediaId}", h.handleScannerReviewDismiss)
 
 	mux.HandleFunc("GET /api/v1/backups", h.handleBackupsStatus)
 	mux.HandleFunc("POST /api/v1/backups/run", h.handleBackupsRun)
@@ -611,12 +615,9 @@ func (h *Handler) handleScannerRun(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "scanner not initialized"})
 		return
 	}
-	var body struct {
-		Mode                 string `json:"mode"`
-		ForceOverwriteManual bool   `json:"forceOverwriteManual"`
-	}
-	_ = decodeJSON(r, &body)
-	if err := h.scanner.Start(body.Mode, body.ForceOverwriteManual); err != nil {
+	var req scanner.RunRequest
+	_ = decodeJSON(r, &req)
+	if err := h.scanner.StartWithRequest(req); err != nil {
 		if errors.Is(err, scanner.ErrAlreadyRunning) {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 			return
@@ -626,6 +627,66 @@ func (h *Handler) handleScannerRun(w http.ResponseWriter, r *http.Request) {
 	}
 	st, _ := h.scanner.Status()
 	writeJSON(w, http.StatusAccepted, st)
+}
+
+func (h *Handler) handleScannerReviewList(w http.ResponseWriter, _ *http.Request) {
+	if h.scanner == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "scanner not initialized"})
+		return
+	}
+	items, err := h.scanner.ListReviewQueue()
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (h *Handler) handleScannerReviewSearch(w http.ResponseWriter, r *http.Request) {
+	if h.scanner == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "scanner not initialized"})
+		return
+	}
+	var body struct {
+		Query string `json:"query"`
+	}
+	_ = decodeJSON(r, &body)
+	results, err := h.scanner.SearchReviewCandidates(r.Context(), r.PathValue("mediaId"), body.Query)
+	if err != nil {
+		writeLookupError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"results": results})
+}
+
+func (h *Handler) handleScannerReviewResolve(w http.ResponseWriter, r *http.Request) {
+	if h.scanner == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "scanner not initialized"})
+		return
+	}
+	var in scanner.ResolveReviewInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+		return
+	}
+	entry, err := h.scanner.ResolveReview(r.Context(), r.PathValue("mediaId"), in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, entry)
+}
+
+func (h *Handler) handleScannerReviewDismiss(w http.ResponseWriter, r *http.Request) {
+	if h.scanner == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "scanner not initialized"})
+		return
+	}
+	if err := h.scanner.DismissReview(r.PathValue("mediaId")); err != nil {
+		writeError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *Handler) handleScannerStop(w http.ResponseWriter, _ *http.Request) {

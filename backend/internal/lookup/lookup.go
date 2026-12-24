@@ -105,6 +105,9 @@ type Detail struct {
 	HasBannerImage     bool                `json:"hasBannerImage,omitempty"`
 	Labels             []string            `json:"labels"`
 	Parts              []DetailPart        `json:"parts"`
+	Status             string              `json:"status,omitempty"`
+	NextAiringEp       *int                `json:"nextAiringEp,omitempty"`
+	NextAiringAt       *int64              `json:"nextAiringAt,omitempty"`
 	ArtworkFlags       []string            `json:"artworkFlags,omitempty"`
 	RelatedExternalIDs []string            `json:"relatedExternalIds,omitempty"`
 	SeasonExternalIDs  []string            `json:"seasonExternalIds,omitempty"`
@@ -247,6 +250,34 @@ func pickTitle(eng, romaji string) string {
 		return t
 	}
 	return strings.TrimSpace(romaji)
+}
+
+func appendUniqueStrings(base, extra []string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(base)+len(extra))
+	for _, s := range base {
+		t := strings.TrimSpace(s)
+		if t == "" {
+			continue
+		}
+		k := strings.ToLower(t)
+		if !seen[k] {
+			seen[k] = true
+			out = append(out, t)
+		}
+	}
+	for _, s := range extra {
+		t := strings.TrimSpace(s)
+		if t == "" {
+			continue
+		}
+		k := strings.ToLower(t)
+		if !seen[k] {
+			seen[k] = true
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 func collectAltTitles(eng, romaji, native string) []string {
@@ -474,11 +505,18 @@ type aniListDate struct {
 	Year *int `json:"year"`
 }
 
+type aniListAiring struct {
+	Episode  int   `json:"episode"`
+	AiringAt int64 `json:"airingAt"`
+}
+
 type aniListMedia struct {
-	ID              int          `json:"id"`
-	Type            string       `json:"type"`
-	Title           aniListTitle `json:"title"`
-	BannerImage     string       `json:"bannerImage"`
+	ID                int            `json:"id"`
+	Type              string         `json:"type"`
+	Title             aniListTitle   `json:"title"`
+	Synonyms          []string       `json:"synonyms"`
+	NextAiringEpisode *aniListAiring `json:"nextAiringEpisode"`
+	BannerImage       string         `json:"bannerImage"`
 	CoverImage      aniListCover `json:"coverImage"`
 	Genres          []string     `json:"genres"`
 	Format          string       `json:"format"`
@@ -549,6 +587,7 @@ query ($search: String, $type: MediaType, $format: MediaFormat, $perPage: Int) {
       id
       type
       title { english romaji native }
+      synonyms
       bannerImage
       coverImage { extraLarge large }
       genres
@@ -632,7 +671,7 @@ func (c *Client) searchAniList(ctx context.Context, mediaType, format, q string,
 			ID:              strconv.Itoa(m.ID),
 			Category:        targetCat,
 			Title:           pickTitle(m.Title.English, m.Title.Romaji),
-			AltTitles:       collectAltTitles(m.Title.English, m.Title.Romaji, m.Title.Native),
+			AltTitles:       appendUniqueStrings(collectAltTitles(m.Title.English, m.Title.Romaji, m.Title.Native), m.Synonyms),
 			Year:            year,
 			Format:          m.Format,
 			CountryOfOrigin: m.CountryOfOrigin,
@@ -657,6 +696,8 @@ query ($id: Int) {
     id
     type
     title { english romaji native }
+    synonyms
+    nextAiringEpisode { episode airingAt }
     bannerImage
     coverImage { extraLarge large }
     genres
@@ -831,12 +872,21 @@ func (c *Client) getAniListDetail(ctx context.Context, category models.MainCateg
 		year = *m.StartDate.Year
 	}
 
+	var nextEp *int
+	var nextAt *int64
+	if m.NextAiringEpisode != nil && m.NextAiringEpisode.Episode > 0 && m.NextAiringEpisode.AiringAt > 0 {
+		ep := m.NextAiringEpisode.Episode
+		at := m.NextAiringEpisode.AiringAt
+		nextEp = &ep
+		nextAt = &at
+	}
+
 	detail := Detail{
 		Provider:           "anilist",
 		ID:                 strconv.Itoa(m.ID),
 		Category:           category,
 		Title:              pickTitle(m.Title.English, m.Title.Romaji),
-		AltTitles:          collectAltTitles(m.Title.English, m.Title.Romaji, m.Title.Native),
+		AltTitles:          appendUniqueStrings(collectAltTitles(m.Title.English, m.Title.Romaji, m.Title.Native), m.Synonyms),
 		Year:               year,
 		Format:             m.Format,
 		CountryOfOrigin:    m.CountryOfOrigin,
@@ -847,6 +897,9 @@ func (c *Client) getAniListDetail(ctx context.Context, category models.MainCateg
 		HasBannerImage:     bannerURL != "",
 		Labels:             cleanLabels(m.Genres),
 		Parts:              []DetailPart{},
+		Status:             m.Status,
+		NextAiringEp:       nextEp,
+		NextAiringAt:       nextAt,
 		ArtworkFlags:       models.ComputeArtworkFlags(coverURL, bannerURL),
 		RelatedExternalIDs: collectRelatedIDs(m),
 	}
@@ -1016,8 +1069,9 @@ func (c *Client) searchMangaDex(ctx context.Context, q string, preferVol1 bool) 
 		Data []struct {
 			ID         string `json:"id"`
 			Attributes struct {
-				Title            map[string]string `json:"title"`
-				OriginalLanguage string            `json:"originalLanguage"`
+				Title            map[string]string   `json:"title"`
+				AltTitles        []map[string]string `json:"altTitles"`
+				OriginalLanguage string              `json:"originalLanguage"`
 				Year             int               `json:"year"`
 				Status           string            `json:"status"`
 				Tags             []struct {
@@ -1067,12 +1121,19 @@ func (c *Client) searchMangaDex(ctx context.Context, q string, preferVol1 bool) 
 				tags = append(tags, name)
 			}
 		}
+		mdAlts := []string{}
+		for _, mAlt := range m.Attributes.AltTitles {
+			for _, v := range mAlt {
+				mdAlts = append(mdAlts, v)
+			}
+		}
 		cc := mapMangaDexCountry(m.Attributes.OriginalLanguage)
 		out = append(out, Candidate{
 			Provider:        "mangadex",
 			ID:              m.ID,
 			Category:        models.CategoryManga,
 			Title:           title,
+			AltTitles:       appendUniqueStrings([]string{title}, mdAlts),
 			Year:            m.Attributes.Year,
 			Format:          "MANGA",
 			CountryOfOrigin: cc,
@@ -1092,8 +1153,9 @@ func (c *Client) getMangaDexDetail(ctx context.Context, mangaID string, preferVo
 		Data struct {
 			ID         string `json:"id"`
 			Attributes struct {
-				Title            map[string]string `json:"title"`
-				OriginalLanguage string            `json:"originalLanguage"`
+				Title            map[string]string   `json:"title"`
+				AltTitles        []map[string]string `json:"altTitles"`
+				OriginalLanguage string              `json:"originalLanguage"`
 				Year             int               `json:"year"`
 				LastChapter      string            `json:"lastChapter"`
 				Tags             []struct {

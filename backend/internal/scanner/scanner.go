@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -18,6 +20,53 @@ import (
 // ErrAlreadyRunning is returned when POST /api/v1/scanner/run is called while a scan is active.
 var ErrAlreadyRunning = errors.New("scanner is already running")
 
+const (
+	highConfidenceThreshold = 0.78
+	maxChangeLogEntries     = 50
+)
+
+// FieldConfig selects which metadata fields a scan updates.
+type FieldConfig struct {
+	UpdateAll   bool `json:"updateAll,omitempty"`
+	Cover       bool `json:"cover"`
+	Banner      bool `json:"banner"`
+	Parts       bool `json:"parts"`
+	Subcategory bool `json:"subcategory"`
+	Labels      bool `json:"labels"`
+	Related     bool `json:"related"`
+}
+
+// AllFieldsEnabled returns a FieldConfig with every updatable field enabled.
+func AllFieldsEnabled() FieldConfig {
+	return FieldConfig{
+		Cover:       true,
+		Banner:      true,
+		Parts:       true,
+		Subcategory: true,
+		Labels:      true,
+		Related:     true,
+	}
+}
+
+// ScopeConfig controls which entries a scan targets.
+type ScopeConfig struct {
+	Type          string   `json:"type"` // missing_only | filter | custom | all
+	Category      string   `json:"category,omitempty"`
+	SectionID     string   `json:"sectionId,omitempty"`
+	SubcategoryID string   `json:"subcategoryId,omitempty"`
+	MediaIDs      []string `json:"mediaIds,omitempty"`
+}
+
+// RunRequest defines options for POST /api/v1/scanner/run.
+type RunRequest struct {
+	Mode                 string       `json:"mode,omitempty"` // legacy alias: missing_only | all
+	Fields               *FieldConfig `json:"fields,omitempty"`
+	Scope                *ScopeConfig `json:"scope,omitempty"`
+	BatchSize            int          `json:"batchSize,omitempty"` // 10 | 15 | 20 | 50 | 0 (all)
+	ForceOverwriteManual bool         `json:"forceOverwriteManual,omitempty"`
+	SmartActiveOnly      bool         `json:"smartActiveOnly,omitempty"`
+}
+
 // Config holds persisted scanner preferences.
 type Config struct {
 	Enabled              bool              `json:"enabled"`
@@ -25,12 +74,15 @@ type Config struct {
 	CoverSourcePriority  map[string]string `json:"coverSourcePriority"`
 	MangaDexPreferVol1   bool              `json:"mangadexPreferVol1"`
 	ForceOverwriteManual bool              `json:"forceOverwriteManual"`
+	SmartActiveOnly      bool              `json:"smartActiveOnly"`
+	Fields               FieldConfig       `json:"fields"`
 }
 
 // Summary holds aggregate counts from the most recent scan.
 type Summary struct {
 	Updated               int `json:"updated"`
 	SkippedManual         int `json:"skippedManual"`
+	QueuedForReview       int `json:"queuedForReview"`
 	MissingOfficialCover  int `json:"missingOfficialCover"`
 	MissingOfficialBanner int `json:"missingOfficialBanner"`
 	Errors                int `json:"errors"`
@@ -62,6 +114,8 @@ type StatusPayload struct {
 	Processed      int                  `json:"processed"`
 	Total          int                  `json:"total"`
 	CurrentTitle   string               `json:"currentTitle,omitempty"`
+	ReviewCount    int                  `json:"reviewCount"`
+	ChangeLog      []string             `json:"changeLog"`
 	Config         Config               `json:"config"`
 	Providers      ProviderAvailability `json:"providers"`
 	LastSummary    Summary              `json:"lastSummary"`
@@ -70,10 +124,10 @@ type StatusPayload struct {
 
 // Options configures a Scanner instance.
 type Options struct {
-	DisablePacing  bool
-	OverrideForce  bool
-	OverridePrio   string
-	TickInterval   time.Duration
+	DisablePacing bool
+	OverrideForce bool
+	OverridePrio  string
+	TickInterval  time.Duration
 }
 
 // Scanner runs single-flight routine metadata scans with low RAM overhead.
@@ -96,6 +150,7 @@ type Scanner struct {
 	total        int
 	currentTitle string
 	lastSummary  Summary
+	changeLog    []string
 	cancelFn     context.CancelFunc
 	stopCh       chan struct{}
 }
@@ -109,6 +164,7 @@ func New(conn *sql.DB, svc *service.Service, lookupClient *lookup.Client, opts O
 		disablePacing: opts.DisablePacing,
 		overrideForce: opts.OverrideForce,
 		overridePrio:  strings.TrimSpace(opts.OverridePrio),
+		changeLog:     []string{},
 		stopCh:        make(chan struct{}),
 	}
 	cfg := s.loadConfig()
@@ -143,7 +199,14 @@ func (s *Scanner) StartScheduler(ctx context.Context) {
 				shouldRun := !s.running && !s.nextRunAt.IsZero() && !now.Before(s.nextRunAt)
 				s.mu.Unlock()
 				if shouldRun {
-					_ = s.Start("missing_only", cfg.ForceOverwriteManual || s.overrideForce)
+					fields := cfg.Fields
+					_ = s.StartWithRequest(RunRequest{
+						Mode:                 "smart_routine",
+						Fields:               &fields,
+						Scope:                &ScopeConfig{Type: "all"},
+						ForceOverwriteManual: cfg.ForceOverwriteManual || s.overrideForce,
+						SmartActiveOnly:      cfg.SmartActiveOnly,
+					})
 				}
 			}
 		}
@@ -214,12 +277,18 @@ func (s *Scanner) loadConfig() Config {
 	for k, v := range parsePriorityOverride(s.overridePrio) {
 		prio[k] = v
 	}
+	fields := AllFieldsEnabled()
+	if rawFields := strings.TrimSpace(s.prefGet("scanner_fields", "")); rawFields != "" {
+		_ = json.Unmarshal([]byte(rawFields), &fields)
+	}
 	return Config{
 		Enabled:              s.prefGet("scanner_enabled", "false") == "true" && interval != "off",
 		Interval:             interval,
 		CoverSourcePriority:  prio,
 		MangaDexPreferVol1:   s.prefGet("mangadex_prefer_vol1", "true") != "false",
 		ForceOverwriteManual: s.prefGet("force_overwrite_manual", "false") == "true" || s.overrideForce,
+		SmartActiveOnly:      s.prefGet("scanner_smart_active_only", "true") != "false",
+		Fields:               fields,
 	}
 }
 
@@ -259,6 +328,8 @@ type ConfigPatch struct {
 	CoverSourcePriority  map[string]string `json:"coverSourcePriority"`
 	MangaDexPreferVol1   *bool             `json:"mangadexPreferVol1"`
 	ForceOverwriteManual *bool             `json:"forceOverwriteManual"`
+	SmartActiveOnly      *bool             `json:"smartActiveOnly"`
+	Fields               *FieldConfig      `json:"fields"`
 }
 
 // UpdateConfig persists scanner configuration changes and recomputes nextRunAt.
@@ -290,6 +361,16 @@ func (s *Scanner) UpdateConfig(patch ConfigPatch) (Config, error) {
 			return Config{}, err
 		}
 	}
+	if patch.SmartActiveOnly != nil {
+		if err := s.prefSet("scanner_smart_active_only", fmt.Sprintf("%t", *patch.SmartActiveOnly)); err != nil {
+			return Config{}, err
+		}
+	}
+	if patch.Fields != nil {
+		if b, err := json.Marshal(*patch.Fields); err == nil {
+			_ = s.prefSet("scanner_fields", string(b))
+		}
+	}
 	if patch.CoverSourcePriority != nil {
 		for cat, val := range patch.CoverSourcePriority {
 			c := strings.ToLower(strings.TrimSpace(cat))
@@ -305,13 +386,15 @@ func (s *Scanner) UpdateConfig(patch ConfigPatch) (Config, error) {
 	return cfg, nil
 }
 
-// Status returns current scanner progress, config, provider availability, and flagged entries.
+// Status returns current scanner progress, config, review count, change log, and flagged entries.
 func (s *Scanner) Status() (StatusPayload, error) {
 	cfg := s.loadConfig()
 	flagged, err := s.listFlaggedEntries()
 	if err != nil {
 		return StatusPayload{}, err
 	}
+	var reviewCount int
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM scanner_review_queue`).Scan(&reviewCount)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -319,6 +402,8 @@ func (s *Scanner) Status() (StatusPayload, error) {
 	if !s.nextRunAt.IsZero() {
 		nextRun = s.nextRunAt.UTC().Format(time.RFC3339)
 	}
+	logCopy := make([]string, len(s.changeLog))
+	copy(logCopy, s.changeLog)
 	return StatusPayload{
 		Running:      s.running,
 		Mode:         s.mode,
@@ -328,6 +413,8 @@ func (s *Scanner) Status() (StatusPayload, error) {
 		Processed:    s.processed,
 		Total:        s.total,
 		CurrentTitle: s.currentTitle,
+		ReviewCount:  reviewCount,
+		ChangeLog:    logCopy,
 		Config:       cfg,
 		Providers: ProviderAvailability{
 			TMDBConfigured:   s.lookup.HasTMDBKey(),
@@ -363,11 +450,24 @@ func (s *Scanner) listFlaggedEntries() ([]FlaggedEntry, error) {
 	return out, nil
 }
 
-// Start launches an asynchronous single-flight scan.
+// Start launches an asynchronous scan using legacy mode string ("missing_only" | "all").
 func (s *Scanner) Start(mode string, forceOverwriteManual bool) error {
-	m := strings.ToLower(strings.TrimSpace(mode))
-	if m != "all" {
-		m = "missing_only"
+	return s.StartWithRequest(RunRequest{
+		Mode:                 mode,
+		ForceOverwriteManual: forceOverwriteManual,
+	})
+}
+
+// StartWithRequest launches an asynchronous single-flight granular scan.
+func (s *Scanner) StartWithRequest(req RunRequest) error {
+	cfg := s.loadConfig()
+	mode := strings.ToLower(strings.TrimSpace(req.Mode))
+	if mode == "" {
+		if req.Scope != nil && req.Scope.Type != "" {
+			mode = req.Scope.Type
+		} else {
+			mode = "missing_only"
+		}
 	}
 
 	s.mu.Lock()
@@ -377,16 +477,32 @@ func (s *Scanner) Start(mode string, forceOverwriteManual bool) error {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s.running = true
-	s.mode = m
+	s.mode = mode
 	s.startedAt = models.NowISO()
 	s.finishedAt = ""
 	s.processed = 0
 	s.total = 0
 	s.currentTitle = ""
+	s.changeLog = []string{}
 	s.cancelFn = cancel
 	s.mu.Unlock()
 
-	go s.runScan(ctx, m, forceOverwriteManual)
+	if req.Fields == nil {
+		f := cfg.Fields
+		req.Fields = &f
+	} else if req.Fields.UpdateAll {
+		f := AllFieldsEnabled()
+		req.Fields = &f
+	}
+	if req.Scope == nil {
+		scopeType := "missing_only"
+		if mode == "all" {
+			scopeType = "all"
+		}
+		req.Scope = &ScopeConfig{Type: scopeType}
+	}
+
+	go s.runScan(ctx, req)
 	return nil
 }
 
@@ -398,6 +514,15 @@ func (s *Scanner) Stop() {
 	if cancel != nil {
 		cancel()
 	}
+}
+
+func (s *Scanner) addChangeLog(msg string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.changeLog) >= maxChangeLogEntries {
+		return
+	}
+	s.changeLog = append(s.changeLog, msg)
 }
 
 func splitPriority(raw string) []string {
@@ -432,9 +557,90 @@ func (s *Scanner) paceForProvider(ctx context.Context, provider string) {
 	}
 }
 
-func (s *Scanner) runScan(ctx context.Context, mode string, forceOverwriteManual bool) {
+func isActiveSectionForSmartScan(sectionID string, isRewatch bool) bool {
+	if isRewatch {
+		return false
+	}
+	switch sectionID {
+	case "anime-watching", "anime-to-watch", "manga-reading", "manga-to-read", "manga-marinate":
+		return true
+	default:
+		return false
+	}
+}
+
+func hasPinnedID(e models.MediaEntry) bool {
+	return (e.AniListID != nil && *e.AniListID > 0) ||
+		strings.TrimSpace(e.MangaDexID) != "" ||
+		(e.TMDBID != nil && *e.TMDBID > 0)
+}
+
+func (s *Scanner) selectTargets(entries []models.MediaEntry, req RunRequest) []models.MediaEntry {
+	scope := req.Scope
+	if scope == nil {
+		scope = &ScopeConfig{Type: "missing_only"}
+	}
+	idSet := map[string]bool{}
+	for _, id := range scope.MediaIDs {
+		idSet[id] = true
+	}
+
+	targets := make([]models.MediaEntry, 0, len(entries))
+	for _, e := range entries {
+		if req.SmartActiveOnly {
+			if !isActiveSectionForSmartScan(e.SectionID, e.IsRewatch) || !hasPinnedID(e) {
+				continue
+			}
+			targets = append(targets, e)
+			continue
+		}
+
+		switch scope.Type {
+		case "custom":
+			if !idSet[e.ID] {
+				continue
+			}
+		case "filter":
+			if scope.Category != "" && string(e.Category) != scope.Category {
+				continue
+			}
+			if scope.SectionID != "" && e.SectionID != scope.SectionID {
+				continue
+			}
+			if scope.SubcategoryID != "" && !strings.EqualFold(e.Subcategory, scope.SubcategoryID) {
+				continue
+			}
+		case "all":
+			// include all
+		default: // missing_only
+			needsCover := strings.TrimSpace(e.CoverURL) == ""
+			needsBanner := strings.TrimSpace(e.BannerURL) == ""
+			needsMeta := len(e.Labels) == 0 || (e.Category != models.CategoryMovie && len(e.Parts) == 0)
+			if !needsCover && !needsBanner && !needsMeta {
+				continue
+			}
+		}
+		targets = append(targets, e)
+	}
+
+	// Order by last_scanned_at ASC, id ASC so successive batches progress through the library.
+	sort.Slice(targets, func(i, j int) bool {
+		if targets[i].LastScannedAt != targets[j].LastScannedAt {
+			return targets[i].LastScannedAt < targets[j].LastScannedAt
+		}
+		return targets[i].ID < targets[j].ID
+	})
+
+	if req.BatchSize > 0 && len(targets) > req.BatchSize {
+		targets = targets[:req.BatchSize]
+	}
+	return targets
+}
+
+func (s *Scanner) runScan(ctx context.Context, req RunRequest) {
 	cfg := s.loadConfig()
-	effectiveForce := forceOverwriteManual || s.overrideForce
+	effectiveForce := req.ForceOverwriteManual || s.overrideForce
+	fields := *req.Fields
 	summary := Summary{}
 
 	defer func() {
@@ -458,19 +664,7 @@ func (s *Scanner) runScan(ctx context.Context, mode string, forceOverwriteManual
 		return
 	}
 
-	targets := make([]models.MediaEntry, 0, len(boot.Entries))
-	for _, e := range boot.Entries {
-		if mode == "missing_only" {
-			needsCover := strings.TrimSpace(e.CoverURL) == ""
-			needsBanner := strings.TrimSpace(e.BannerURL) == ""
-			needsMeta := len(e.Labels) == 0 || (e.Category != models.CategoryMovie && len(e.Parts) == 0)
-			if !needsCover && !needsBanner && !needsMeta {
-				continue
-			}
-		}
-		targets = append(targets, e)
-	}
-
+	targets := s.selectTargets(boot.Entries, req)
 	s.mu.Lock()
 	s.total = len(targets)
 	s.mu.Unlock()
@@ -483,118 +677,285 @@ func (s *Scanner) runScan(ctx context.Context, mode string, forceOverwriteManual
 		s.currentTitle = e.Title
 		s.mu.Unlock()
 
-		coverProtected := e.CoverSource == "manual" && !effectiveForce
-		bannerProtected := e.BannerSource == "manual" && !effectiveForce
-		if coverProtected && bannerProtected && mode == "all" {
-			summary.SkippedManual++
-			s.bumpProcessed()
-			continue
-		}
-
 		prio := splitPriority(cfg.CoverSourcePriority[string(e.Category)])
 		opts := lookup.QueryOptions{
 			Priority:   prio,
 			PreferVol1: cfg.MangaDexPreferVol1,
 		}
 
-		results, err := s.lookup.SearchWithOptions(ctx, e.Category, e.Title, opts)
-		var rl *lookup.RateLimitError
-		if errors.As(err, &rl) {
-			wait := time.Duration(rl.RetryAfter) * time.Second
-			if wait > 90*time.Second {
-				wait = 90 * time.Second
+		// Pinned ID fast path: fetch directly by external ID!
+		var detail lookup.Detail
+		var fetchedDirect bool
+		if e.AniListID != nil && *e.AniListID > 0 {
+			d, err := s.lookup.GetDetailWithOptions(ctx, e.Category, "anilist", strconv.Itoa(*e.AniListID), opts)
+			if err == nil {
+				detail = d
+				fetchedDirect = true
 			}
-			timer := time.NewTimer(wait)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return
-			case <-timer.C:
+		} else if strings.TrimSpace(e.MangaDexID) != "" {
+			d, err := s.lookup.GetDetailWithOptions(ctx, e.Category, "mangadex", e.MangaDexID, opts)
+			if err == nil {
+				detail = d
+				fetchedDirect = true
 			}
-			results, err = s.lookup.SearchWithOptions(ctx, e.Category, e.Title, opts)
+		} else if e.TMDBID != nil && *e.TMDBID > 0 {
+			d, err := s.lookup.GetDetailWithOptions(ctx, e.Category, "tmdb", strconv.Itoa(*e.TMDBID), opts)
+			if err == nil {
+				detail = d
+				fetchedDirect = true
+			}
 		}
 
-		if err != nil || len(results) == 0 {
+		if !fetchedDirect {
+			results, err := s.lookup.SearchWithOptions(ctx, e.Category, e.Title, opts)
+			var rl *lookup.RateLimitError
+			if errors.As(err, &rl) {
+				wait := time.Duration(rl.RetryAfter) * time.Second
+				if wait > 90*time.Second {
+					wait = 90 * time.Second
+				}
+				timer := time.NewTimer(wait)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return
+				case <-timer.C:
+				}
+				results, err = s.lookup.SearchWithOptions(ctx, e.Category, e.Title, opts)
+			}
+
 			if err != nil {
 				summary.Errors++
+				s.bumpProcessed()
+				continue
 			}
-			now := models.NowISO()
-			flags := models.ComputeArtworkFlags(e.CoverURL, e.BannerURL)
-			if contains(flags, "missing_official_cover") {
-				summary.MissingOfficialCover++
+
+			// Score candidates using Levenshtein + token overlap against title/altTitles/synonyms.
+			type scored struct {
+				score float64
+				cand  lookup.Candidate
 			}
-			if contains(flags, "missing_official_banner") {
-				summary.MissingOfficialBanner++
+			ranked := make([]scored, 0, len(results))
+			for _, c := range results {
+				names := append([]string{c.Title}, c.AltTitles...)
+				ranked = append(ranked, scored{score: SimilarityScore(e.Title, names...), cand: c})
 			}
-			_, _ = s.svc.UpdateMedia(e.ID, service.UpdateMediaInput{
-				ArtworkFlags:  &flags,
-				LastScannedAt: &now,
+			sort.SliceStable(ranked, func(i, j int) bool {
+				return ranked[i].score > ranked[j].score
 			})
-			s.bumpProcessed()
-			if len(prio) > 0 {
-				s.paceForProvider(ctx, prio[0])
+
+			if len(ranked) == 0 || ranked[0].score < highConfidenceThreshold {
+				// Low confidence / zero match: NEVER guess; send top 3 to Review Queue.
+				topCands := make([]lookup.Candidate, 0, 3)
+				for i := 0; i < len(ranked) && i < 3; i++ {
+					topCands = append(topCands, ranked[i].cand)
+				}
+				s.upsertReviewQueue(e.ID, e.Title, topCands)
+				summary.QueuedForReview++
+				now := models.NowISO()
+				flags := models.ComputeArtworkFlags(e.CoverURL, e.BannerURL)
+				_, _ = s.svc.UpdateMedia(e.ID, service.UpdateMediaInput{
+					ArtworkFlags:  &flags,
+					LastScannedAt: &now,
+				})
+				if contains(flags, "missing_official_cover") {
+					summary.MissingOfficialCover++
+				}
+				if contains(flags, "missing_official_banner") {
+					summary.MissingOfficialBanner++
+				}
+				s.addChangeLog(fmt.Sprintf("%s: sent to Review Queue", e.Title))
+				s.bumpProcessed()
+				if len(prio) > 0 {
+					s.paceForProvider(ctx, prio[0])
+				}
+				continue
 			}
-			continue
+
+			best := ranked[0].cand
+			s.paceForProvider(ctx, best.Provider)
+			d, err := s.lookup.GetDetailWithOptions(ctx, e.Category, best.Provider, best.ID, opts)
+			if err != nil {
+				summary.Errors++
+				s.bumpProcessed()
+				continue
+			}
+			detail = d
 		}
 
-		best := results[0]
-		s.paceForProvider(ctx, best.Provider)
-		detail, err := s.lookup.GetDetailWithOptions(ctx, e.Category, best.Provider, best.ID, opts)
+		updated, notes, err := s.applyDetailToEntry(e, detail, fields, effectiveForce, false)
 		if err != nil {
 			summary.Errors++
 			s.bumpProcessed()
 			continue
 		}
-
-		patch := service.UpdateMediaInput{}
-		now := models.NowISO()
-		patch.LastScannedAt = &now
-
-		nextCover := e.CoverURL
-		nextBanner := e.BannerURL
-		changed := false
-
-		if !coverProtected && (mode == "all" || strings.TrimSpace(e.CoverURL) == "") && detail.CoverURL != "" {
-			c := detail.CoverURL
-			cs := detail.CoverSource
-			patch.CoverURL = &c
-			patch.CoverSource = &cs
-			nextCover = c
-			changed = true
-		} else if coverProtected {
+		if len(notes) > 0 {
+			summary.Updated++
+			s.addChangeLog(fmt.Sprintf("%s: %s", e.Title, strings.Join(notes, ", ")))
+		}
+		if e.CoverSource == "manual" && !effectiveForce && fields.Cover {
 			summary.SkippedManual++
 		}
-
-		if !bannerProtected && (mode == "all" || strings.TrimSpace(e.BannerURL) == "") && detail.BannerURL != "" {
-			b := detail.BannerURL
-			bs := detail.BannerSource
-			patch.BannerURL = &b
-			patch.BannerSource = &bs
-			nextBanner = b
-			changed = true
-		}
-
-		if len(e.Labels) == 0 && len(detail.Labels) > 0 {
-			lbls := detail.Labels
-			patch.Labels = &lbls
-			changed = true
-		}
-
-		flags := models.ComputeArtworkFlags(nextCover, nextBanner)
-		patch.ArtworkFlags = &flags
+		flags := models.ComputeArtworkFlags(updated.CoverURL, updated.BannerURL)
 		if contains(flags, "missing_official_cover") {
 			summary.MissingOfficialCover++
 		}
 		if contains(flags, "missing_official_banner") {
 			summary.MissingOfficialBanner++
 		}
-
-		if _, err := s.svc.UpdateMedia(e.ID, patch); err == nil && changed {
-			summary.Updated++
-		}
 		s.bumpProcessed()
-		s.paceForProvider(ctx, best.Provider)
+		s.paceForProvider(ctx, detail.Provider)
 	}
+}
+
+func (s *Scanner) applyDetailToEntry(
+	e models.MediaEntry,
+	detail lookup.Detail,
+	fields FieldConfig,
+	forceOverwriteManual bool,
+	fixDisplayTitle bool,
+) (models.MediaEntry, []string, error) {
+	patch := service.UpdateMediaInput{}
+	now := models.NowISO()
+	patch.LastScannedAt = &now
+	s.pinIDPatch(&patch, detail.Provider, detail.ID)
+
+	notes := []string{}
+	if fixDisplayTitle && strings.TrimSpace(detail.Title) != "" && detail.Title != e.Title {
+		t := detail.Title
+		patch.Title = &t
+		notes = append(notes, fmt.Sprintf("renamed to %s", t))
+	}
+
+	nextCover := e.CoverURL
+	nextBanner := e.BannerURL
+	coverProtected := e.CoverSource == "manual" && !forceOverwriteManual
+	bannerProtected := e.BannerSource == "manual" && !forceOverwriteManual
+
+	if fields.Cover && !coverProtected && detail.CoverURL != "" && detail.CoverURL != e.CoverURL {
+		c := detail.CoverURL
+		cs := detail.CoverSource
+		patch.CoverURL = &c
+		patch.CoverSource = &cs
+		nextCover = c
+		notes = append(notes, "cover")
+	}
+	if fields.Banner && !bannerProtected && detail.BannerURL != "" && detail.BannerURL != e.BannerURL {
+		b := detail.BannerURL
+		bs := detail.BannerSource
+		patch.BannerURL = &b
+		patch.BannerSource = &bs
+		nextBanner = b
+		notes = append(notes, "banner")
+	}
+	if fields.Subcategory && detail.Subcategory != "" && detail.Subcategory != e.Subcategory {
+		sub := detail.Subcategory
+		patch.Subcategory = &sub
+		notes = append(notes, "subcategory")
+	}
+	if fields.Labels && len(detail.Labels) > 0 && len(e.Labels) == 0 {
+		lbls := detail.Labels
+		patch.Labels = &lbls
+		notes = append(notes, "labels")
+	}
+
+	// Next Airing Episode sync (zero extra API calls).
+	if e.Category == models.CategoryAnime {
+		if detail.NextAiringEp != nil && detail.NextAiringAt != nil && *detail.NextAiringEp > 0 {
+			ep := *detail.NextAiringEp
+			at := *detail.NextAiringAt
+			patch.NextAiringEp = &ep
+			patch.NextAiringAt = &at
+		} else {
+			patch.ClearNextAiring = true
+		}
+	}
+
+	flags := models.ComputeArtworkFlags(nextCover, nextBanner)
+	patch.ArtworkFlags = &flags
+
+	updated, err := s.svc.UpdateMedia(e.ID, patch)
+	if err != nil {
+		return models.MediaEntry{}, nil, err
+	}
+
+	// Non-destructive Season, Episode & Chapter sync (NEVER modifies existing current_ep!).
+	if fields.Parts && e.Category != models.CategoryMovie && len(detail.Parts) > 0 {
+		partNotes := s.syncPartsNonDestructively(updated, detail)
+		notes = append(notes, partNotes...)
+	}
+
+	// Auto-link related entries bidirectionally using pinned anilist_id.
+	if fields.Related && detail.Provider == "anilist" && len(detail.RelatedExternalIDs) > 0 {
+		if linked := s.autoLinkRelated(e.ID, detail.RelatedExternalIDs); linked > 0 {
+			notes = append(notes, fmt.Sprintf("+%d related", linked))
+		}
+	}
+
+	return updated, notes, nil
+}
+
+func (s *Scanner) syncPartsNonDestructively(e models.MediaEntry, detail lookup.Detail) []string {
+	notes := []string{}
+	if e.Category == models.CategoryManga {
+		isFinished := strings.EqualFold(detail.Status, "FINISHED") || strings.EqualFold(detail.Status, "COMPLETED")
+		total := detail.Parts[0].Total
+		if len(e.Parts) == 0 {
+			var totPtr *int
+			if isFinished && total != nil && *total > 0 {
+				totPtr = total
+			}
+			_, _ = s.svc.AddPart(e.ID, service.CreatePartInput{Label: "Main Story", Current: 0, Total: totPtr})
+			notes = append(notes, "part")
+		} else if isFinished && total != nil && *total > 0 && (e.Parts[0].Total == nil || *e.Parts[0].Total != *total) {
+			_, _ = s.svc.UpdatePart(e.Parts[0].ID, service.UpdatePartInput{Total: total})
+			notes = append(notes, fmt.Sprintf("ch total %d", *total))
+		}
+		return notes
+	}
+
+	// Anime: match existing parts by chronological order, update total_eps only, append new seasons.
+	for idx, dp := range detail.Parts {
+		if idx < len(e.Parts) {
+			existing := e.Parts[idx]
+			if dp.Total != nil && *dp.Total > 0 && (existing.Total == nil || *existing.Total != *dp.Total) {
+				_, _ = s.svc.UpdatePart(existing.ID, service.UpdatePartInput{Total: dp.Total})
+				notes = append(notes, fmt.Sprintf("%s total %d", existing.Label, *dp.Total))
+			}
+		} else {
+			order := idx
+			_, _ = s.svc.AddPart(e.ID, service.CreatePartInput{
+				Label:   dp.Label,
+				Current: 0, // NEVER touch existing current_ep; new seasons start at 0.
+				Total:   dp.Total,
+				Order:   &order,
+			})
+			totStr := "?"
+			if dp.Total != nil {
+				totStr = strconv.Itoa(*dp.Total)
+			}
+			notes = append(notes, fmt.Sprintf("+%s (0/%s)", dp.Label, totStr))
+		}
+	}
+	return notes
+}
+
+func (s *Scanner) autoLinkRelated(mediaID string, relatedAniIDs []string) int {
+	linked := 0
+	for _, rawID := range relatedAniIDs {
+		num, err := strconv.Atoi(strings.TrimSpace(rawID))
+		if err != nil || num <= 0 {
+			continue
+		}
+		var targetID string
+		err = s.db.QueryRow(`SELECT id FROM media WHERE anilist_id = ? AND id != ? LIMIT 1`, num, mediaID).Scan(&targetID)
+		if err == nil && targetID != "" {
+			if err := s.svc.LinkRelation(mediaID, targetID, true); err == nil {
+				linked++
+			}
+		}
+	}
+	return linked
 }
 
 func (s *Scanner) bumpProcessed() {
