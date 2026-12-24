@@ -93,15 +93,12 @@ export function MediaCard({
         }
       }}
       className={`tv-poster-card group relative flex flex-col text-left cursor-pointer focus-visible:rounded-[14px] ${className}`}
+      style={{
+        contentVisibility: 'auto',
+        containIntrinsicSize: isManga ? 'auto 260px' : 'auto 180px',
+        contain: 'layout paint',
+      }}
     >
-      {/* Ambient Apple TV blurred radial glow behind artwork on hover (Dark Mode only) */}
-      <div
-        aria-hidden="true"
-        className="tv-poster-glow pointer-events-none absolute -inset-1.5 -z-10 overflow-hidden rounded-[20px] blur-2xl"
-      >
-        <CoverArt entry={entry} eager={false} />
-      </div>
-
       {/* Poster frame: vertical 2:3 for Manga, widescreen 16:9 for Anime/Movies */}
       <div
         className={`tv-poster-frame relative ${
@@ -115,7 +112,8 @@ export function MediaCard({
         {isManga ? (
           <CoverArt
             entry={entry}
-            eager
+            size="md"
+            eager={false}
             objectPosition="top"
           />
         ) : entry.bannerUrl ? (
@@ -126,12 +124,13 @@ export function MediaCard({
               coverUrl: entry.bannerUrl,
               fallbackCoverUrl: undefined,
             }}
-            eager
+            size="md"
+            eager={false}
           />
         ) : entry.coverUrl ? (
           <>
             <div aria-hidden="true" className="absolute inset-0 scale-110 opacity-40 blur-xl">
-              <CoverArt entry={entry} eager={false} />
+              <CoverArt entry={entry} size="md" eager={false} />
             </div>
             <div className="relative z-10 flex h-full w-full items-center justify-center p-1.5">
               <img
@@ -145,7 +144,7 @@ export function MediaCard({
             </div>
           </>
         ) : (
-          <CoverArt entry={entry} eager />
+          <CoverArt entry={entry} size="md" eager={false} />
         )}
 
         {/* Subtle resting bottom inner shadow for Apple TV depth + progress bar contrast */}

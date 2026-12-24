@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { sanitizeUrl } from '../services/storage';
 import type { MediaEntry } from '../types/media';
 
@@ -8,6 +8,67 @@ import type { MediaEntry } from '../types/media';
  */
 const NEUTRAL_CHARCOAL_GRADIENT =
   'linear-gradient(145deg, #1C1C1E 0%, #121214 55%, #0A0A0C 100%)';
+
+export type ArtworkSize = 'xs' | 'md' | 'lg';
+
+// Module-level image status caches prevent re-mount blanking/flicker on route changes
+// and avoid retrying permanently broken URLs during a session.
+const loadedUrls = new Set<string>();
+const failedUrls = new Set<string>();
+
+/** Clears a URL (and any MangaDex sized variants) from the failed cache after edit/refresh. */
+export function clearFailedUrl(url?: string | null): void {
+  if (!url) return;
+  const trimmed = url.trim();
+  if (!trimmed) return;
+  failedUrls.delete(trimmed);
+  failedUrls.delete(`${trimmed}.256.jpg`);
+  failedUrls.delete(`${trimmed}.512.jpg`);
+}
+
+/**
+ * Display-only helper for MangaDex cover thumbnails (never mutates stored SQLite URLs).
+ * Returns `.256.jpg` for tiny Kanban thumbnails (`xs`) and `.512.jpg` for shelf/grid cards (`md`).
+ */
+export function getDisplayImageUrl(url: string, size: ArtworkSize = 'md'): string {
+  if (!url || size === 'lg') return url;
+  if (
+    url.includes('uploads.mangadex.org/covers/') &&
+    !url.endsWith('.256.jpg') &&
+    !url.endsWith('.512.jpg')
+  ) {
+    return `${url}.${size === 'xs' ? '256' : '512'}.jpg`;
+  }
+  return url;
+}
+
+// Single shared IntersectionObserver for lazy viewport windowing (300px preload margin).
+const observerCallbacks = new Map<Element, () => void>();
+let sharedObserver: IntersectionObserver | null = null;
+
+function getSharedObserver(): IntersectionObserver | null {
+  if (typeof window === 'undefined' || typeof IntersectionObserver === 'undefined') {
+    return null;
+  }
+  if (!sharedObserver) {
+    sharedObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            const cb = observerCallbacks.get(entry.target);
+            if (cb) {
+              cb();
+              observerCallbacks.delete(entry.target);
+              sharedObserver?.unobserve(entry.target);
+            }
+          }
+        }
+      },
+      { rootMargin: '300px' }
+    );
+  }
+  return sharedObserver;
+}
 
 function computeMonogram(title: string): string {
   const words = title.trim().split(/\s+/).filter(Boolean);
@@ -23,17 +84,17 @@ export interface ArtworkProps {
   title: string;
   className?: string;
   monogramSize?: 'sm' | 'md' | 'lg';
+  size?: ArtworkSize;
   eager?: boolean;
   objectPosition?: 'center' | 'top';
   onStatusChange?: (failed: boolean) => void;
 }
 
 /**
- * Memoized, theme-independent CoverArt renderer.
- * - Uses neutral dark charcoal backing (#141416) so re-mounting on navigation
- *   never flashes purple/blue rectangles.
- * - Keys the underlying <img> by activeSrc so switching slides or categories
- *   never displays stale artwork.
+ * Memoized, theme-independent CoverArt renderer with:
+ * - Module-level loadedUrls / failedUrls caches (zero re-mount blanking).
+ * - Shared IntersectionObserver (rootMargin: 300px) for non-eager images.
+ * - Display-only MangaDex thumbnail sizing with single fallback to raw URL on error.
  */
 export const Artwork = React.memo(function Artwork({
   src,
@@ -41,57 +102,114 @@ export const Artwork = React.memo(function Artwork({
   title,
   className = '',
   monogramSize = 'md',
-  eager = true,
+  size = 'md',
+  eager = false,
   objectPosition = 'center',
   onStatusChange,
 }: ArtworkProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
+
   const safeSrc = sanitizeUrl(src, true);
   const safeFallbackSrc = sanitizeUrl(fallbackSrc, true);
 
+  const sizedSrc = safeSrc ? getDisplayImageUrl(safeSrc, size) : '';
+  const hasSizedVariant = Boolean(safeSrc && sizedSrc !== safeSrc);
+
+  // Determine the best non-failed URL candidate
+  const primaryCandidate =
+    hasSizedVariant && !failedUrls.has(sizedSrc)
+      ? sizedSrc
+      : safeSrc && !failedUrls.has(safeSrc)
+      ? safeSrc
+      : '';
+  const fallbackCandidate =
+    safeFallbackSrc && !failedUrls.has(safeFallbackSrc) ? safeFallbackSrc : '';
+
+  const [useRawPrimary, setUseRawPrimary] = useState(false);
   const [primaryFailed, setPrimaryFailed] = useState(false);
   const [fallbackFailed, setFallbackFailed] = useState(false);
 
   useEffect(() => {
+    setUseRawPrimary(false);
     setPrimaryFailed(false);
     setFallbackFailed(false);
-  }, [safeSrc, safeFallbackSrc]);
+  }, [safeSrc, safeFallbackSrc, size]);
 
-  const activeSrc =
-    safeSrc && !primaryFailed
+  const activeSrc = !primaryFailed
+    ? useRawPrimary && safeSrc && !failedUrls.has(safeSrc)
       ? safeSrc
-      : safeFallbackSrc && !fallbackFailed
-      ? safeFallbackSrc
-      : '';
+      : primaryCandidate
+    : !fallbackFailed
+    ? fallbackCandidate
+    : '';
+
+  const alreadyLoaded = Boolean(activeSrc && loadedUrls.has(activeSrc));
+  const [inView, setInView] = useState<boolean>(() => eager || alreadyLoaded);
+
+  useEffect(() => {
+    if (eager || alreadyLoaded || inView || !activeSrc) return;
+    const el = containerRef.current;
+    const obs = getSharedObserver();
+    if (!el || !obs) {
+      setInView(true);
+      return;
+    }
+    const trigger = () => setInView(true);
+    observerCallbacks.set(el, trigger);
+    obs.observe(el);
+    return () => {
+      observerCallbacks.delete(el);
+      obs.unobserve(el);
+    };
+  }, [eager, alreadyLoaded, inView, activeSrc]);
 
   if (activeSrc) {
     const isUsingFallback = activeSrc === safeFallbackSrc && primaryFailed;
+    const shouldMountImg = eager || alreadyLoaded || inView;
+
     return (
       <div
+        ref={containerRef}
         className="relative h-full w-full overflow-hidden"
         style={{ backgroundColor: '#141416' }}
       >
-        <img
-          key={activeSrc}
-          src={activeSrc}
-          alt={`${title} artwork`}
-          referrerPolicy="no-referrer"
-          loading="lazy"
-          decoding="async"
-          onLoad={() => {
-            if (!isUsingFallback) onStatusChange?.(false);
-          }}
-          onError={() => {
-            if (!isUsingFallback) {
-              setPrimaryFailed(true);
-              onStatusChange?.(true);
-            } else {
-              setFallbackFailed(true);
-            }
-          }}
-          className={`block h-full w-full object-cover ${
-            objectPosition === 'top' ? 'object-top' : 'object-center'
-          } ${className}`}
-        />
+        {shouldMountImg && (
+          <img
+            key={activeSrc}
+            src={activeSrc}
+            alt={`${title} artwork`}
+            referrerPolicy="no-referrer"
+            loading={eager ? 'eager' : 'lazy'}
+            fetchPriority={eager ? 'high' : undefined}
+            decoding="async"
+            onLoad={() => {
+              loadedUrls.add(activeSrc);
+              if (!isUsingFallback) onStatusChange?.(false);
+            }}
+            onError={() => {
+              failedUrls.add(activeSrc);
+              // Fall back once from a MangaDex sized thumbnail to the raw original URL
+              if (
+                hasSizedVariant &&
+                activeSrc === sizedSrc &&
+                safeSrc &&
+                !failedUrls.has(safeSrc)
+              ) {
+                setUseRawPrimary(true);
+                return;
+              }
+              if (!isUsingFallback) {
+                setPrimaryFailed(true);
+                onStatusChange?.(true);
+              } else {
+                setFallbackFailed(true);
+              }
+            }}
+            className={`block h-full w-full object-cover opacity-100 ${
+              objectPosition === 'top' ? 'object-top' : 'object-center'
+            } ${className}`}
+          />
+        )}
       </div>
     );
   }
@@ -132,13 +250,15 @@ export const CoverArt = React.memo(function CoverArt({
   entry,
   className = '',
   monogramSize = 'md',
-  eager = true,
+  size = 'md',
+  eager = false,
   objectPosition = 'center',
   onStatusChange,
 }: {
   entry: Pick<MediaEntry, 'id' | 'title' | 'coverUrl' | 'fallbackCoverUrl'>;
   className?: string;
   monogramSize?: 'sm' | 'md' | 'lg';
+  size?: ArtworkSize;
   eager?: boolean;
   objectPosition?: 'center' | 'top';
   onStatusChange?: (failed: boolean) => void;
@@ -151,6 +271,7 @@ export const CoverArt = React.memo(function CoverArt({
       title={entry.title}
       className={className}
       monogramSize={monogramSize}
+      size={size}
       eager={eager}
       objectPosition={objectPosition}
       onStatusChange={onStatusChange}

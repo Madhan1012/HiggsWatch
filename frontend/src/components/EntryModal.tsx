@@ -14,7 +14,7 @@ import {
   type MediaEntry,
   type RatingTier,
 } from '../types/media';
-import { Artwork } from './Artwork';
+import { Artwork, clearFailedUrl } from './Artwork';
 
 export interface EntryFormPayload {
   title: string;
@@ -371,11 +371,13 @@ export function EntryModal({
       const isManualCover = mode === 'edit' && coverSource === 'manual' && !overwriteManual;
       const isManualBanner = mode === 'edit' && bannerSource === 'manual' && !overwriteManual;
       if (detail.coverUrl && !isManualCover) {
+        clearFailedUrl(detail.coverUrl);
         setCoverUrl(detail.coverUrl);
         setCoverSource(detail.coverSource || cand.provider);
         setCoverBroken(false);
       }
       if (detail.bannerUrl && !isManualBanner) {
+        clearFailedUrl(detail.bannerUrl);
         setBannerUrl(detail.bannerUrl);
         setBannerSource(detail.bannerSource || cand.provider);
       }
@@ -942,6 +944,7 @@ export function EntryModal({
                   type="url"
                   value={coverUrl}
                   onChange={(e) => {
+                    clearFailedUrl(e.target.value);
                     setCoverUrl(e.target.value);
                     setCoverSource(e.target.value.trim() ? 'manual' : '');
                     setCoverBroken(false);
@@ -1013,6 +1016,7 @@ export function EntryModal({
                   type="url"
                   value={bannerUrl}
                   onChange={(e) => {
+                    clearFailedUrl(e.target.value);
                     setBannerUrl(e.target.value);
                     setBannerSource(e.target.value.trim() ? 'manual' : '');
                   }}

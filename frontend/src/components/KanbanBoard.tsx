@@ -399,6 +399,9 @@ export function KanbanBoard({
                           backgroundColor: 'var(--surface-2)',
                           boxShadow: 'inset 0 0 0 1px var(--hairline)',
                           opacity: isDragging ? 0.45 : 1,
+                          contentVisibility: 'auto',
+                          containIntrinsicSize: 'auto 82px',
+                          contain: 'layout paint',
                         }}
                       >
                         {/* Left: 46x66px (aspect 2:3) Portrait Poster Thumbnail */}
@@ -412,6 +415,7 @@ export function KanbanBoard({
                           <CoverArt
                             entry={entry}
                             monogramSize="sm"
+                            size="xs"
                             eager={false}
                             objectPosition="top"
                           />
