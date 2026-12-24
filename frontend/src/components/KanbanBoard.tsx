@@ -309,11 +309,10 @@ export function KanbanBoard({
                   : 'inset 0 0 0 1px var(--hairline)',
               }}
             >
-              {/* Sticky Frosted Column Header */}
+              {/* Sticky Opaque Column Header */}
               <div
-                className="sticky top-0 z-10 flex items-center justify-between gap-2 rounded-t-[16px] px-3.5 py-2.5 backdrop-blur-md"
+                className="sticky top-0 z-20 flex items-center justify-between gap-2 rounded-t-[16px] bg-[#F5F5F7] px-3.5 py-2.5 dark:bg-[#141416]"
                 style={{
-                  backgroundColor: 'var(--surface)',
                   borderBottom: '1px solid var(--hairline)',
                 }}
               >

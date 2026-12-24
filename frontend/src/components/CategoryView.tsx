@@ -306,8 +306,8 @@ export function CategoryView({
       data-testid={`category-view-${category}`}
       className="flex flex-1 flex-col pb-16"
     >
-      {/* Full-bleed (Dark) or Rounded Floating (Light) Category Hero Banner */}
-      {bannerEntries.length > 0 && (
+      {/* Full-bleed (Dark) or Rounded Floating (Light) Category Hero Banner (hidden in Kanban view) */}
+      {viewMode !== 'kanban' && bannerEntries.length > 0 && (
         <HeroBanner
           entries={bannerEntries}
           sections={state.sections}
