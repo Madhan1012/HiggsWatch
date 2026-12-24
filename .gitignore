@@ -10,8 +10,9 @@ backend/internal/web/dist/*
 !backend/internal/web/dist/.gitkeep
 
 # Compiled binaries
-higgswatch
-bin/
+/higgswatch
+/bin/
+bin/higgswatch
 
 # Databases
 *.db
