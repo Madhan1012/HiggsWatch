@@ -1,0 +1,397 @@
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+
+	"higgswatch/internal/models"
+	"higgswatch/internal/service"
+)
+
+const maxJSONBodyBytes = 10 << 20 // 10 MiB limit for import backups
+
+// Handler wraps the REST API routes using Go 1.22+ http.ServeMux routing.
+type Handler struct {
+	svc *service.Service
+}
+
+// New constructs a Handler backed by svc.
+func New(svc *service.Service) *Handler {
+	return &Handler{svc: svc}
+}
+
+// Register mounts all API routes and /healthz onto mux.
+func (h *Handler) Register(mux *http.ServeMux) {
+	mux.HandleFunc("GET /healthz", h.handleHealthz)
+
+	mux.HandleFunc("GET /api/v1/bootstrap", h.handleBootstrap)
+
+	mux.HandleFunc("POST /api/v1/media", h.handleCreateMedia)
+	mux.HandleFunc("GET /api/v1/media/{id}", h.handleGetMedia)
+	mux.HandleFunc("PATCH /api/v1/media/{id}", h.handleUpdateMedia)
+	mux.HandleFunc("DELETE /api/v1/media/{id}", h.handleDeleteMedia)
+
+	mux.HandleFunc("POST /api/v1/media/{id}/parts", h.handleAddPart)
+	mux.HandleFunc("PATCH /api/v1/parts/{id}", h.handleUpdatePart)
+	mux.HandleFunc("DELETE /api/v1/parts/{id}", h.handleDeletePart)
+
+	mux.HandleFunc("POST /api/v1/media/{id}/relations/{targetId}", h.handleLinkRelation)
+	mux.HandleFunc("DELETE /api/v1/media/{id}/relations/{targetId}", h.handleUnlinkRelation)
+
+	mux.HandleFunc("POST /api/v1/sections", h.handleCreateSection)
+	mux.HandleFunc("PUT /api/v1/sections/reorder", h.handleReorderSections)
+	mux.HandleFunc("PATCH /api/v1/sections/{id}", h.handleUpdateSection)
+	mux.HandleFunc("DELETE /api/v1/sections/{id}", h.handleDeleteSection)
+
+	mux.HandleFunc("POST /api/v1/subcategories", h.handleCreateSubcategory)
+	mux.HandleFunc("PATCH /api/v1/subcategories/{id}", h.handleUpdateSubcategory)
+	mux.HandleFunc("DELETE /api/v1/subcategories/{id}", h.handleDeleteSubcategory)
+
+	mux.HandleFunc("GET /api/v1/preferences", h.handleGetPreferences)
+	mux.HandleFunc("PATCH /api/v1/preferences", h.handleUpdatePreferences)
+
+	mux.HandleFunc("GET /api/v1/export", h.handleExport)
+	mux.HandleFunc("POST /api/v1/import", h.handleImport)
+	mux.HandleFunc("POST /api/v1/reset", h.handleReset)
+}
+
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}
+
+func writeError(w http.ResponseWriter, err error) {
+	status := http.StatusInternalServerError
+	switch {
+	case errors.Is(err, service.ErrBadRequest):
+		status = http.StatusBadRequest
+	case errors.Is(err, service.ErrNotFound):
+		status = http.StatusNotFound
+	case errors.Is(err, service.ErrConflict):
+		status = http.StatusConflict
+	}
+	writeJSON(w, status, map[string]string{"error": err.Error()})
+}
+
+func decodeJSON(r *http.Request, dst any) error {
+	defer r.Body.Close()
+	dec := json.NewDecoder(io.LimitReader(r.Body, maxJSONBodyBytes))
+	if err := dec.Decode(dst); err != nil {
+		return err
+	}
+	return nil
+}
+
+func parseBidirectional(r *http.Request) bool {
+	val := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("bidirectional")))
+	if val == "false" || val == "0" {
+		return false
+	}
+	return true
+}
+
+func (h *Handler) handleHealthz(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (h *Handler) handleBootstrap(w http.ResponseWriter, _ *http.Request) {
+	payload, err := h.svc.Bootstrap()
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, payload)
+}
+
+func (h *Handler) handleCreateMedia(w http.ResponseWriter, r *http.Request) {
+	var in service.CreateMediaInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+		return
+	}
+	entry, err := h.svc.CreateMedia(in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, entry)
+}
+
+func (h *Handler) handleGetMedia(w http.ResponseWriter, r *http.Request) {
+	entry, err := h.svc.GetMedia(r.PathValue("id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, entry)
+}
+
+func (h *Handler) handleUpdateMedia(w http.ResponseWriter, r *http.Request) {
+	var in service.UpdateMediaInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+		return
+	}
+	entry, err := h.svc.UpdateMedia(r.PathValue("id"), in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, entry)
+}
+
+func (h *Handler) handleDeleteMedia(w http.ResponseWriter, r *http.Request) {
+	if err := h.svc.DeleteMedia(r.PathValue("id")); err != nil {
+		writeError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) handleAddPart(w http.ResponseWriter, r *http.Request) {
+	var in service.CreatePartInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+		return
+	}
+	part, err := h.svc.AddPart(r.PathValue("id"), in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, part)
+}
+
+func (h *Handler) handleUpdatePart(w http.ResponseWriter, r *http.Request) {
+	var in service.UpdatePartInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+		return
+	}
+	part, err := h.svc.UpdatePart(r.PathValue("id"), in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, part)
+}
+
+func (h *Handler) handleDeletePart(w http.ResponseWriter, r *http.Request) {
+	if err := h.svc.DeletePart(r.PathValue("id")); err != nil {
+		writeError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) handleLinkRelation(w http.ResponseWriter, r *http.Request) {
+	if err := h.svc.LinkRelation(r.PathValue("id"), r.PathValue("targetId"), parseBidirectional(r)); err != nil {
+		writeError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) handleUnlinkRelation(w http.ResponseWriter, r *http.Request) {
+	if err := h.svc.UnlinkRelation(r.PathValue("id"), r.PathValue("targetId"), parseBidirectional(r)); err != nil {
+		writeError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) handleCreateSection(w http.ResponseWriter, r *http.Request) {
+	var in service.CreateSectionInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+		return
+	}
+	sec, err := h.svc.CreateSection(in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, sec)
+}
+
+func (h *Handler) handleUpdateSection(w http.ResponseWriter, r *http.Request) {
+	var in service.UpdateSectionInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+		return
+	}
+	sec, err := h.svc.UpdateSection(r.PathValue("id"), in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, sec)
+}
+
+func (h *Handler) handleReorderSections(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Category   models.MainCategory `json:"category"`
+		OrderedIDs []string            `json:"orderedIds"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+		return
+	}
+	secs, err := h.svc.ReorderSections(body.Category, body.OrderedIDs)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"sections": secs})
+}
+
+func (h *Handler) handleDeleteSection(w http.ResponseWriter, r *http.Request) {
+	reassignToID := strings.TrimSpace(r.URL.Query().Get("reassignToId"))
+	if reassignToID == "" && r.Body != nil {
+		var body struct {
+			ReassignToID string `json:"reassignToId"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&body); err == nil {
+			reassignToID = body.ReassignToID
+		}
+	}
+	if err := h.svc.DeleteSection(r.PathValue("id"), reassignToID); err != nil {
+		writeError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) handleCreateSubcategory(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Category models.MainCategory `json:"category"`
+		Name     string              `json:"name"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+		return
+	}
+	rec, err := h.svc.CreateSubcategory(body.Category, body.Name)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, rec)
+}
+
+func (h *Handler) handleUpdateSubcategory(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Category models.MainCategory `json:"category"`
+		Name     string              `json:"name"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+		return
+	}
+	cat := body.Category
+	if cat == "" {
+		cat = models.MainCategory(strings.TrimSpace(r.URL.Query().Get("category")))
+	}
+	rec, err := h.svc.UpdateSubcategory(r.PathValue("id"), cat, body.Name)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rec)
+}
+
+func (h *Handler) handleDeleteSubcategory(w http.ResponseWriter, r *http.Request) {
+	cat := models.MainCategory(strings.TrimSpace(r.URL.Query().Get("category")))
+	reassignTo := strings.TrimSpace(r.URL.Query().Get("reassignToId"))
+	if reassignTo == "" {
+		reassignTo = strings.TrimSpace(r.URL.Query().Get("reassignTo"))
+	}
+	if r.Body != nil {
+		var body struct {
+			Category     models.MainCategory `json:"category"`
+			ReassignToID string              `json:"reassignToId"`
+			ReassignTo   string              `json:"reassignTo"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&body); err == nil {
+			if cat == "" {
+				cat = body.Category
+			}
+			if reassignTo == "" {
+				if body.ReassignToID != "" {
+					reassignTo = body.ReassignToID
+				} else {
+					reassignTo = body.ReassignTo
+				}
+			}
+		}
+	}
+	if err := h.svc.DeleteSubcategory(r.PathValue("id"), cat, reassignTo); err != nil {
+		writeError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) handleGetPreferences(w http.ResponseWriter, _ *http.Request) {
+	prefs, err := h.svc.GetPreferences()
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, prefs)
+}
+
+func (h *Handler) handleUpdatePreferences(w http.ResponseWriter, r *http.Request) {
+	var in service.UpdatePreferencesInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+		return
+	}
+	prefs, err := h.svc.UpdatePreferences(in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, prefs)
+}
+
+func (h *Handler) handleExport(w http.ResponseWriter, _ *http.Request) {
+	payload, err := h.svc.ExportJSON()
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="higgswatch-backup.json"`)
+	w.WriteHeader(http.StatusOK)
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(payload)
+}
+
+func (h *Handler) handleImport(w http.ResponseWriter, r *http.Request) {
+	var payload models.ExportPayload
+	if err := decodeJSON(r, &payload); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON backup payload"})
+		return
+	}
+	boot, err := h.svc.ImportJSON(payload)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, boot)
+}
+
+func (h *Handler) handleReset(w http.ResponseWriter, _ *http.Request) {
+	boot, err := h.svc.Reset()
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, boot)
+}
