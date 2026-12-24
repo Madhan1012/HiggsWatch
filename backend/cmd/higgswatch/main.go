@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"higgswatch/internal/api"
+	"higgswatch/internal/backup"
 	"higgswatch/internal/config"
 	"higgswatch/internal/db"
 	"higgswatch/internal/lookup"
@@ -67,7 +68,8 @@ func main() {
 		OverrideForce: cfg.ForceOverwriteManual,
 		OverridePrio:  cfg.CoverSourcePriority,
 	})
-	api.New(svc, api.WithLookupClient(lookupClient), api.WithScanner(sc)).Register(mux)
+	bk := backup.New(conn, cfg.DBPath)
+	api.New(svc, api.WithLookupClient(lookupClient), api.WithScanner(sc), api.WithBackupManager(bk)).Register(mux)
 
 	spa, err := web.Handler()
 	if err != nil {
@@ -96,6 +98,9 @@ func main() {
 
 	sc.StartScheduler(ctx)
 	defer sc.Shutdown()
+
+	bk.StartScheduler(ctx)
+	defer bk.Shutdown()
 
 	go func() {
 		logger.Info("higgswatch listening", "addr", cfg.Addr(), "db", cfg.DBPath)

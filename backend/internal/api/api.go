@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"higgswatch/internal/backup"
 	"higgswatch/internal/lookup"
 	"higgswatch/internal/models"
 	"higgswatch/internal/scanner"
@@ -20,6 +21,7 @@ type Handler struct {
 	svc     *service.Service
 	lookup  *lookup.Client
 	scanner *scanner.Scanner
+	backups *backup.Manager
 }
 
 // New constructs a Handler backed by svc.
@@ -53,6 +55,13 @@ func WithScanner(s *scanner.Scanner) Option {
 	}
 }
 
+// WithBackupManager injects the rotating SQLite backup manager.
+func WithBackupManager(b *backup.Manager) Option {
+	return func(h *Handler) {
+		h.backups = b
+	}
+}
+
 // Register mounts all API routes and /healthz onto mux.
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /healthz", h.handleHealthz)
@@ -60,6 +69,8 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/bootstrap", h.handleBootstrap)
 
 	mux.HandleFunc("POST /api/v1/media", h.handleCreateMedia)
+	mux.HandleFunc("PUT /api/v1/media/reorder", h.handleReorderMedia)
+	mux.HandleFunc("POST /api/v1/media/undo-delete", h.handleUndoDelete)
 	mux.HandleFunc("GET /api/v1/media/{id}", h.handleGetMedia)
 	mux.HandleFunc("PATCH /api/v1/media/{id}", h.handleUpdateMedia)
 	mux.HandleFunc("DELETE /api/v1/media/{id}", h.handleDeleteMedia)
@@ -94,6 +105,10 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/scanner/run", h.handleScannerRun)
 	mux.HandleFunc("POST /api/v1/scanner/stop", h.handleScannerStop)
 	mux.HandleFunc("PATCH /api/v1/scanner/config", h.handleScannerConfig)
+
+	mux.HandleFunc("GET /api/v1/backups", h.handleBackupsStatus)
+	mux.HandleFunc("POST /api/v1/backups/run", h.handleBackupsRun)
+	mux.HandleFunc("PATCH /api/v1/backups/config", h.handleBackupsConfig)
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {
@@ -183,11 +198,89 @@ func (h *Handler) handleUpdateMedia(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) handleDeleteMedia(w http.ResponseWriter, r *http.Request) {
-	if err := h.svc.DeleteMedia(r.PathValue("id")); err != nil {
+	id := r.PathValue("id")
+	token, err := h.svc.DeleteMediaWithUndo(id)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{
+		"deletedId": id,
+		"undoToken": token,
+	})
+}
+
+func (h *Handler) handleReorderMedia(w http.ResponseWriter, r *http.Request) {
+	var in service.ReorderMediaInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+		return
+	}
+	if err := h.svc.ReorderMedia(in); err != nil {
 		writeError(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) handleUndoDelete(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		UndoToken string `json:"undoToken"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+		return
+	}
+	entry, err := h.svc.UndoDelete(body.UndoToken)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, entry)
+}
+
+func (h *Handler) handleBackupsStatus(w http.ResponseWriter, _ *http.Request) {
+	if h.backups == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "backups not initialized"})
+		return
+	}
+	st, err := h.backups.Status()
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
+func (h *Handler) handleBackupsRun(w http.ResponseWriter, _ *http.Request) {
+	if h.backups == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "backups not initialized"})
+		return
+	}
+	st, err := h.backups.RunNow()
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
+func (h *Handler) handleBackupsConfig(w http.ResponseWriter, r *http.Request) {
+	if h.backups == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "backups not initialized"})
+		return
+	}
+	var patch backup.ConfigPatch
+	if err := decodeJSON(r, &patch); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+		return
+	}
+	cfg, err := h.backups.UpdateConfig(patch)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, cfg)
 }
 
 func (h *Handler) handleAddPart(w http.ResponseWriter, r *http.Request) {

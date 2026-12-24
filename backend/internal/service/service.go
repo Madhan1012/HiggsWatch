@@ -34,7 +34,8 @@ func notFound(format string, args ...any) error {
 
 // Service provides transactional business operations over SQLite.
 type Service struct {
-	db *sql.DB
+	db   *sql.DB
+	undo undoRing
 }
 
 // New constructs a new Service backed by conn.
