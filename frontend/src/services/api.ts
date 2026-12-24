@@ -27,6 +27,49 @@ export interface ExportPayload extends HiggsWatchState {
   preferences?: BackendPreferences;
 }
 
+export interface LookupCandidate {
+  provider: 'anilist' | 'tmdb' | 'itunes';
+  id: string;
+  category: MainCategory;
+  title: string;
+  altTitles?: string[];
+  year?: number;
+  format?: string;
+  countryOfOrigin?: string;
+  subcategory: string;
+  coverUrl?: string;
+  hasBannerImage?: boolean;
+  episodes?: number | null;
+  chapters?: number | null;
+  labels?: string[];
+  status?: string;
+}
+
+export interface LookupDetailPart {
+  label: string;
+  current: number;
+  total: number | null;
+  order: number;
+}
+
+export interface LookupDetail {
+  provider: 'anilist' | 'tmdb' | 'itunes';
+  id: string;
+  category: MainCategory;
+  title: string;
+  altTitles?: string[];
+  year?: number;
+  format?: string;
+  countryOfOrigin?: string;
+  subcategory: string;
+  coverUrl?: string;
+  hasBannerImage?: boolean;
+  labels: string[];
+  parts: LookupDetailPart[];
+  relatedExternalIds?: string[];
+  seasonExternalIds?: string[];
+}
+
 async function requestJson<T>(
   input: string,
   init?: RequestInit
@@ -289,5 +332,24 @@ export const apiClient = {
     return requestJson<BootstrapResponse>('/api/v1/reset', {
       method: 'POST',
     });
+  },
+
+  lookup(
+    category: MainCategory,
+    q: string
+  ): Promise<{ results: LookupCandidate[] }> {
+    return requestJson<{ results: LookupCandidate[] }>(
+      `/api/v1/lookup?category=${encodeURIComponent(category)}&q=${encodeURIComponent(q)}`
+    );
+  },
+
+  lookupDetail(
+    category: MainCategory,
+    provider: string,
+    id: string
+  ): Promise<LookupDetail> {
+    return requestJson<LookupDetail>(
+      `/api/v1/lookup/detail?category=${encodeURIComponent(category)}&provider=${encodeURIComponent(provider)}&id=${encodeURIComponent(id)}`
+    );
   },
 };

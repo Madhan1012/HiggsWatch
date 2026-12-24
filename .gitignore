@@ -24,6 +24,7 @@ bin/higgswatch
 !.env.example
 
 # Logs and editor scratch files
+tmp/
 *.log
 .DS_Store
 .vscode/

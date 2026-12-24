@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, Image as ImageIcon, Plus, X } from 'lucide-react';
+import { ChevronDown, Image as ImageIcon, Loader2, Plus, Sparkles, X } from 'lucide-react';
+import { apiClient, type LookupCandidate, type LookupDetailPart } from '../services/api';
 import {
   getCategorySections,
   getEffectiveSectionId,
@@ -32,6 +33,7 @@ export interface EntryFormPayload {
     current: number;
     total: number | null;
   };
+  autoParts?: LookupDetailPart[];
 }
 
 interface EntryModalProps {
@@ -73,6 +75,14 @@ export function EntryModal({
   const [partLabel, setPartLabel] = useState('');
   const [partCurrent, setPartCurrent] = useState('');
   const [partTotal, setPartTotal] = useState('');
+  const [autoParts, setAutoParts] = useState<LookupDetailPart[] | null>(null);
+
+  // Live metadata lookup state
+  const [lookupLoading, setLookupLoading] = useState(false);
+  const [detailLoadingId, setDetailLoadingId] = useState<string | null>(null);
+  const [lookupResults, setLookupResults] = useState<LookupCandidate[]>([]);
+  const [lookupOpen, setLookupOpen] = useState(false);
+  const [lookupError, setLookupError] = useState<string | null>(null);
 
   const [error, setError] = useState<string | null>(null);
 
@@ -92,6 +102,11 @@ export function EntryModal({
     setError(null);
     setCoverBroken(false);
     setLabelDraft('');
+    setAutoParts(null);
+    setLookupResults([]);
+    setLookupOpen(false);
+    setLookupError(null);
+    setDetailLoadingId(null);
 
     if (mode === 'edit' && editingEntry) {
       const effSec = getEffectiveSectionId(editingEntry, state.sections);
@@ -256,7 +271,74 @@ export function EntryModal({
       coverUrl: coverUrl.trim() || undefined,
       streamUrl: streamUrl.trim() || undefined,
       initialPart,
+      autoParts: mode === 'add' && autoParts && autoParts.length > 0 ? autoParts : undefined,
     });
+  };
+
+  const handleTriggerLookup = async () => {
+    const q = title.trim();
+    if (!q) {
+      setLookupError('Type a title first to auto-fill.');
+      titleRef.current?.focus();
+      return;
+    }
+    setLookupLoading(true);
+    setLookupError(null);
+    setLookupOpen(true);
+    try {
+      const res = await apiClient.lookup(category, q);
+      setLookupResults(res.results ?? []);
+      if (!res.results || res.results.length === 0) {
+        setLookupError('No matches found.');
+      }
+    } catch (err) {
+      setLookupResults([]);
+      setLookupError(
+        err instanceof Error ? err.message : 'Metadata lookup failed.'
+      );
+    } finally {
+      setLookupLoading(false);
+    }
+  };
+
+  const handleSelectCandidate = async (cand: LookupCandidate) => {
+    setDetailLoadingId(`${cand.provider}:${cand.id}`);
+    setLookupError(null);
+    try {
+      const detail = await apiClient.lookupDetail(
+        category,
+        cand.provider,
+        cand.id
+      );
+      setTitle(detail.title || cand.title);
+      if (detail.subcategory && catSubcategories.includes(detail.subcategory)) {
+        setSubcategory(detail.subcategory);
+      }
+      if (detail.coverUrl) {
+        setCoverUrl(detail.coverUrl);
+        setCoverBroken(false);
+      }
+      if (detail.labels && detail.labels.length > 0) {
+        setLabels((prev) => Array.from(new Set([...prev, ...detail.labels])));
+      }
+      if (mode === 'add' && category !== 'movie' && detail.parts?.length > 0) {
+        setAutoParts(detail.parts);
+        setPartLabel(detail.parts[0].label);
+        setPartCurrent('0');
+        setPartTotal(
+          detail.parts[0].total !== null && detail.parts[0].total !== undefined
+            ? String(detail.parts[0].total)
+            : ''
+        );
+      }
+      setLookupOpen(false);
+    } catch (err) {
+      setLookupError(
+        err instanceof Error ? err.message : 'Could not fetch metadata details.'
+      );
+    } finally {
+      setDetailLoadingId(null);
+    }
   };
 
   return (
@@ -321,8 +403,8 @@ export function EntryModal({
             </div>
           )}
 
-          {/* Required Field 1: Title */}
-          <div className="space-y-1.5">
+          {/* Required Field 1: Title + Monochrome Auto-fill */}
+          <div className="relative space-y-1.5">
             <label
               htmlFor="entry-title-input"
               className="block text-[12.5px] font-semibold"
@@ -330,24 +412,181 @@ export function EntryModal({
             >
               Title <span style={{ color: 'var(--red)' }}>*</span>
             </label>
-            <input
-              ref={titleRef}
-              id="entry-title-input"
-              type="text"
-              required
-              value={title}
-              onChange={(e) => {
-                setTitle(e.target.value);
-                if (error) setError(null);
-              }}
-              placeholder="e.g. Overlord"
-              className="h-11 w-full rounded-[12px] px-3.5 text-[15px] font-medium"
-              style={{
-                backgroundColor: 'var(--surface-2)',
-                color: 'var(--label)',
-                boxShadow: 'inset 0 0 0 1px var(--hairline)',
-              }}
-            />
+            <div className="flex items-center gap-2">
+              <input
+                ref={titleRef}
+                id="entry-title-input"
+                type="text"
+                required
+                value={title}
+                onChange={(e) => {
+                  setTitle(e.target.value);
+                  if (error) setError(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && lookupOpen) {
+                    e.preventDefault();
+                    void handleTriggerLookup();
+                  }
+                }}
+                placeholder="e.g. Overlord"
+                className="h-11 min-w-0 flex-1 rounded-[12px] px-3.5 text-[15px] font-medium"
+                style={{
+                  backgroundColor: 'var(--surface-2)',
+                  color: 'var(--label)',
+                  boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                }}
+              />
+              <button
+                type="button"
+                data-testid="autofill-btn"
+                disabled={lookupLoading}
+                onClick={() => void handleTriggerLookup()}
+                className="tv-btn-glass inline-flex h-11 shrink-0 items-center gap-1.5 rounded-[12px] px-3.5 text-[13px] font-semibold whitespace-nowrap cursor-pointer disabled:opacity-60"
+                style={{ color: 'var(--label)' }}
+              >
+                {lookupLoading ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="h-3.5 w-3.5" />
+                )}
+                <span>{mode === 'edit' ? 'Refresh Metadata' : 'Auto-fill'}</span>
+              </button>
+            </div>
+
+            {mode === 'add' && autoParts && autoParts.length > 1 && (
+              <p className="text-[12px]" style={{ color: 'var(--label-2)' }}>
+                Auto-fill queued {autoParts.length} seasons (
+                {autoParts.map((p) => p.label).join(', ')}).
+              </p>
+            )}
+
+            {lookupOpen && (
+              <div
+                data-testid="autofill-results"
+                className="tv-vibrancy-strong absolute right-0 left-0 z-30 mt-1.5 max-h-[280px] overflow-y-auto rounded-[14px] p-1.5"
+                style={{
+                  boxShadow:
+                    'var(--shadow-modal), inset 0 0 0 1px var(--hairline-strong)',
+                }}
+              >
+                <div className="flex items-center justify-between px-2.5 py-1.5">
+                  <span
+                    className="text-[11px] font-semibold uppercase tracking-[0.06em]"
+                    style={{ color: 'var(--label-3)' }}
+                  >
+                    Select a match
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setLookupOpen(false)}
+                    className="rounded-full p-0.5 cursor-pointer"
+                    style={{ color: 'var(--label-3)' }}
+                    aria-label="Close results"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+
+                {lookupLoading && (
+                  <div
+                    className="flex items-center justify-center gap-2 py-5 text-[13px]"
+                    style={{ color: 'var(--label-2)' }}
+                  >
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>Searching metadata…</span>
+                  </div>
+                )}
+
+                {!lookupLoading && lookupError && (
+                  <div
+                    className="px-3 py-4 text-center text-[13px]"
+                    style={{ color: 'var(--label-2)' }}
+                  >
+                    {lookupError}
+                  </div>
+                )}
+
+                {!lookupLoading && lookupResults.length > 0 && (
+                  <div className="space-y-1">
+                    {lookupResults.map((cand) => {
+                      const key = `${cand.provider}:${cand.id}`;
+                      const busy = detailLoadingId === key;
+                      const countText =
+                        cand.category === 'anime' && cand.episodes
+                          ? `${cand.episodes} ep`
+                          : cand.category === 'manga' && cand.chapters
+                          ? `${cand.chapters} ch`
+                          : null;
+                      const metaPill = [
+                        cand.format || cand.subcategory,
+                        cand.countryOfOrigin || '',
+                        cand.year ? String(cand.year) : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ');
+
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          disabled={Boolean(detailLoadingId)}
+                          onClick={() => void handleSelectCandidate(cand)}
+                          className="flex w-full items-center gap-3 rounded-[10px] px-2.5 py-2 text-left transition-colors hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer disabled:opacity-60"
+                        >
+                          <div
+                            className="h-12 w-9 shrink-0 overflow-hidden rounded-[6px]"
+                            style={{ backgroundColor: '#141416' }}
+                          >
+                            {cand.coverUrl && (
+                              <img
+                                src={cand.coverUrl}
+                                alt=""
+                                loading="lazy"
+                                decoding="async"
+                                referrerPolicy="no-referrer"
+                                className="h-full w-full object-cover"
+                              />
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p
+                              className="truncate text-[13.5px] font-semibold"
+                              style={{ color: 'var(--label)' }}
+                            >
+                              {cand.title}
+                            </p>
+                            <div
+                              className="mt-0.5 flex flex-wrap items-center gap-2 text-[11.5px]"
+                              style={{ color: 'var(--label-2)' }}
+                            >
+                              {metaPill && (
+                                <span
+                                  className="rounded px-1.5 py-0.5 font-medium"
+                                  style={{
+                                    backgroundColor: 'var(--surface-2)',
+                                    boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                                  }}
+                                >
+                                  {metaPill}
+                                </span>
+                              )}
+                              {countText && <span>{countText}</span>}
+                            </div>
+                          </div>
+                          {busy && (
+                            <Loader2
+                              className="h-4 w-4 shrink-0 animate-spin"
+                              style={{ color: 'var(--label-2)' }}
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Required Field 2: Main Category */}

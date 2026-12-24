@@ -296,6 +296,14 @@ export default function App() {
         const parts =
           payload.category === 'movie'
             ? []
+            : payload.autoParts && payload.autoParts.length > 0
+            ? payload.autoParts.map((p, idx) => ({
+                id: createId('part'),
+                label: p.label,
+                current: p.current ?? 0,
+                total: p.total ?? null,
+                order: p.order ?? idx,
+              }))
             : [
                 {
                   id: createId('part'),
