@@ -73,8 +73,8 @@ export const Artwork = React.memo(function Artwork({
           src={activeSrc}
           alt={`${title} artwork`}
           referrerPolicy="no-referrer"
-          loading={eager ? 'eager' : 'lazy'}
-          decoding="sync"
+          loading="lazy"
+          decoding="async"
           onLoad={() => {
             if (!isUsingFallback) onStatusChange?.(false);
           }}

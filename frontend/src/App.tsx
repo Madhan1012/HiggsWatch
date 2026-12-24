@@ -9,14 +9,15 @@ import { Sidebar } from './components/Sidebar';
 import { SpotlightSearchModal } from './components/SpotlightSearchModal';
 import { TopBar } from './components/TopBar';
 import { useTheme } from './hooks/useTheme';
+import { apiClient } from './services/api';
 import {
+  createEmptyState,
   createId,
   deleteEntryFromState,
   deleteSectionWithReassignment,
   getCategorySections,
   moveEntryToSection,
   reorderCategorySections,
-  storageService,
   toggleRelatedLink,
   updatePartCounter,
 } from './services/storage';
@@ -28,58 +29,30 @@ import {
   type MainCategory,
   type MediaEntry,
   type SwatchKey,
+  type ThemePreference,
   type UserPreferences,
 } from './types/media';
-
-const SIDEBAR_PREF_KEY = 'higgswatch_sidebar_collapsed';
-const USER_PREFS_KEY = 'higgswatch_user_prefs';
 
 const DEFAULT_USER_PREFS: UserPreferences = {
   defaultHomeQuickSlot: 'watching',
   defaultCategoryFilterRailOpen: false,
 };
 
-function readUserPrefs(): UserPreferences {
-  if (typeof window === 'undefined') return DEFAULT_USER_PREFS;
-  try {
-    const raw = localStorage.getItem(USER_PREFS_KEY);
-    if (!raw) return DEFAULT_USER_PREFS;
-    const parsed = JSON.parse(raw) as Partial<UserPreferences>;
-    return {
-      defaultHomeQuickSlot:
-        parsed.defaultHomeQuickSlot === 'to_watch' ||
-        parsed.defaultHomeQuickSlot === 'watching' ||
-        parsed.defaultHomeQuickSlot === 'rewatch'
-          ? parsed.defaultHomeQuickSlot
-          : 'watching',
-      defaultCategoryFilterRailOpen: Boolean(
-        parsed.defaultCategoryFilterRailOpen
-      ),
-    };
-  } catch {
-    return DEFAULT_USER_PREFS;
-  }
-}
-
 export default function App() {
   const { preference, resolved, setPreference } = useTheme();
 
-  const [state, setState] = useState<HiggsWatchState>(() =>
-    storageService.load()
-  );
+  const [state, setState] = useState<HiggsWatchState>(() => createEmptyState());
+  const stateRef = useRef(state);
+  stateRef.current = state;
+
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
   const [route, setRoute] = useState<AppRoute>({ view: 'home' });
 
-  const [userPrefs, setUserPrefs] = useState<UserPreferences>(() =>
-    readUserPrefs()
-  );
-
-  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem(SIDEBAR_PREF_KEY) === 'true';
-    } catch {
-      return false;
-    }
-  });
+  const [userPrefs, setUserPrefs] = useState<UserPreferences>(DEFAULT_USER_PREFS);
+  const [lastExportedAt, setLastExportedAt] = useState<string | null>(null);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   // In-place Spotlight Search Overlay (NEVER navigates away from current page)
@@ -87,7 +60,7 @@ export default function App() {
 
   // Right-side filter rail on Category pages
   const [categoryFilterOpen, setCategoryFilterOpen] = useState<boolean>(
-    () => readUserPrefs().defaultCategoryFilterRailOpen
+    DEFAULT_USER_PREFS.defaultCategoryFilterRailOpen
   );
 
   // Modals
@@ -117,37 +90,92 @@ export default function App() {
     if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current);
     noticeTimerRef.current = window.setTimeout(() => {
       setNotice(null);
-    }, 2400);
+    }, 2800);
   }, []);
 
-  useEffect(() => {
-    storageService.save(state);
-  }, [state]);
+  const hydrateFromServer = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const boot = await apiClient.bootstrap();
+      setState({
+        version: boot.version,
+        entries: boot.entries,
+        sections: boot.sections,
+        subcategories: boot.subcategories,
+      });
+      if (boot.preferences) {
+        if (
+          boot.preferences.theme === 'dark' ||
+          boot.preferences.theme === 'light' ||
+          boot.preferences.theme === 'auto'
+        ) {
+          setPreference(boot.preferences.theme);
+        }
+        const nextUserPrefs: UserPreferences = {
+          defaultHomeQuickSlot:
+            boot.preferences.defaultHomeQuickSlot === 'to_watch' ||
+            boot.preferences.defaultHomeQuickSlot === 'watching' ||
+            boot.preferences.defaultHomeQuickSlot === 'rewatch'
+              ? boot.preferences.defaultHomeQuickSlot
+              : 'watching',
+          defaultCategoryFilterRailOpen: Boolean(
+            boot.preferences.defaultCategoryFilterRailOpen
+          ),
+        };
+        setUserPrefs(nextUserPrefs);
+        setCategoryFilterOpen(nextUserPrefs.defaultCategoryFilterRailOpen);
+        setSidebarCollapsed(Boolean(boot.preferences.sidebarCollapsed));
+        setLastExportedAt(boot.preferences.lastExportedAt || null);
+      }
+    } catch (err) {
+      setLoadError(
+        err instanceof Error ? err.message : 'Unable to reach HiggsWatch server'
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [setPreference]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(SIDEBAR_PREF_KEY, String(sidebarCollapsed));
-    } catch {
-      // ignore
-    }
-  }, [sidebarCollapsed]);
+    void hydrateFromServer();
+  }, [hydrateFromServer]);
+
+  const handleChangeTheme = useCallback(
+    (next: ThemePreference) => {
+      setPreference(next);
+      void apiClient.updatePreferences({ theme: next }).catch((err) => {
+        showNotice(
+          `Theme sync failed: ${err instanceof Error ? err.message : 'error'}`
+        );
+      });
+    },
+    [setPreference, showNotice]
+  );
+
+  const handleToggleSidebarCollapse = useCallback(() => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      void apiClient
+        .updatePreferences({ sidebarCollapsed: next })
+        .catch(() => {});
+      return next;
+    });
+  }, []);
 
   const handleChangeUserPrefs = useCallback(
     (patch: Partial<UserPreferences>) => {
-      setUserPrefs((prev) => {
-        const next = { ...prev, ...patch };
-        try {
-          localStorage.setItem(USER_PREFS_KEY, JSON.stringify(next));
-        } catch {
-          // ignore
-        }
-        return next;
-      });
+      setUserPrefs((prev) => ({ ...prev, ...patch }));
       if (patch.defaultCategoryFilterRailOpen !== undefined) {
         setCategoryFilterOpen(patch.defaultCategoryFilterRailOpen);
       }
+      void apiClient.updatePreferences(patch).catch((err) => {
+        showNotice(
+          `Preference sync failed: ${err instanceof Error ? err.message : 'error'}`
+        );
+      });
     },
-    []
+    [showNotice]
   );
 
   // Global keyboard shortcuts: Cmd/Ctrl+K or '/' opens in-place Spotlight Search overlay
@@ -201,10 +229,10 @@ export default function App() {
   }, [route, state.entries]);
 
   useEffect(() => {
-    if (route.view === 'detail' && !activeEntry) {
+    if (route.view === 'detail' && !activeEntry && !loading) {
       setRoute({ view: 'home' });
     }
-  }, [route.view, activeEntry]);
+  }, [route.view, activeEntry, loading]);
 
   const counts = useMemo(
     () => ({
@@ -229,7 +257,7 @@ export default function App() {
   }, [route, state.entries]);
 
   // ============================================================
-  // Entry Handlers
+  // Entry Handlers (Optimistic + Backend Sync)
   // ============================================================
 
   const openAddModal = useCallback(
@@ -261,6 +289,7 @@ export default function App() {
   const handleSubmitEntryModal = useCallback(
     (payload: EntryFormPayload) => {
       const nowIso = new Date().toISOString();
+      const snapshot = stateRef.current;
 
       if (entryModal.mode === 'add') {
         const newId = createId('entry');
@@ -304,6 +333,35 @@ export default function App() {
         }));
         setEntryModal((prev) => ({ ...prev, open: false }));
         showNotice(`Added “${created.title}”`);
+
+        void apiClient
+          .createMedia({
+            id: created.id,
+            title: created.title,
+            category: created.category,
+            subcategory: created.subcategory,
+            sectionId: created.sectionId,
+            isHome: created.isHome,
+            isBanner: created.isBanner,
+            isRewatch: created.isRewatch,
+            labels: created.labels,
+            rating: created.rating,
+            coverUrl: created.coverUrl,
+            streamUrl: created.streamUrl,
+            parts: created.parts,
+          })
+          .then((saved) => {
+            setState((prev) => ({
+              ...prev,
+              entries: prev.entries.map((e) => (e.id === newId ? saved : e)),
+            }));
+          })
+          .catch((err) => {
+            setState(snapshot);
+            showNotice(
+              `Save failed: ${err instanceof Error ? err.message : 'error'}`
+            );
+          });
         return;
       }
 
@@ -351,20 +409,59 @@ export default function App() {
       }));
       setEntryModal((prev) => ({ ...prev, open: false }));
       showNotice('Saved changes');
+
+      const existing = snapshot.entries.find((e) => e.id === editId);
+      const coverChanged =
+        (payload.coverUrl ?? '') !== (existing?.coverUrl ?? '');
+      void apiClient
+        .updateMedia(editId, {
+          title: payload.title,
+          category: payload.category,
+          subcategory: payload.subcategory,
+          sectionId: payload.sectionId,
+          isHome: payload.isHome,
+          isBanner: payload.isBanner,
+          isRewatch: payload.isRewatch,
+          rating: payload.rating,
+          labels: payload.labels,
+          coverUrl: payload.coverUrl ?? '',
+          ...(coverChanged ? { fallbackCoverUrl: '' } : {}),
+          streamUrl: payload.streamUrl ?? '',
+        })
+        .then((saved) => {
+          setState((prev) => ({
+            ...prev,
+            entries: prev.entries.map((e) => (e.id === editId ? saved : e)),
+          }));
+        })
+        .catch((err) => {
+          setState(snapshot);
+          showNotice(
+            `Save failed: ${err instanceof Error ? err.message : 'error'}`
+          );
+        });
     },
     [entryModal.mode, entryModal.editingEntryId, showNotice]
   );
 
   const handleDeleteEntry = useCallback(
     (entryId: string) => {
-      const target = state.entries.find((e) => e.id === entryId);
+      const snapshot = stateRef.current;
+      const target = snapshot.entries.find((e) => e.id === entryId);
       setState((prev) => deleteEntryFromState(prev, entryId));
       if (route.view === 'detail' && route.entryId === entryId) {
         navigate(route.returnTo ?? { view: 'home' });
       }
       if (target) showNotice(`Deleted “${target.title}”`);
+
+      void apiClient.deleteMedia(entryId).catch((err) => {
+        setState(snapshot);
+        showNotice(
+          `Delete failed: ${err instanceof Error ? err.message : 'error'}`
+        );
+      });
     },
-    [state.entries, route, navigate, showNotice]
+    [route, navigate, showNotice]
   );
 
   const handleUpdateFlags = useCallback(
@@ -377,6 +474,7 @@ export default function App() {
         >
       >
     ) => {
+      const snapshot = stateRef.current;
       const nowIso = new Date().toISOString();
       setState((prev) => ({
         ...prev,
@@ -386,15 +484,38 @@ export default function App() {
             : entry
         ),
       }));
+
+      void apiClient.updateMedia(entryId, patch).catch((err) => {
+        setState(snapshot);
+        showNotice(
+          `Update failed: ${err instanceof Error ? err.message : 'error'}`
+        );
+      });
     },
-    []
+    [showNotice]
   );
 
   const handleMoveEntryToSection = useCallback(
     (entryId: string, targetSectionId: string) => {
+      const snapshot = stateRef.current;
       setState((prev) => moveEntryToSection(prev, entryId, targetSectionId));
+
+      void apiClient
+        .updateMedia(entryId, { sectionId: targetSectionId })
+        .then((saved) => {
+          setState((prev) => ({
+            ...prev,
+            entries: prev.entries.map((e) => (e.id === entryId ? saved : e)),
+          }));
+        })
+        .catch((err) => {
+          setState(snapshot);
+          showNotice(
+            `Move failed: ${err instanceof Error ? err.message : 'error'}`
+          );
+        });
     },
-    []
+    [showNotice]
   );
 
   const handleUpdatePartCounter = useCallback(
@@ -404,9 +525,33 @@ export default function App() {
       mode: 'increment' | 'set',
       value: number
     ) => {
+      const snapshot = stateRef.current;
       setState((prev) => updatePartCounter(prev, entryId, partId, mode, value));
+
+      const payload = mode === 'increment' ? { delta: value } : { current: value };
+      void apiClient
+        .updatePart(partId, payload)
+        .then((savedPart) => {
+          setState((prev) => ({
+            ...prev,
+            entries: prev.entries.map((e) =>
+              e.id !== entryId
+                ? e
+                : {
+                    ...e,
+                    parts: e.parts.map((p) => (p.id === partId ? savedPart : p)),
+                  }
+            ),
+          }));
+        })
+        .catch((err) => {
+          setState(snapshot);
+          showNotice(
+            `Progress update failed: ${err instanceof Error ? err.message : 'error'}`
+          );
+        });
     },
-    []
+    [showNotice]
   );
 
   const handleAddPart = useCallback(
@@ -414,21 +559,25 @@ export default function App() {
       entryId: string,
       input: { label: string; total: number | null; streamUrl?: string }
     ) => {
+      const snapshot = stateRef.current;
       const nowIso = new Date().toISOString();
+      const newPartId = createId('part');
+      const existing = snapshot.entries.find((e) => e.id === entryId);
+      const nextOrder =
+        existing && existing.parts.length > 0
+          ? Math.max(...existing.parts.map((p) => p.order)) + 1
+          : 0;
+
       setState((prev) => ({
         ...prev,
         entries: prev.entries.map((e) => {
           if (e.id !== entryId || e.category === 'movie') return e;
-          const nextOrder =
-            e.parts.length > 0
-              ? Math.max(...e.parts.map((p) => p.order)) + 1
-              : 0;
           return {
             ...e,
             parts: [
               ...e.parts,
               {
-                id: createId('part'),
+                id: newPartId,
                 label: input.label,
                 current: 0,
                 total: input.total,
@@ -441,6 +590,22 @@ export default function App() {
         }),
       }));
       showNotice(`Added ${input.label}`);
+
+      void apiClient
+        .addPart(entryId, {
+          id: newPartId,
+          label: input.label,
+          current: 0,
+          total: input.total,
+          streamUrl: input.streamUrl,
+          order: nextOrder,
+        })
+        .catch((err) => {
+          setState(snapshot);
+          showNotice(
+            `Add part failed: ${err instanceof Error ? err.message : 'error'}`
+          );
+        });
     },
     [showNotice]
   );
@@ -451,6 +616,7 @@ export default function App() {
       partId: string,
       patch: { label: string; total: number | null; streamUrl?: string }
     ) => {
+      const snapshot = stateRef.current;
       const nowIso = new Date().toISOString();
       setState((prev) => ({
         ...prev,
@@ -477,12 +643,27 @@ export default function App() {
         }),
       }));
       showNotice('Updated part');
+
+      void apiClient
+        .updatePart(partId, {
+          label: patch.label,
+          total: patch.total,
+          clearTotal: patch.total === null,
+          streamUrl: patch.streamUrl ?? '',
+        })
+        .catch((err) => {
+          setState(snapshot);
+          showNotice(
+            `Part update failed: ${err instanceof Error ? err.message : 'error'}`
+          );
+        });
     },
     [showNotice]
   );
 
   const handleDeletePart = useCallback(
     (entryId: string, partId: string) => {
+      const snapshot = stateRef.current;
       const nowIso = new Date().toISOString();
       setState((prev) => ({
         ...prev,
@@ -496,17 +677,39 @@ export default function App() {
         }),
       }));
       showNotice('Removed part');
+
+      void apiClient.deletePart(partId).catch((err) => {
+        setState(snapshot);
+        showNotice(
+          `Remove part failed: ${err instanceof Error ? err.message : 'error'}`
+        );
+      });
     },
     [showNotice]
   );
 
   const handleToggleRelated = useCallback(
     (entryIdA: string, entryIdB: string, bidirectional: boolean) => {
+      const snapshot = stateRef.current;
+      const entryA = snapshot.entries.find((e) => e.id === entryIdA);
+      const isCurrentlyLinked = Boolean(entryA?.relatedIds.includes(entryIdB));
+
       setState((prev) =>
         toggleRelatedLink(prev, entryIdA, entryIdB, bidirectional)
       );
+
+      const req = isCurrentlyLinked
+        ? apiClient.unlinkRelation(entryIdA, entryIdB, bidirectional)
+        : apiClient.linkRelation(entryIdA, entryIdB, bidirectional);
+
+      void req.catch((err) => {
+        setState(snapshot);
+        showNotice(
+          `Relation update failed: ${err instanceof Error ? err.message : 'error'}`
+        );
+      });
     },
-    []
+    [showNotice]
   );
 
   // ============================================================
@@ -523,6 +726,9 @@ export default function App() {
         isRewatchColumn: boolean;
       }
     ) => {
+      const snapshot = stateRef.current;
+      const newSecId = createId(`${category}-sec`);
+
       setState((prev) => {
         const catSecs = getCategorySections(prev, category);
         const nextOrder =
@@ -540,7 +746,7 @@ export default function App() {
           sections: [
             ...baseSections,
             {
-              id: createId(`${category}-sec`),
+              id: newSecId,
               category,
               name: input.name,
               icon: input.icon,
@@ -552,6 +758,19 @@ export default function App() {
         };
       });
       showNotice(`Created section “${input.name}”`);
+
+      void apiClient
+        .createSection({
+          id: newSecId,
+          category,
+          ...input,
+        })
+        .catch((err) => {
+          setState(snapshot);
+          showNotice(
+            `Create section failed: ${err instanceof Error ? err.message : 'error'}`
+          );
+        });
     },
     [showNotice]
   );
@@ -566,6 +785,7 @@ export default function App() {
         isRewatchColumn: boolean;
       }
     ) => {
+      const snapshot = stateRef.current;
       setState((prev) => {
         const target = prev.sections.find((s) => s.id === sectionId);
         if (!target) return prev;
@@ -583,29 +803,60 @@ export default function App() {
         };
       });
       showNotice('Updated section');
+
+      void apiClient.updateSection(sectionId, patch).catch((err) => {
+        setState(snapshot);
+        showNotice(
+          `Update section failed: ${err instanceof Error ? err.message : 'error'}`
+        );
+      });
     },
     [showNotice]
   );
 
   const handleReorderSections = useCallback(
     (category: MainCategory, orderedIds: string[]) => {
+      const snapshot = stateRef.current;
       setState((prev) => reorderCategorySections(prev, category, orderedIds));
+
+      void apiClient
+        .reorderSections(category, orderedIds)
+        .then((res) => {
+          setState((prev) => ({ ...prev, sections: res.sections }));
+        })
+        .catch((err) => {
+          setState(snapshot);
+          showNotice(
+            `Reorder failed: ${err instanceof Error ? err.message : 'error'}`
+          );
+        });
     },
-    []
+    [showNotice]
   );
 
   const handleDeleteSection = useCallback(
     (sectionId: string, reassignTargetSectionId: string) => {
+      const snapshot = stateRef.current;
       setState((prev) =>
         deleteSectionWithReassignment(prev, sectionId, reassignTargetSectionId)
       );
       showNotice('Deleted section');
+
+      void apiClient
+        .deleteSection(sectionId, reassignTargetSectionId)
+        .catch((err) => {
+          setState(snapshot);
+          showNotice(
+            `Delete section failed: ${err instanceof Error ? err.message : 'error'}`
+          );
+        });
     },
     [showNotice]
   );
 
   const handleAddSubcategory = useCallback(
     (category: MainCategory, name: string) => {
+      const snapshot = stateRef.current;
       setState((prev) => ({
         ...prev,
         subcategories: {
@@ -614,12 +865,20 @@ export default function App() {
         },
       }));
       showNotice(`Added subcategory “${name}”`);
+
+      void apiClient.createSubcategory(category, name).catch((err) => {
+        setState(snapshot);
+        showNotice(
+          `Add subcategory failed: ${err instanceof Error ? err.message : 'error'}`
+        );
+      });
     },
     [showNotice]
   );
 
   const handleRenameSubcategory = useCallback(
     (category: MainCategory, oldName: string, newName: string) => {
+      const snapshot = stateRef.current;
       setState((prev) => ({
         ...prev,
         subcategories: {
@@ -635,12 +894,22 @@ export default function App() {
         ),
       }));
       showNotice(`Renamed to “${newName}”`);
+
+      void apiClient
+        .updateSubcategory(category, oldName, newName)
+        .catch((err) => {
+          setState(snapshot);
+          showNotice(
+            `Rename failed: ${err instanceof Error ? err.message : 'error'}`
+          );
+        });
     },
     [showNotice]
   );
 
   const handleDeleteSubcategory = useCallback(
     (category: MainCategory, name: string, reassignTo: string) => {
+      const snapshot = stateRef.current;
       setState((prev) => ({
         ...prev,
         subcategories: {
@@ -656,24 +925,82 @@ export default function App() {
         ),
       }));
       showNotice(`Deleted subcategory “${name}”`);
+
+      void apiClient
+        .deleteSubcategory(category, name, reassignTo)
+        .catch((err) => {
+          setState(snapshot);
+          showNotice(
+            `Delete subcategory failed: ${err instanceof Error ? err.message : 'error'}`
+          );
+        });
     },
     [showNotice]
   );
 
+  const handleExportJson = useCallback(async () => {
+    try {
+      const payload = await apiClient.exportBackup();
+      const json = JSON.stringify(payload, null, 2);
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `higgswatch-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setLastExportedAt(payload.exportedAt);
+      showNotice('Backup exported');
+    } catch (err) {
+      showNotice(
+        `Export failed: ${err instanceof Error ? err.message : 'error'}`
+      );
+    }
+  }, [showNotice]);
+
   const handleImportState = useCallback(
     (nextState: HiggsWatchState) => {
-      setState(nextState);
-      navigate({ view: 'home' });
-      showNotice(`Imported ${nextState.entries.length} entries`);
+      void apiClient
+        .importBackup(nextState)
+        .then((boot) => {
+          setState({
+            version: boot.version,
+            entries: boot.entries,
+            sections: boot.sections,
+            subcategories: boot.subcategories,
+          });
+          navigate({ view: 'home' });
+          showNotice(`Imported ${boot.entries.length} entries`);
+        })
+        .catch((err) => {
+          showNotice(
+            `Import failed: ${err instanceof Error ? err.message : 'error'}`
+          );
+        });
     },
     [navigate, showNotice]
   );
 
   const handleResetSeed = useCallback(() => {
-    const empty = storageService.reset();
-    setState(empty);
-    navigate({ view: 'home' });
-    showNotice('Library cleared');
+    void apiClient
+      .reset()
+      .then((boot) => {
+        setState({
+          version: boot.version,
+          entries: boot.entries,
+          sections: boot.sections,
+          subcategories: boot.subcategories,
+        });
+        navigate({ view: 'home' });
+        showNotice('Library cleared');
+      })
+      .catch((err) => {
+        showNotice(
+          `Reset failed: ${err instanceof Error ? err.message : 'error'}`
+        );
+      });
   }, [navigate, showNotice]);
 
   // ============================================================
@@ -696,6 +1023,42 @@ export default function App() {
     ? state.entries.find((e) => e.id === entryModal.editingEntryId) ?? null
     : null;
 
+  if (loading) {
+    return (
+      <div
+        className="flex h-screen w-screen flex-col items-center justify-center gap-3"
+        style={{ backgroundColor: 'var(--bg, #000000)', color: 'var(--label, #F5F5F7)' }}
+      >
+        <div
+          className="h-6 w-6 animate-spin rounded-full border-2 border-current border-t-transparent opacity-60"
+          aria-hidden="true"
+        />
+        <p className="text-[13px] font-medium opacity-70">Loading HiggsWatch…</p>
+      </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <div
+        className="flex h-screen w-screen flex-col items-center justify-center gap-4 px-6 text-center"
+        style={{ backgroundColor: 'var(--bg, #000000)', color: 'var(--label, #F5F5F7)' }}
+      >
+        <h1 className="font-display text-[20px] font-bold">
+          Unable to connect to HiggsWatch
+        </h1>
+        <p className="max-w-md text-[13.5px] opacity-70">{loadError}</p>
+        <button
+          type="button"
+          onClick={() => void hydrateFromServer()}
+          className="tv-btn-primary h-9 rounded-full px-5 text-[13px] font-semibold cursor-pointer"
+        >
+          Retry
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div
       data-testid="app-shell"
@@ -710,7 +1073,7 @@ export default function App() {
         counts={counts}
         onNavigate={navigate}
         onOpenAdd={() => openAddModal()}
-        onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
+        onToggleCollapse={handleToggleSidebarCollapse}
         onCloseMobile={() => setMobileMenuOpen(false)}
       />
 
@@ -791,8 +1154,10 @@ export default function App() {
               state={state}
               themePreference={preference}
               userPrefs={userPrefs}
-              onChangeTheme={setPreference}
+              lastExportedAt={lastExportedAt}
+              onChangeTheme={handleChangeTheme}
               onChangeUserPrefs={handleChangeUserPrefs}
+              onExportJson={handleExportJson}
               onNavigateCategory={(category) =>
                 navigate({ view: 'category', category })
               }

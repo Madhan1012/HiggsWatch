@@ -54,10 +54,12 @@ interface SettingsViewProps {
   state: HiggsWatchState;
   themePreference: ThemePreference;
   userPrefs: UserPreferences;
+  lastExportedAt?: string | null;
   initialTab?: SettingsTab;
   initialCategory?: MainCategory;
   onChangeTheme: (pref: ThemePreference) => void;
   onChangeUserPrefs: (patch: Partial<UserPreferences>) => void;
+  onExportJson?: () => Promise<void> | void;
   onNavigateCategory: (category: MainCategory) => void;
   onCreateSection: (
     category: MainCategory,
@@ -261,10 +263,12 @@ export function SettingsView({
   state,
   themePreference,
   userPrefs,
+  lastExportedAt: lastExportedProp,
   initialTab = 'overview',
   initialCategory = 'anime',
   onChangeTheme,
   onChangeUserPrefs,
+  onExportJson,
   onNavigateCategory,
   onCreateSection,
   onUpdateSection,
@@ -307,13 +311,17 @@ export function SettingsView({
   const [reassignSub, setReassignSub] = useState('');
 
   // Data & Backup State
-  const [lastExportedAt, setLastExportedAt] = useState<string | null>(() => {
+  const [localLastExportedAt, setLocalLastExportedAt] = useState<string | null>(() => {
     try {
       return localStorage.getItem(LAST_EXPORTED_KEY);
     } catch {
       return null;
     }
   });
+  const lastExportedAt =
+    lastExportedProp !== undefined && lastExportedProp !== ''
+      ? lastExportedProp
+      : localLastExportedAt;
   const [isDragOverFile, setIsDragOverFile] = useState(false);
   const [pendingImport, setPendingImport] = useState<HiggsWatchState | null>(
     null
@@ -482,6 +490,10 @@ export function SettingsView({
 
   // Backup Export / Import Helpers
   const handleExportJson = () => {
+    if (onExportJson) {
+      void onExportJson();
+      return;
+    }
     const json = storageService.exportJson(state);
     const blob = new Blob([json], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -494,7 +506,7 @@ export function SettingsView({
     URL.revokeObjectURL(url);
 
     const stamp = new Date().toISOString();
-    setLastExportedAt(stamp);
+    setLocalLastExportedAt(stamp);
     try {
       localStorage.setItem(LAST_EXPORTED_KEY, stamp);
     } catch {
