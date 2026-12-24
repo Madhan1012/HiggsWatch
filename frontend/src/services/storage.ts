@@ -447,6 +447,12 @@ export function formatCardProgress(
 
 export function sortEntries(entries: MediaEntry[], mode: SortMode): MediaEntry[] {
   return [...entries].sort((a, b) => {
+    if (mode === 'manual') {
+      const pa = a.position ?? 0;
+      const pb = b.position ?? 0;
+      if (pa !== pb) return pa - pb;
+      return b.updatedAt.localeCompare(a.updatedAt);
+    }
     if (mode === 'title_asc') {
       return a.title.localeCompare(b.title, undefined, { sensitivity: 'base' });
     }

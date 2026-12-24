@@ -77,12 +77,40 @@ export interface LookupDetail {
   seasonExternalIds?: string[];
 }
 
+export interface ScannerFieldConfig {
+  updateAll?: boolean;
+  cover: boolean;
+  banner: boolean;
+  parts: boolean;
+  subcategory: boolean;
+  labels: boolean;
+  related: boolean;
+}
+
+export interface ScannerScopeConfig {
+  type: 'missing_only' | 'filter' | 'custom' | 'all';
+  category?: string;
+  sectionId?: string;
+  subcategoryId?: string;
+  mediaIds?: string[];
+}
+
+export interface ScannerRunRequest {
+  mode?: string;
+  fields?: ScannerFieldConfig;
+  scope?: ScannerScopeConfig;
+  batchSize?: number;
+  forceOverwriteManual?: boolean;
+}
+
 export interface ScannerConfig {
   enabled: boolean;
   interval: 'off' | 'daily' | 'weekly';
   coverSourcePriority: Record<string, string>;
   mangadexPreferVol1: boolean;
   forceOverwriteManual: boolean;
+  smartActiveOnly?: boolean;
+  fields?: ScannerFieldConfig;
 }
 
 export interface ScannerStatus {
@@ -94,6 +122,8 @@ export interface ScannerStatus {
   processed: number;
   total: number;
   currentTitle?: string;
+  reviewCount?: number;
+  changeLog?: string[];
   config: ScannerConfig;
   providers: {
     tmdbConfigured: boolean;
@@ -102,6 +132,7 @@ export interface ScannerStatus {
   lastSummary: {
     updated: number;
     skippedManual: number;
+    queuedForReview?: number;
     missingOfficialCover: number;
     missingOfficialBanner: number;
     errors: number;
@@ -113,6 +144,34 @@ export interface ScannerStatus {
     flags: string[];
     coverSource?: string;
     bannerSource?: string;
+  }>;
+}
+
+export interface ScannerReviewItem {
+  mediaId: string;
+  title: string;
+  category: MainCategory;
+  sectionId: string;
+  queryUsed: string;
+  candidates: LookupCandidate[];
+  updatedAt: string;
+}
+
+export interface BackupConfig {
+  enabled: boolean;
+  interval: 'off' | 'daily' | 'weekly';
+  keepCount: number;
+}
+
+export interface BackupStatus {
+  config: BackupConfig;
+  lastBackupAt?: string;
+  nextBackupAt?: string;
+  backupDir: string;
+  files: Array<{
+    name: string;
+    sizeBytes: number;
+    createdAt: string;
   }>;
 }
 
@@ -187,6 +246,9 @@ export const apiClient = {
       bannerUrl: string;
       coverSource: string;
       bannerSource: string;
+      clearAniListId: boolean;
+      clearTmdbId: boolean;
+      mangadexId: string;
       fallbackCoverUrl: string;
       streamUrl: string;
     }>
@@ -197,9 +259,29 @@ export const apiClient = {
     });
   },
 
-  deleteMedia(id: string): Promise<void> {
-    return requestJson<void>(`/api/v1/media/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
+  deleteMedia(id: string): Promise<{ deletedId: string; undoToken: string }> {
+    return requestJson<{ deletedId: string; undoToken: string }>(
+      `/api/v1/media/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    );
+  },
+
+  reorderMedia(input: {
+    category: MainCategory;
+    sectionId: string;
+    isRewatch: boolean;
+    orderedIds: string[];
+  }): Promise<void> {
+    return requestJson<void>('/api/v1/media/reorder', {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    });
+  },
+
+  undoDelete(undoToken: string): Promise<MediaEntry> {
+    return requestJson<MediaEntry>('/api/v1/media/undo-delete', {
+      method: 'POST',
+      body: JSON.stringify({ undoToken }),
     });
   },
 
@@ -416,6 +498,64 @@ export const apiClient = {
     return requestJson<ScannerStatus>('/api/v1/scanner/run', {
       method: 'POST',
       body: JSON.stringify({ mode, forceOverwriteManual }),
+    });
+  },
+
+  scannerRunRequest(req: ScannerRunRequest): Promise<ScannerStatus> {
+    return requestJson<ScannerStatus>('/api/v1/scanner/run', {
+      method: 'POST',
+      body: JSON.stringify(req),
+    });
+  },
+
+  scannerReviewList(): Promise<{ items: ScannerReviewItem[] }> {
+    return requestJson<{ items: ScannerReviewItem[] }>('/api/v1/scanner/review');
+  },
+
+  scannerReviewSearch(
+    mediaId: string,
+    query: string
+  ): Promise<{ results: LookupCandidate[] }> {
+    return requestJson<{ results: LookupCandidate[] }>(
+      `/api/v1/scanner/review/${encodeURIComponent(mediaId)}/search`,
+      { method: 'POST', body: JSON.stringify({ query }) }
+    );
+  },
+
+  scannerReviewResolve(
+    mediaId: string,
+    input: {
+      provider: string;
+      externalId: string;
+      fixDisplayTitle: boolean;
+      fields?: ScannerFieldConfig;
+    }
+  ): Promise<MediaEntry> {
+    return requestJson<MediaEntry>(
+      `/api/v1/scanner/review/${encodeURIComponent(mediaId)}/resolve`,
+      { method: 'POST', body: JSON.stringify(input) }
+    );
+  },
+
+  scannerReviewDismiss(mediaId: string): Promise<void> {
+    return requestJson<void>(
+      `/api/v1/scanner/review/${encodeURIComponent(mediaId)}`,
+      { method: 'DELETE' }
+    );
+  },
+
+  backupsStatus(): Promise<BackupStatus> {
+    return requestJson<BackupStatus>('/api/v1/backups');
+  },
+
+  backupsRun(): Promise<BackupStatus> {
+    return requestJson<BackupStatus>('/api/v1/backups/run', { method: 'POST' });
+  },
+
+  backupsUpdateConfig(patch: Partial<BackupConfig>): Promise<BackupConfig> {
+    return requestJson<BackupConfig>('/api/v1/backups/config', {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
     });
   },
 

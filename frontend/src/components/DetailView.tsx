@@ -291,6 +291,24 @@ export function DetailView({
     ...(heroProgress ? [heroProgress.toUpperCase()] : []),
   ];
 
+  // Bonus: Next Airing Episode Pill (only for active Watching / To Watch anime with future airing timestamp)
+  let nextAiringText: string | null = null;
+  if (
+    entry.category === 'anime' &&
+    !entry.isRewatch &&
+    (effectiveSectionId === 'anime-watching' || effectiveSectionId === 'anime-to-watch') &&
+    entry.nextAiringEp &&
+    entry.nextAiringAt &&
+    entry.nextAiringAt * 1000 > Date.now()
+  ) {
+    const diffMs = entry.nextAiringAt * 1000 - Date.now();
+    const diffMin = Math.max(1, Math.round(diffMs / 60000));
+    const diffHr = Math.round(diffMin / 60);
+    const diffDay = Math.round(diffHr / 24);
+    const rel = diffDay >= 1 ? `in ${diffDay}d` : diffHr >= 1 ? `in ${diffHr}h` : `in ${diffMin}m`;
+    nextAiringText = `Ep ${entry.nextAiringEp} airs ${rel}`;
+  }
+
   const isLight = resolvedTheme === 'light';
 
   const togglePillStyle = (active: boolean): React.CSSProperties => ({
@@ -408,6 +426,20 @@ export function DetailView({
               <p className="tabular-nums text-[12px] font-semibold tracking-[0.06em] text-white/78">
                 {inlineMeta.join(' · ')}
               </p>
+              {nextAiringText && (
+                <span
+                  data-testid="next-airing-pill"
+                  className="inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold text-white/90"
+                  style={{
+                    backgroundColor: 'rgba(255, 255, 255, 0.12)',
+                    border: '1px solid rgba(255, 255, 255, 0.22)',
+                    backdropFilter: 'blur(12px)',
+                    WebkitBackdropFilter: 'blur(12px)',
+                  }}
+                >
+                  {nextAiringText}
+                </span>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5 pt-0.5">

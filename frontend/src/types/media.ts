@@ -136,6 +136,12 @@ export interface MediaEntry {
   bannerSource?: ArtworkSource;
   artworkFlags?: string[];
   lastScannedAt?: string;
+  position?: number;
+  anilistId?: number | null;
+  mangadexId?: string;
+  tmdbId?: number | null;
+  nextAiringEp?: number | null;
+  nextAiringAt?: number | null;
   fallbackCoverUrl?: string;
   streamUrl?: string;
   parts: MediaPart[];
@@ -151,7 +157,7 @@ export interface HiggsWatchState {
   subcategories: Record<MainCategory, string[]>;
 }
 
-export type SortMode = 'updated_desc' | 'title_asc' | 'rating_desc';
+export type SortMode = 'manual' | 'updated_desc' | 'title_asc' | 'rating_desc';
 
 export type ThemePreference = 'dark' | 'light' | 'auto';
 export type ResolvedTheme = 'dark' | 'light';

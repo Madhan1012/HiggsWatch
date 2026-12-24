@@ -50,6 +50,12 @@ interface CategoryViewProps {
   filterRailOpen: boolean;
   onOpenEntry: (entryId: string) => void;
   onMoveEntryToSection: (entryId: string, targetSectionId: string) => void;
+  onReorderColumn: (
+    category: MainCategory,
+    sectionId: string,
+    isRewatch: boolean,
+    orderedIds: string[]
+  ) => void;
   onReorderSections: (category: MainCategory, orderedIds: string[]) => void;
   onOpenAddForCategory: (category: MainCategory) => void;
   onOpenSectionManager: (category: MainCategory) => void;
@@ -62,6 +68,7 @@ export function CategoryView({
   filterRailOpen,
   onOpenEntry,
   onMoveEntryToSection,
+  onReorderColumn,
   onReorderSections,
   onOpenAddForCategory,
   onOpenSectionManager,
@@ -84,7 +91,9 @@ export function CategoryView({
   const [selectedSubcategory, setSelectedSubcategory] = useState<string>('all');
   const [selectedLabels, setSelectedLabels] = useState<string[]>([]);
   const [selectedRating, setSelectedRating] = useState<RatingTier | 'all'>('all');
-  const [sortMode, setSortMode] = useState<SortMode>('updated_desc');
+  const [sortMode, setSortMode] = useState<SortMode>(() =>
+    readStoredViewMode(category) === 'kanban' ? 'manual' : 'updated_desc'
+  );
   const [viewMode, setViewMode] = useState<ViewMode>(() =>
     readStoredViewMode(category)
   );
@@ -494,6 +503,7 @@ export function CategoryView({
               onChangeSort={setSortMode}
               onOpenEntry={onOpenEntry}
               onMoveEntryToSection={onMoveEntryToSection}
+              onReorderColumn={onReorderColumn}
             />
           ) : (
             <>

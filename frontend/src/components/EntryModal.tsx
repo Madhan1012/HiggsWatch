@@ -31,6 +31,9 @@ export interface EntryFormPayload {
   coverSource?: string;
   bannerSource?: string;
   streamUrl?: string;
+  clearAniListId?: boolean;
+  clearTmdbId?: boolean;
+  mangadexId?: string;
   initialPart?: {
     label: string;
     current: number;
@@ -72,6 +75,9 @@ export function EntryModal({
   const [coverSource, setCoverSource] = useState('');
   const [bannerSource, setBannerSource] = useState('');
   const [overwriteManual, setOverwriteManual] = useState(false);
+  const [clearAniListId, setClearAniListId] = useState(false);
+  const [clearTmdbId, setClearTmdbId] = useState(false);
+  const [clearMangaDexId, setClearMangaDexId] = useState(false);
   const [coverBroken, setCoverBroken] = useState(false);
   const [streamUrl, setStreamUrl] = useState('');
   const [isHome, setIsHome] = useState(false);
@@ -110,6 +116,9 @@ export function EntryModal({
     setCoverBroken(false);
     setLabelDraft('');
     setOverwriteManual(false);
+    setClearAniListId(false);
+    setClearTmdbId(false);
+    setClearMangaDexId(false);
     setAutoParts(null);
     setLookupResults([]);
     setLookupOpen(false);
@@ -291,6 +300,9 @@ export function EntryModal({
       coverSource: coverUrl.trim() ? coverSource || 'manual' : '',
       bannerSource: bannerUrl.trim() ? bannerSource || 'manual' : '',
       streamUrl: streamUrl.trim() || undefined,
+      clearAniListId,
+      clearTmdbId,
+      ...(clearMangaDexId ? { mangadexId: '' } : {}),
       initialPart,
       autoParts: mode === 'add' && autoParts && autoParts.length > 0 ? autoParts : undefined,
     });
@@ -972,6 +984,71 @@ export function EntryModal({
                 />
                 <span>Allow Refresh Metadata to overwrite manual artwork</span>
               </label>
+            )}
+
+            {mode === 'edit' && editingEntry && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {editingEntry.anilistId && !clearAniListId && (
+                  <span
+                    className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium"
+                    style={{
+                      backgroundColor: 'var(--surface-2)',
+                      color: 'var(--label-2)',
+                      boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                    }}
+                  >
+                    <span>AniList #{editingEntry.anilistId}</span>
+                    <button
+                      type="button"
+                      aria-label="Clear pinned AniList ID"
+                      onClick={() => setClearAniListId(true)}
+                      className="cursor-pointer opacity-70 hover:opacity-100"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </span>
+                )}
+                {editingEntry.mangadexId && !clearMangaDexId && (
+                  <span
+                    className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium"
+                    style={{
+                      backgroundColor: 'var(--surface-2)',
+                      color: 'var(--label-2)',
+                      boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                    }}
+                  >
+                    <span>MangaDex pinned</span>
+                    <button
+                      type="button"
+                      aria-label="Clear pinned MangaDex ID"
+                      onClick={() => setClearMangaDexId(true)}
+                      className="cursor-pointer opacity-70 hover:opacity-100"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </span>
+                )}
+                {editingEntry.tmdbId && !clearTmdbId && (
+                  <span
+                    className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium"
+                    style={{
+                      backgroundColor: 'var(--surface-2)',
+                      color: 'var(--label-2)',
+                      boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                    }}
+                  >
+                    <span>TMDb #{editingEntry.tmdbId}</span>
+                    <button
+                      type="button"
+                      aria-label="Clear pinned TMDb ID"
+                      onClick={() => setClearTmdbId(true)}
+                      className="cursor-pointer opacity-70 hover:opacity-100"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </span>
+                )}
+              </div>
             )}
           </div>
 

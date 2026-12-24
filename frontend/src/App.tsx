@@ -85,6 +85,65 @@ export default function App() {
   const [notice, setNotice] = useState<string | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
 
+  const [undoToast, setUndoToast] = useState<{
+    message: string;
+    onUndo: () => void;
+  } | null>(null);
+  const undoTimerRef = useRef<number | null>(null);
+  const undoHoveredRef = useRef(false);
+
+  const clearUndoTimer = useCallback(() => {
+    if (undoTimerRef.current) {
+      window.clearTimeout(undoTimerRef.current);
+      undoTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleUndoDismiss = useCallback(() => {
+    clearUndoTimer();
+    undoTimerRef.current = window.setTimeout(() => {
+      if (!undoHoveredRef.current) {
+        setUndoToast(null);
+      }
+    }, 6000);
+  }, [clearUndoTimer]);
+
+  const showUndoToast = useCallback(
+    (message: string, onUndo: () => void) => {
+      setNotice(null);
+      setUndoToast({ message, onUndo });
+      scheduleUndoDismiss();
+    },
+    [scheduleUndoDismiss]
+  );
+
+  // Global Ctrl+Z / Cmd+Z handler (strictly ignored when typing inside inputs).
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!undoToast) return;
+      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'z' || e.shiftKey) {
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+      e.preventDefault();
+      const fn = undoToast.onUndo;
+      clearUndoTimer();
+      setUndoToast(null);
+      fn();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [undoToast, clearUndoTimer]);
+
   const showNotice = useCallback((text: string) => {
     setNotice(text);
     if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current);
@@ -445,6 +504,9 @@ export default function App() {
           bannerUrl: payload.bannerUrl ?? '',
           coverSource: payload.coverSource ?? '',
           bannerSource: payload.bannerSource ?? '',
+          clearAniListId: Boolean(payload.clearAniListId),
+          clearTmdbId: Boolean(payload.clearTmdbId),
+          mangadexId: payload.mangadexId ?? '',
           ...(coverChanged ? { fallbackCoverUrl: '' } : {}),
           streamUrl: payload.streamUrl ?? '',
         })
@@ -472,16 +534,37 @@ export default function App() {
       if (route.view === 'detail' && route.entryId === entryId) {
         navigate(route.returnTo ?? { view: 'home' });
       }
-      if (target) showNotice(`Deleted “${target.title}”`);
 
-      void apiClient.deleteMedia(entryId).catch((err) => {
-        setState(snapshot);
-        showNotice(
-          `Delete failed: ${err instanceof Error ? err.message : 'error'}`
-        );
-      });
+      void apiClient
+        .deleteMedia(entryId)
+        .then((res) => {
+          if (target && res?.undoToken) {
+            showUndoToast(`Deleted “${target.title}”`, () => {
+              void apiClient
+                .undoDelete(res.undoToken)
+                .then((restored) => {
+                  setState((prev) => ({
+                    ...prev,
+                    entries: [restored, ...prev.entries],
+                  }));
+                  showNotice(`Restored “${restored.title}”`);
+                })
+                .catch(() => {
+                  showNotice('Could not restore entry');
+                });
+            });
+          } else if (target) {
+            showNotice(`Deleted “${target.title}”`);
+          }
+        })
+        .catch((err) => {
+          setState(snapshot);
+          showNotice(
+            `Delete failed: ${err instanceof Error ? err.message : 'error'}`
+          );
+        });
     },
-    [route, navigate, showNotice]
+    [route, navigate, showNotice, showUndoToast]
   );
 
   const handleUpdateFlags = useCallback(
@@ -552,6 +635,9 @@ export default function App() {
         ),
       }));
 
+      const prevSectionId = entry.sectionId;
+      const prevIsRewatch = entry.isRewatch;
+
       void apiClient
         .updateMedia(entryId, {
           sectionId: nextSectionId,
@@ -562,11 +648,53 @@ export default function App() {
             ...prev,
             entries: prev.entries.map((e) => (e.id === entryId ? saved : e)),
           }));
+          showUndoToast(`Moved “${entry.title}” to ${targetSec.name}`, () => {
+            void apiClient
+              .updateMedia(entryId, {
+                sectionId: prevSectionId,
+                isRewatch: prevIsRewatch,
+              })
+              .then((reverted) => {
+                setState((prev) => ({
+                  ...prev,
+                  entries: prev.entries.map((e) => (e.id === entryId ? reverted : e)),
+                }));
+              })
+              .catch(() => showNotice('Undo move failed'));
+          });
         })
         .catch((err) => {
           setState(snapshot);
           showNotice(
             `Move failed: ${err instanceof Error ? err.message : 'error'}`
+          );
+        });
+    },
+    [showNotice, showUndoToast]
+  );
+
+  const handleReorderColumn = useCallback(
+    (
+      category: MainCategory,
+      sectionId: string,
+      isRewatch: boolean,
+      orderedIds: string[]
+    ) => {
+      const snapshot = stateRef.current;
+      const posMap = new Map(orderedIds.map((id, idx) => [id, idx]));
+      setState((prev) => ({
+        ...prev,
+        entries: prev.entries.map((e) =>
+          posMap.has(e.id) ? { ...e, position: posMap.get(e.id)! } : e
+        ),
+      }));
+
+      void apiClient
+        .reorderMedia({ category, sectionId, isRewatch, orderedIds })
+        .catch((err) => {
+          setState(snapshot);
+          showNotice(
+            `Reorder failed: ${err instanceof Error ? err.message : 'error'}`
           );
         });
     },
@@ -1180,6 +1308,7 @@ export default function App() {
               filterRailOpen={categoryFilterOpen}
               onOpenEntry={openEntryDetail}
               onMoveEntryToSection={handleMoveEntryToSection}
+              onReorderColumn={handleReorderColumn}
               onReorderSections={handleReorderSections}
               onOpenAddForCategory={(cat) => openAddModal(cat)}
               onOpenSectionManager={(cat) =>
@@ -1265,8 +1394,46 @@ export default function App() {
         onDeleteSection={handleDeleteSection}
       />
 
+      {/* Global 6-second Monochrome Undo Toast (Ctrl+Z / Cmd+Z) */}
+      {undoToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="undo-toast"
+          onMouseEnter={() => {
+            undoHoveredRef.current = true;
+            clearUndoTimer();
+          }}
+          onMouseLeave={() => {
+            undoHoveredRef.current = false;
+            scheduleUndoDismiss();
+          }}
+          className="tv-vibrancy-strong animate-tv-modal fixed bottom-6 left-1/2 z-[85] flex -translate-x-1/2 items-center gap-3 rounded-full py-2 pl-4 pr-2 text-[13px] font-medium"
+          style={{
+            color: 'var(--label)',
+            boxShadow:
+              'var(--shadow-modal), inset 0 0 0 1px var(--hairline-strong)',
+          }}
+        >
+          <span className="truncate max-w-[260px]">{undoToast.message}</span>
+          <button
+            type="button"
+            data-testid="undo-toast-btn"
+            onClick={() => {
+              const fn = undoToast.onUndo;
+              clearUndoTimer();
+              setUndoToast(null);
+              fn();
+            }}
+            className="tv-btn-primary rounded-full px-3 py-1 text-[12px] font-semibold cursor-pointer whitespace-nowrap"
+          >
+            Undo
+          </button>
+        </div>
+      )}
+
       {/* Subtle Apple HUD Notice */}
-      {notice && (
+      {notice && !undoToast && (
         <div
           role="status"
           aria-live="polite"

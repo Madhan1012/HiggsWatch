@@ -44,6 +44,7 @@ type PopoverKey =
   | null;
 
 const SORT_LABELS: Record<SortMode, string> = {
+  manual: 'Manual',
   updated_desc: 'Recent',
   title_asc: 'Title A–Z',
   rating_desc: 'Top Rated',

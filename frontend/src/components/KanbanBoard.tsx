@@ -18,14 +18,20 @@ interface KanbanBoardProps {
   onChangeSort: (mode: SortMode) => void;
   onOpenEntry: (entryId: string) => void;
   onMoveEntryToSection: (entryId: string, targetSectionId: string) => void;
+  onReorderColumn: (
+    category: MainCategory,
+    sectionId: string,
+    isRewatch: boolean,
+    orderedIds: string[]
+  ) => void;
 }
 
 /**
  * Monochrome Apple TV Kanban Board for Category sub-sections.
  * - Tight horizontal card anatomy (~76-84px tall) with 46x66px (2:3) portrait cover thumbnails.
+ * - Custom intra-column manual ordering (desktop drag-and-drop insertion line + mobile Top/Up/Down).
  * - ZERO +1 buttons and ZERO inline Move <select> rows.
  * - Compact top-right Move menu button -> anchored popover (desktop) / bottom sheet (phone < 768px).
- * - Desktop drag-and-drop between columns + mobile sticky Section Jumper Bar & snap-x columns.
  */
 export function KanbanBoard({
   category,
@@ -35,10 +41,14 @@ export function KanbanBoard({
   onChangeSort,
   onOpenEntry,
   onMoveEntryToSection,
+  onReorderColumn,
 }: KanbanBoardProps) {
   const [missingCoverOnly, setMissingCoverOnly] = useState(false);
   const [draggingEntryId, setDraggingEntryId] = useState<string | null>(null);
+  const [draggingFromSectionId, setDraggingFromSectionId] = useState<string | null>(null);
   const [dragOverSectionId, setDragOverSectionId] = useState<string | null>(null);
+  const [dragOverCardId, setDragOverCardId] = useState<string | null>(null);
+  const [dragOverPos, setDragOverPos] = useState<'before' | 'after'>('before');
   const [moveMenuEntry, setMoveMenuEntry] = useState<{
     entry: MediaEntry;
     currentSectionId: string;
@@ -94,27 +104,85 @@ export function KanbanBoard({
     }
   };
 
-  const handleDragStart = (e: React.DragEvent, entryId: string) => {
+  const handleDragStart = (e: React.DragEvent, entryId: string, sectionId: string) => {
     if (isMobile) return;
     setDraggingEntryId(entryId);
+    setDraggingFromSectionId(sectionId);
     e.dataTransfer.effectAllowed = 'move';
     e.dataTransfer.setData('application/x-higgswatch-entry', entryId);
   };
 
   const handleDragEnd = () => {
     setDraggingEntryId(null);
+    setDraggingFromSectionId(null);
     setDragOverSectionId(null);
+    setDragOverCardId(null);
   };
 
-  const handleDrop = (e: React.DragEvent, targetSectionId: string) => {
+  const reorderWithinColumn = (
+    section: CategorySection,
+    dragId: string,
+    targetId: string | null,
+    pos: 'before' | 'after'
+  ) => {
+    const colCards = grouped.get(section.id) ?? [];
+    const ids = colCards.map((c) => c.id).filter((id) => id !== dragId);
+    if (targetId) {
+      const tIdx = ids.indexOf(targetId);
+      if (tIdx !== -1) {
+        ids.splice(pos === 'after' ? tIdx + 1 : tIdx, 0, dragId);
+      } else {
+        ids.push(dragId);
+      }
+    } else {
+      ids.push(dragId);
+    }
+    if (sortMode !== 'manual') {
+      onChangeSort('manual');
+    }
+    onReorderColumn(category, section.id, Boolean(section.isRewatchColumn), ids);
+  };
+
+  const handleMoveWithinSheet = (direction: 'top' | 'up' | 'down') => {
+    if (!moveMenuEntry) return;
+    const sec = sections.find((s) => s.id === moveMenuEntry.currentSectionId);
+    if (!sec) return;
+    const ids = (grouped.get(sec.id) ?? []).map((c) => c.id);
+    const idx = ids.indexOf(moveMenuEntry.entry.id);
+    if (idx === -1) return;
+    ids.splice(idx, 1);
+    if (direction === 'top') {
+      ids.unshift(moveMenuEntry.entry.id);
+    } else if (direction === 'up') {
+      ids.splice(Math.max(0, idx - 1), 0, moveMenuEntry.entry.id);
+    } else {
+      ids.splice(Math.min(ids.length, idx + 1), 0, moveMenuEntry.entry.id);
+    }
+    if (sortMode !== 'manual') onChangeSort('manual');
+    onReorderColumn(category, sec.id, Boolean(sec.isRewatchColumn), ids);
+    setMoveMenuEntry(null);
+  };
+
+  const handleDrop = (e: React.DragEvent, targetSection: CategorySection) => {
     e.preventDefault();
     const entryId =
       draggingEntryId ||
       e.dataTransfer.getData('application/x-higgswatch-entry');
+    const fromSecId = draggingFromSectionId;
+    const overCard = dragOverCardId;
+    const overPos = dragOverPos;
     setDraggingEntryId(null);
+    setDraggingFromSectionId(null);
     setDragOverSectionId(null);
-    if (entryId) {
-      onMoveEntryToSection(entryId, targetSectionId);
+    setDragOverCardId(null);
+    if (!entryId) return;
+
+    if (fromSecId === targetSection.id && overCard && overCard !== entryId) {
+      reorderWithinColumn(targetSection, entryId, overCard, overPos);
+      return;
+    }
+    if (fromSecId !== targetSection.id) {
+      onMoveEntryToSection(entryId, targetSection.id);
     }
   };
 
@@ -164,6 +232,7 @@ export function KanbanBoard({
                 boxShadow: 'inset 0 0 0 1px var(--hairline)',
               }}
             >
+              <option value="manual">Manual Order</option>
               <option value="updated_desc">Recently Updated</option>
               <option value="title_asc">Title</option>
               <option value="rating_desc">Rating</option>
@@ -231,7 +300,7 @@ export function KanbanBoard({
                   setDragOverSectionId(null);
                 }
               }}
-              onDrop={(e) => handleDrop(e, section.id)}
+              onDrop={(e) => handleDrop(e, section)}
               className="flex h-[calc(100vh-235px)] w-[86vw] max-w-[340px] shrink-0 snap-center flex-col rounded-[16px] transition-shadow md:h-[calc(100vh-195px)] md:w-[280px] md:max-w-none xl:w-[296px]"
               style={{
                 backgroundColor: 'var(--surface)',
@@ -286,13 +355,44 @@ export function KanbanBoard({
                     const missingCover = !entry.coverUrl || !entry.coverUrl.trim();
                     const showRating = entry.rating && entry.rating !== 'Unrated';
 
+                    const showInsertBefore =
+                      !isMobile &&
+                      draggingEntryId &&
+                      draggingEntryId !== entry.id &&
+                      dragOverSectionId === section.id &&
+                      dragOverCardId === entry.id &&
+                      dragOverPos === 'before';
+                    const showInsertAfter =
+                      !isMobile &&
+                      draggingEntryId &&
+                      draggingEntryId !== entry.id &&
+                      dragOverSectionId === section.id &&
+                      dragOverCardId === entry.id &&
+                      dragOverPos === 'after';
+
                     return (
+                      <div key={entry.id} className="relative">
+                        {showInsertBefore && (
+                          <div
+                            aria-hidden="true"
+                            className="absolute -top-1.5 right-1 left-1 z-20 h-[2px] rounded-full"
+                            style={{ backgroundColor: 'var(--label)' }}
+                          />
+                        )}
                       <article
-                        key={entry.id}
                         draggable={!isMobile}
                         data-testid={`kanban-card-${entry.id}`}
-                        onDragStart={(e) => handleDragStart(e, entry.id)}
+                        onDragStart={(e) => handleDragStart(e, entry.id, section.id)}
                         onDragEnd={handleDragEnd}
+                        onDragOver={(e) => {
+                          if (isMobile || !draggingEntryId || draggingEntryId === entry.id) return;
+                          e.preventDefault();
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          const pos = e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                          setDragOverSectionId(section.id);
+                          setDragOverCardId(entry.id);
+                          setDragOverPos(pos);
+                        }}
                         onClick={() => onOpenEntry(entry.id)}
                         className="group relative flex min-h-[82px] items-center gap-3 rounded-[12px] p-2 transition-colors cursor-pointer"
                         style={{
@@ -381,6 +481,14 @@ export function KanbanBoard({
                           <ArrowLeftRight className="h-3.5 w-3.5" />
                         </button>
                       </article>
+                        {showInsertAfter && (
+                          <div
+                            aria-hidden="true"
+                            className="absolute right-1 -bottom-1.5 left-1 z-20 h-[2px] rounded-full"
+                            style={{ backgroundColor: 'var(--label)' }}
+                          />
+                        )}
+                      </div>
                     );
                   })
                 )}
@@ -436,6 +544,32 @@ export function KanbanBoard({
               >
                 <X className="h-3.5 w-3.5" />
               </button>
+            </div>
+
+            {/* Mobile / Quick Intra-Column Reorder Pills */}
+            <div className="mb-3 grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  { id: 'top', label: 'Top' },
+                  { id: 'up', label: 'Up' },
+                  { id: 'down', label: 'Down' },
+                ] as const
+              ).map((act) => (
+                <button
+                  key={act.id}
+                  type="button"
+                  data-testid={`kanban-reorder-${act.id}`}
+                  onClick={() => handleMoveWithinSheet(act.id)}
+                  className="rounded-full py-1.5 text-[12px] font-semibold transition-colors hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                  style={{
+                    backgroundColor: 'var(--surface-2)',
+                    color: 'var(--label)',
+                    boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                  }}
+                >
+                  {act.label}
+                </button>
+              ))}
             </div>
 
             <div className="space-y-1">
