@@ -1358,6 +1358,12 @@ export default function App() {
               onImportState={handleImportState}
               onResetSeed={handleResetSeed}
               onOpenEntry={openEntryDetail}
+              onEntryUpdated={(updated) =>
+                setState((prev) => ({
+                  ...prev,
+                  entries: prev.entries.map((e) => (e.id === updated.id ? updated : e)),
+                }))
+              }
             />
           )}
         </div>

@@ -1,20 +1,61 @@
-import { useCallback, useEffect, useState } from 'react';
-import { ChevronDown, Loader2, Play, RefreshCw, Square } from 'lucide-react';
-import { apiClient, type ScannerConfig, type ScannerStatus } from '../services/api';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ChevronDown, ChevronUp, Loader2, Play, Square } from 'lucide-react';
+import {
+  apiClient,
+  type ScannerConfig,
+  type ScannerFieldConfig,
+  type ScannerStatus,
+} from '../services/api';
+import type { HiggsWatchState, MediaEntry } from '../types/media';
+import { ReviewQueuePanel } from './ReviewQueuePanel';
 
 interface MetadataScannerCardProps {
+  state?: HiggsWatchState;
   onOpenEntry?: (entryId: string) => void;
+  onEntryUpdated?: (entry: MediaEntry) => void;
 }
 
-export function MetadataScannerCard({ onOpenEntry }: MetadataScannerCardProps) {
+const DEFAULT_FIELDS: ScannerFieldConfig = {
+  cover: true,
+  banner: true,
+  parts: true,
+  subcategory: true,
+  labels: true,
+  related: true,
+};
+
+const BATCH_OPTIONS = [10, 15, 20, 50, 0] as const;
+
+export function MetadataScannerCard({
+  state,
+  onOpenEntry,
+  onEntryUpdated,
+}: MetadataScannerCardProps) {
   const [status, setStatus] = useState<ScannerStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  // Granular scan form state
+  const [fields, setFields] = useState<ScannerFieldConfig>(DEFAULT_FIELDS);
+  const [scopeType, setScopeType] = useState<'missing_only' | 'filter' | 'custom'>('missing_only');
+  const [filterCat, setFilterCat] = useState('');
+  const [filterSec, setFilterSec] = useState('');
+  const [filterSub, setFilterSub] = useState('');
+  const [customSearch, setCustomSearch] = useState('');
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [batchSize, setBatchSize] = useState<number>(15);
+  const [showLog, setShowLog] = useState(false);
+  const [showReview, setShowReview] = useState(false);
+  const [reviewCount, setReviewCount] = useState(0);
 
   const loadStatus = useCallback(async () => {
     try {
       const s = await apiClient.scannerStatus();
       setStatus(s);
+      setReviewCount(s.reviewCount ?? 0);
+      if (s.config.fields) {
+        setFields((prev) => (prev === DEFAULT_FIELDS ? s.config.fields! : prev));
+      }
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load scanner status');
@@ -46,13 +87,22 @@ export function MetadataScannerCard({ onOpenEntry }: MetadataScannerCardProps) {
     }
   };
 
-  const handleRun = async (mode: 'missing_only' | 'all') => {
+  const handleRunGranular = async () => {
     try {
-      const s = await apiClient.scannerRun(
-        mode,
-        Boolean(status?.config.forceOverwriteManual)
-      );
+      const s = await apiClient.scannerRunRequest({
+        fields,
+        scope: {
+          type: scopeType,
+          category: scopeType === 'filter' ? filterCat : undefined,
+          sectionId: scopeType === 'filter' ? filterSec : undefined,
+          subcategoryId: scopeType === 'filter' ? filterSub : undefined,
+          mediaIds: scopeType === 'custom' ? selectedIds : undefined,
+        },
+        batchSize,
+        forceOverwriteManual: Boolean(status?.config.forceOverwriteManual),
+      });
       setStatus(s);
+      setShowLog(true);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not start scan');
@@ -66,6 +116,31 @@ export function MetadataScannerCard({ onOpenEntry }: MetadataScannerCardProps) {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not stop scan');
     }
+  };
+
+  const allEntries = state?.entries ?? [];
+  const filteredCustomEntries = useMemo(() => {
+    const q = customSearch.trim().toLowerCase();
+    return allEntries.filter((e) => !q || e.title.toLowerCase().includes(q));
+  }, [allEntries, customSearch]);
+
+  const allFieldsChecked =
+    fields.cover &&
+    fields.banner &&
+    fields.parts &&
+    fields.subcategory &&
+    fields.labels &&
+    fields.related;
+
+  const toggleAllFields = (checked: boolean) => {
+    setFields({
+      cover: checked,
+      banner: checked,
+      parts: checked,
+      subcategory: checked,
+      labels: checked,
+      related: checked,
+    });
   };
 
   if (loading) {
@@ -85,7 +160,7 @@ export function MetadataScannerCard({ onOpenEntry }: MetadataScannerCardProps) {
     );
   }
 
-  const { config, providers, lastSummary, flaggedEntries } = status;
+  const { config, providers, lastSummary, flaggedEntries, changeLog } = status;
   const pct =
     status.total > 0 ? Math.min(100, Math.round((status.processed / status.total) * 100)) : 0;
 
@@ -95,7 +170,7 @@ export function MetadataScannerCard({ onOpenEntry }: MetadataScannerCardProps) {
       aria-label="Metadata scanner"
       className="space-y-2.5"
     >
-      <div className="flex items-center justify-between px-1">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-1">
         <h3
           className="text-[11.5px] font-semibold uppercase tracking-[0.06em]"
           style={{ color: 'var(--label-2)' }}
@@ -103,6 +178,19 @@ export function MetadataScannerCard({ onOpenEntry }: MetadataScannerCardProps) {
           Metadata Scanner
         </h3>
         <div className="flex items-center gap-1.5 text-[11px] font-medium" style={{ color: 'var(--label-3)' }}>
+          <button
+            type="button"
+            data-testid="review-queue-toggle"
+            onClick={() => setShowReview((v) => !v)}
+            className="rounded-full px-2.5 py-0.5 font-semibold cursor-pointer"
+            style={{
+              backgroundColor: reviewCount > 0 ? 'var(--cta-primary-bg)' : 'var(--surface-2)',
+              color: reviewCount > 0 ? 'var(--cta-primary-fg)' : 'var(--label-2)',
+              boxShadow: reviewCount > 0 ? 'none' : 'inset 0 0 0 1px var(--hairline)',
+            }}
+          >
+            Review Queue · {reviewCount}
+          </button>
           <span
             className="rounded-full px-2 py-0.5"
             style={{ backgroundColor: 'var(--surface-2)', boxShadow: 'inset 0 0 0 1px var(--hairline)' }}
@@ -125,74 +213,248 @@ export function MetadataScannerCard({ onOpenEntry }: MetadataScannerCardProps) {
           </div>
         )}
 
-        {/* Routine Schedule + Run Controls */}
-        <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
-          <div className="space-y-0.5">
-            <p className="text-[14px] font-semibold" style={{ color: 'var(--label)' }}>
-              Routine Schedule
-            </p>
-            <p className="text-[12px]" style={{ color: 'var(--label-2)' }}>
-              {status.finishedAt
-                ? `Last scan: ${new Date(status.finishedAt).toLocaleString()}`
-                : 'No completed scan yet'}
-              {status.nextRunAt ? ` · Next: ${new Date(status.nextRunAt).toLocaleString()}` : ''}
-            </p>
+        {/* Inline Review Queue Drawer */}
+        {showReview && (
+          <div className="px-5 py-4">
+            <ReviewQueuePanel
+              fields={fields}
+              onCountChange={setReviewCount}
+              onResolved={(updated) => onEntryUpdated?.(updated)}
+            />
           </div>
+        )}
 
-          <div
-            role="radiogroup"
-            aria-label="Routine scan interval"
-            className="inline-flex items-center gap-0.5 rounded-full p-0.5"
-            style={{ backgroundColor: 'var(--seg-track)', boxShadow: 'inset 0 0 0 1px var(--hairline)' }}
-          >
-            {(['off', 'daily', 'weekly'] as const).map((iv) => {
-              const active = config.interval === iv;
-              return (
-                <button
-                  key={iv}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  onClick={() =>
-                    void updateConfig({ interval: iv, enabled: iv !== 'off' })
+        {/* What to Update (Checkboxes) */}
+        <div className="space-y-2.5 px-5 py-4">
+          <div className="flex items-center justify-between">
+            <p className="text-[13px] font-semibold" style={{ color: 'var(--label)' }}>
+              What to Update
+            </p>
+            <label className="flex items-center gap-2 text-[12px] font-medium cursor-pointer" style={{ color: 'var(--label-2)' }}>
+              <input
+                type="checkbox"
+                checked={allFieldsChecked}
+                onChange={(e) => toggleAllFields(e.target.checked)}
+                className="h-3.5 w-3.5 accent-neutral-400"
+              />
+              <span>Update All</span>
+            </label>
+          </div>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+            {(
+              [
+                { key: 'cover', label: 'Portrait Cover' },
+                { key: 'banner', label: 'Hero Banner' },
+                { key: 'parts', label: 'Seasons & Totals' },
+                { key: 'subcategory', label: 'Subcategory' },
+                { key: 'labels', label: 'Labels' },
+                { key: 'related', label: 'Related Links' },
+              ] as const
+            ).map((item) => (
+              <label
+                key={item.key}
+                className="flex items-center gap-2 rounded-[10px] px-3 py-2 text-[12.5px] cursor-pointer"
+                style={{
+                  backgroundColor: 'var(--surface-2)',
+                  color: 'var(--label)',
+                  boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={fields[item.key]}
+                  onChange={(e) =>
+                    setFields((prev) => ({ ...prev, [item.key]: e.target.checked }))
                   }
-                  className="rounded-full px-3 py-1 text-[12px] font-semibold capitalize transition-all cursor-pointer"
-                  style={{
-                    backgroundColor: active ? 'var(--seg-thumb)' : 'transparent',
-                    color: active ? 'var(--seg-thumb-fg)' : 'var(--seg-inactive-fg)',
-                  }}
-                >
-                  {iv}
-                </button>
-              );
-            })}
+                  className="h-3.5 w-3.5 accent-neutral-400"
+                />
+                <span>{item.label}</span>
+              </label>
+            ))}
           </div>
         </div>
 
-        {/* Manual Trigger & Progress */}
+        {/* Target Scope + Batch Size */}
         <div className="space-y-3 px-5 py-4">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div
+              role="radiogroup"
+              aria-label="Scan target scope"
+              className="inline-flex items-center gap-0.5 rounded-full p-0.5"
+              style={{ backgroundColor: 'var(--seg-track)', boxShadow: 'inset 0 0 0 1px var(--hairline)' }}
+            >
+              {(
+                [
+                  { id: 'missing_only', label: 'Missing Only' },
+                  { id: 'filter', label: 'By Filter' },
+                  { id: 'custom', label: 'Custom' },
+                ] as const
+              ).map((sc) => {
+                const active = scopeType === sc.id;
+                return (
+                  <button
+                    key={sc.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => setScopeType(sc.id)}
+                    className="rounded-full px-3 py-1 text-[12px] font-semibold transition-all cursor-pointer"
+                    style={{
+                      backgroundColor: active ? 'var(--seg-thumb)' : 'transparent',
+                      color: active ? 'var(--seg-thumb-fg)' : 'var(--seg-inactive-fg)',
+                    }}
+                  >
+                    {sc.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-1">
+              <span className="mr-1 text-[11.5px] font-medium" style={{ color: 'var(--label-3)' }}>
+                Batch
+              </span>
+              {BATCH_OPTIONS.map((sz) => {
+                const active = batchSize === sz;
+                return (
+                  <button
+                    key={sz}
+                    type="button"
+                    onClick={() => setBatchSize(sz)}
+                    className="rounded-full px-2.5 py-1 text-[11.5px] font-semibold tabular-nums cursor-pointer"
+                    style={{
+                      backgroundColor: active ? 'var(--cta-primary-bg)' : 'var(--surface-2)',
+                      color: active ? 'var(--cta-primary-fg)' : 'var(--label-2)',
+                      boxShadow: active ? 'none' : 'inset 0 0 0 1px var(--hairline)',
+                    }}
+                  >
+                    {sz === 0 ? 'All' : sz}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {scopeType === 'filter' && (
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <select
+                value={filterCat}
+                onChange={(e) => setFilterCat(e.target.value)}
+                className="h-9 rounded-[10px] px-3 text-[12.5px]"
+                style={{ backgroundColor: 'var(--surface-2)', color: 'var(--label)', boxShadow: 'inset 0 0 0 1px var(--hairline)' }}
+              >
+                <option value="">All Categories</option>
+                <option value="anime">Anime</option>
+                <option value="manga">Manga</option>
+                <option value="movie">Movies</option>
+              </select>
+              <select
+                value={filterSec}
+                onChange={(e) => setFilterSec(e.target.value)}
+                className="h-9 rounded-[10px] px-3 text-[12.5px]"
+                style={{ backgroundColor: 'var(--surface-2)', color: 'var(--label)', boxShadow: 'inset 0 0 0 1px var(--hairline)' }}
+              >
+                <option value="">All Sections</option>
+                {(state?.sections ?? [])
+                  .filter((s) => !filterCat || s.category === filterCat)
+                  .map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name} ({s.category})
+                    </option>
+                  ))}
+              </select>
+              <input
+                type="text"
+                value={filterSub}
+                onChange={(e) => setFilterSub(e.target.value)}
+                placeholder="Subcategory (optional)"
+                className="h-9 rounded-[10px] px-3 text-[12.5px]"
+                style={{ backgroundColor: 'var(--surface-2)', color: 'var(--label)', boxShadow: 'inset 0 0 0 1px var(--hairline)' }}
+              />
+            </div>
+          )}
+
+          {scopeType === 'custom' && (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  value={customSearch}
+                  onChange={(e) => setCustomSearch(e.target.value)}
+                  placeholder="Filter entries…"
+                  className="h-8 min-w-0 flex-1 rounded-[9px] px-3 text-[12.5px]"
+                  style={{ backgroundColor: 'var(--surface-2)', color: 'var(--label)', boxShadow: 'inset 0 0 0 1px var(--hairline)' }}
+                />
+                <span className="text-[11.5px] tabular-nums" style={{ color: 'var(--label-3)' }}>
+                  {selectedIds.length} selected
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSelectedIds(
+                      Array.from(new Set([...selectedIds, ...filteredCustomEntries.map((e) => e.id)]))
+                    )
+                  }
+                  className="tv-btn-glass rounded-full px-2.5 py-1 text-[11px] font-semibold cursor-pointer"
+                >
+                  Select Filtered
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedIds([])}
+                  className="tv-btn-glass rounded-full px-2.5 py-1 text-[11px] font-semibold cursor-pointer"
+                >
+                  Clear
+                </button>
+              </div>
+              <div
+                className="max-h-40 divide-y overflow-y-auto rounded-[10px]"
+                style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--hairline)', boxShadow: 'inset 0 0 0 1px var(--hairline)' }}
+              >
+                {filteredCustomEntries.slice(0, 120).map((e) => {
+                  const checked = selectedIds.includes(e.id);
+                  return (
+                    <label
+                      key={e.id}
+                      className="flex items-center justify-between gap-2 px-3 py-1.5 text-[12px] cursor-pointer"
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setSelectedIds((prev) =>
+                              checked ? prev.filter((id) => id !== e.id) : [...prev, e.id]
+                            )
+                          }
+                          className="h-3.5 w-3.5 accent-neutral-400"
+                        />
+                        <span className="truncate" style={{ color: 'var(--label)' }}>
+                          {e.title}
+                        </span>
+                      </span>
+                      <span className="text-[10.5px] uppercase" style={{ color: 'var(--label-3)' }}>
+                        {e.category}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Action Bar & Progress */}
+          <div className="flex flex-wrap items-center gap-2 pt-1">
             {!status.running ? (
-              <>
-                <button
-                  type="button"
-                  data-testid="scan-missing-btn"
-                  onClick={() => void handleRun('missing_only')}
-                  className="tv-btn-primary inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-[13px] font-semibold cursor-pointer"
-                >
-                  <Play className="h-3.5 w-3.5 fill-current" />
-                  <span>Scan Missing Now</span>
-                </button>
-                <button
-                  type="button"
-                  data-testid="rescan-all-btn"
-                  onClick={() => void handleRun('all')}
-                  className="tv-btn-glass inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-[13px] font-semibold cursor-pointer"
-                >
-                  <RefreshCw className="h-3.5 w-3.5" />
-                  <span>Re-scan All</span>
-                </button>
-              </>
+              <button
+                type="button"
+                data-testid="run-scan-btn"
+                onClick={() => void handleRunGranular()}
+                className="tv-btn-primary inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-[13px] font-semibold cursor-pointer"
+              >
+                <Play className="h-3.5 w-3.5 fill-current" />
+                <span>Run Scan</span>
+              </button>
             ) : (
               <button
                 type="button"
@@ -228,81 +490,44 @@ export function MetadataScannerCard({ onOpenEntry }: MetadataScannerCardProps) {
           )}
         </div>
 
-        {/* Cover Source Priority Selectors */}
-        <div className="grid grid-cols-1 gap-3 px-5 py-4 sm:grid-cols-3">
-          {(
-            [
-              {
-                key: 'anime',
-                label: 'Anime priority',
-                options: [
-                  { value: 'anilist,tmdb', label: 'AniList → TMDb' },
-                  { value: 'tmdb,anilist', label: 'TMDb → AniList' },
-                  { value: 'anilist', label: 'AniList only' },
-                ],
-              },
-              {
-                key: 'manga',
-                label: 'Manga priority',
-                options: [
-                  { value: 'anilist,mangadex', label: 'AniList → MangaDex' },
-                  { value: 'mangadex,anilist', label: 'MangaDex → AniList' },
-                  { value: 'anilist', label: 'AniList only' },
-                  { value: 'mangadex', label: 'MangaDex only' },
-                ],
-              },
-              {
-                key: 'movie',
-                label: 'Movies priority',
-                options: [
-                  { value: 'tmdb,fanart', label: 'TMDb → Fanart' },
-                  { value: 'fanart,tmdb', label: 'Fanart → TMDb' },
-                  { value: 'tmdb', label: 'TMDb only' },
-                ],
-              },
-            ] as const
-          ).map((item) => (
-            <div key={item.key} className="space-y-1">
-              <label
-                htmlFor={`scanner-prio-${item.key}`}
-                className="block text-[11.5px] font-semibold"
-                style={{ color: 'var(--label-2)' }}
-              >
-                {item.label}
-              </label>
-              <div className="relative">
-                <select
-                  id={`scanner-prio-${item.key}`}
-                  value={config.coverSourcePriority[item.key] || item.options[0].value}
-                  onChange={(e) =>
-                    void updateConfig({
-                      coverSourcePriority: {
-                        ...config.coverSourcePriority,
-                        [item.key]: e.target.value,
-                      },
-                    })
+        {/* Smart Routine Schedule */}
+        <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+          <div className="space-y-0.5">
+            <p className="text-[13.5px] font-semibold" style={{ color: 'var(--label)' }}>
+              Smart Routine Schedule
+            </p>
+            <p className="text-[11.5px]" style={{ color: 'var(--label-3)' }}>
+              Routine runs automatically check active sections with pinned IDs (skipping Completed & Dropped).
+            </p>
+          </div>
+          <div
+            role="radiogroup"
+            aria-label="Routine scan interval"
+            className="inline-flex items-center gap-0.5 rounded-full p-0.5"
+            style={{ backgroundColor: 'var(--seg-track)', boxShadow: 'inset 0 0 0 1px var(--hairline)' }}
+          >
+            {(['off', 'daily', 'weekly'] as const).map((iv) => {
+              const active = config.interval === iv;
+              return (
+                <button
+                  key={iv}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  onClick={() =>
+                    void updateConfig({ interval: iv, enabled: iv !== 'off' })
                   }
-                  className="h-9 w-full appearance-none rounded-[10px] pl-3 pr-7 text-[12.5px] font-medium cursor-pointer"
+                  className="rounded-full px-3 py-1 text-[12px] font-semibold capitalize transition-all cursor-pointer"
                   style={{
-                    backgroundColor: 'var(--surface-2)',
-                    color: 'var(--label)',
-                    boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                    backgroundColor: active ? 'var(--seg-thumb)' : 'transparent',
+                    color: active ? 'var(--seg-thumb-fg)' : 'var(--seg-inactive-fg)',
                   }}
                 >
-                  {item.options.map((o) => (
-                    <option key={o.value} value={o.value}>
-                      {o.label}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown
-                  aria-hidden="true"
-                  className="pointer-events-none absolute top-1/2 right-2 h-3.5 w-3.5 -translate-y-1/2"
-                  style={{ color: 'var(--label-3)' }}
-                />
-              </div>
-            </div>
-          ))}
+                  {iv}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {/* Toggles */}
@@ -346,14 +571,15 @@ export function MetadataScannerCard({ onOpenEntry }: MetadataScannerCardProps) {
           </label>
         </div>
 
-        {/* Last Scan Stats & Flagged Entries */}
+        {/* Last Scan Stats, Change Log & Flagged Entries */}
         <div className="space-y-3 px-5 py-4">
           <div className="flex flex-wrap items-center gap-2 text-[11.5px] font-semibold">
             {[
               { label: 'Updated', value: lastSummary.updated },
+              { label: 'Queued Review', value: lastSummary.queuedForReview ?? 0 },
               { label: 'Manual Protected', value: lastSummary.skippedManual },
-              { label: 'Missing Official Cover', value: lastSummary.missingOfficialCover },
-              { label: 'Missing Official Banner', value: lastSummary.missingOfficialBanner },
+              { label: 'Missing Cover', value: lastSummary.missingOfficialCover },
+              { label: 'Missing Banner', value: lastSummary.missingOfficialBanner },
             ].map((pill) => (
               <span
                 key={pill.label}
@@ -369,6 +595,32 @@ export function MetadataScannerCard({ onOpenEntry }: MetadataScannerCardProps) {
             ))}
           </div>
 
+          {changeLog && changeLog.length > 0 && (
+            <div>
+              <button
+                type="button"
+                onClick={() => setShowLog((v) => !v)}
+                className="inline-flex items-center gap-1 text-[11.5px] font-semibold cursor-pointer"
+                style={{ color: 'var(--label-2)' }}
+              >
+                {showLog ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                <span>Last Run Changes ({changeLog.length})</span>
+              </button>
+              {showLog && (
+                <div
+                  className="mt-1.5 max-h-36 space-y-1 overflow-y-auto rounded-[10px] p-2.5 font-mono text-[11px]"
+                  style={{ backgroundColor: 'var(--surface-2)', color: 'var(--label-2)' }}
+                >
+                  {changeLog.map((line, i) => (
+                    <p key={i} className="truncate">
+                      {line}
+                    </p>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           {flaggedEntries.length > 0 && (
             <div className="space-y-1.5">
               <p
@@ -378,7 +630,7 @@ export function MetadataScannerCard({ onOpenEntry }: MetadataScannerCardProps) {
                 Flagged Entries ({flaggedEntries.length})
               </p>
               <div
-                className="max-h-52 divide-y overflow-y-auto rounded-[12px]"
+                className="max-h-48 divide-y overflow-y-auto rounded-[12px]"
                 style={{
                   backgroundColor: 'var(--surface-2)',
                   borderColor: 'var(--hairline)',

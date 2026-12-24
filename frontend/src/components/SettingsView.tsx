@@ -43,6 +43,7 @@ import {
   VisualColorSwatchPicker,
   VisualIconPicker,
 } from './AppleIcons';
+import { AutomatedBackupsCard } from './AutomatedBackupsCard';
 import { ConfirmDialog } from './ConfirmDialog';
 import { MetadataScannerCard } from './MetadataScannerCard';
 import { SegmentedControl } from './SegmentedControl';
@@ -96,6 +97,7 @@ interface SettingsViewProps {
   onImportState: (nextState: HiggsWatchState) => void;
   onResetSeed: () => void;
   onOpenEntry?: (entryId: string) => void;
+  onEntryUpdated?: (entry: HiggsWatchState['entries'][number]) => void;
 }
 
 const SETTINGS_TABS: ReadonlyArray<{
@@ -282,6 +284,7 @@ export function SettingsView({
   onImportState,
   onResetSeed,
   onOpenEntry,
+  onEntryUpdated,
 }: SettingsViewProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -1535,10 +1538,17 @@ export function SettingsView({
                 )}
               </div>
 
-              {/* 3. Routine Metadata Scanner */}
-              <MetadataScannerCard onOpenEntry={onOpenEntry} />
+              {/* 3. Routine Metadata Scanner + Review Queue */}
+              <MetadataScannerCard
+                state={state}
+                onOpenEntry={onOpenEntry}
+                onEntryUpdated={onEntryUpdated}
+              />
 
-              {/* 4. Danger Zone Card */}
+              {/* 4. Automated Rotating Backups */}
+              <AutomatedBackupsCard />
+
+              {/* 5. Danger Zone Card */}
               <div
                 className="rounded-[16px] p-5"
                 style={{
