@@ -108,14 +108,45 @@ export function MediaCard({
           isManga ? 'aspect-[2/3]' : 'aspect-[16/9]'
         } w-full overflow-hidden rounded-[14px]`}
         style={{
+          backgroundColor: '#141416',
           boxShadow: 'var(--shadow-card), 0 0 0 1px var(--hairline)',
         }}
       >
-        <CoverArt
-          entry={entry}
-          eager
-          objectPosition={isManga ? 'top' : 'center'}
-        />
+        {isManga ? (
+          <CoverArt
+            entry={entry}
+            eager
+            objectPosition="top"
+          />
+        ) : entry.bannerUrl ? (
+          <CoverArt
+            entry={{
+              id: entry.id,
+              title: entry.title,
+              coverUrl: entry.bannerUrl,
+              fallbackCoverUrl: undefined,
+            }}
+            eager
+          />
+        ) : entry.coverUrl ? (
+          <>
+            <div aria-hidden="true" className="absolute inset-0 scale-110 opacity-40 blur-xl">
+              <CoverArt entry={entry} eager={false} />
+            </div>
+            <div className="relative z-10 flex h-full w-full items-center justify-center p-1.5">
+              <img
+                src={entry.coverUrl}
+                alt={`${entry.title} artwork`}
+                loading="lazy"
+                decoding="async"
+                referrerPolicy="no-referrer"
+                className="h-full w-auto max-w-full rounded-[6px] object-contain shadow-lg"
+              />
+            </div>
+          </>
+        ) : (
+          <CoverArt entry={entry} eager />
+        )}
 
         {/* Subtle resting bottom inner shadow for Apple TV depth + progress bar contrast */}
         <div

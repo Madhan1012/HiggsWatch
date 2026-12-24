@@ -27,6 +27,9 @@ export interface EntryFormPayload {
   rating: RatingTier;
   labels: string[];
   coverUrl?: string;
+  bannerUrl?: string;
+  coverSource?: string;
+  bannerSource?: string;
   streamUrl?: string;
   initialPart?: {
     label: string;
@@ -65,6 +68,10 @@ export function EntryModal({
   const [labels, setLabels] = useState<string[]>([]);
   const [labelDraft, setLabelDraft] = useState('');
   const [coverUrl, setCoverUrl] = useState('');
+  const [bannerUrl, setBannerUrl] = useState('');
+  const [coverSource, setCoverSource] = useState('');
+  const [bannerSource, setBannerSource] = useState('');
+  const [overwriteManual, setOverwriteManual] = useState(false);
   const [coverBroken, setCoverBroken] = useState(false);
   const [streamUrl, setStreamUrl] = useState('');
   const [isHome, setIsHome] = useState(false);
@@ -102,6 +109,7 @@ export function EntryModal({
     setError(null);
     setCoverBroken(false);
     setLabelDraft('');
+    setOverwriteManual(false);
     setAutoParts(null);
     setLookupResults([]);
     setLookupOpen(false);
@@ -117,6 +125,9 @@ export function EntryModal({
       setRating(editingEntry.rating);
       setLabels(editingEntry.labels);
       setCoverUrl(editingEntry.coverUrl ?? '');
+      setBannerUrl(editingEntry.bannerUrl ?? '');
+      setCoverSource(editingEntry.coverSource ?? '');
+      setBannerSource(editingEntry.bannerSource ?? '');
       setStreamUrl(editingEntry.streamUrl ?? '');
       setIsHome(editingEntry.isHome);
       setIsBanner(editingEntry.isBanner);
@@ -137,6 +148,9 @@ export function EntryModal({
       setRating('Unrated');
       setLabels([]);
       setCoverUrl('');
+      setBannerUrl('');
+      setCoverSource('');
+      setBannerSource('');
       setStreamUrl('');
       setIsHome(true);
       setIsBanner(false);
@@ -212,6 +226,10 @@ export function EntryModal({
       setError('Cover URL must be a valid http(s) URL.');
       return;
     }
+    if (!isValidOptionalUrl(bannerUrl, true)) {
+      setError('Banner URL must be a valid http(s) URL.');
+      return;
+    }
     if (!isValidOptionalUrl(streamUrl, false)) {
       setError('Streaming/Site URL must be a valid http(s) URL.');
       return;
@@ -269,6 +287,9 @@ export function EntryModal({
       rating,
       labels: mergedLabels,
       coverUrl: coverUrl.trim() || undefined,
+      bannerUrl: bannerUrl.trim() || undefined,
+      coverSource: coverUrl.trim() ? coverSource || 'manual' : '',
+      bannerSource: bannerUrl.trim() ? bannerSource || 'manual' : '',
       streamUrl: streamUrl.trim() || undefined,
       initialPart,
       autoParts: mode === 'add' && autoParts && autoParts.length > 0 ? autoParts : undefined,
@@ -314,9 +335,16 @@ export function EntryModal({
       if (detail.subcategory && catSubcategories.includes(detail.subcategory)) {
         setSubcategory(detail.subcategory);
       }
-      if (detail.coverUrl) {
+      const isManualCover = mode === 'edit' && coverSource === 'manual' && !overwriteManual;
+      const isManualBanner = mode === 'edit' && bannerSource === 'manual' && !overwriteManual;
+      if (detail.coverUrl && !isManualCover) {
         setCoverUrl(detail.coverUrl);
+        setCoverSource(detail.coverSource || cand.provider);
         setCoverBroken(false);
+      }
+      if (detail.bannerUrl && !isManualBanner) {
+        setBannerUrl(detail.bannerUrl);
+        setBannerSource(detail.bannerSource || cand.provider);
       }
       if (detail.labels && detail.labels.length > 0) {
         setLabels((prev) => Array.from(new Set([...prev, ...detail.labels])));
@@ -781,79 +809,169 @@ export function EntryModal({
             </div>
           </div>
 
-          {/* Optional Cover Image URL with Clean Monochrome Placeholder / Live 16:9 Preview */}
-          <div className="space-y-2">
-            <label
-              htmlFor="entry-cover-url"
-              className="block text-[12.5px] font-semibold"
-              style={{ color: 'var(--label-2)' }}
-            >
-              Cover Image URL (optional)
-            </label>
-            <div className="flex items-center gap-3">
-              {coverUrl.trim() === '' ? (
-                <div
-                  data-testid="cover-url-empty-placeholder"
-                  aria-hidden="true"
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px]"
+          {/* Optional Cover Image URL (Portrait) + Banner URL (Landscape) with Provenance Pills */}
+          <div className="space-y-3">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <label
+                  htmlFor="entry-cover-url"
+                  className="block text-[12.5px] font-semibold"
+                  style={{ color: 'var(--label-2)' }}
+                >
+                  Cover URL (Portrait 2:3)
+                </label>
+                {coverSource && (
+                  <span
+                    className="rounded-full px-2 py-0.5 text-[10.5px] font-semibold capitalize"
+                    style={{
+                      backgroundColor: 'var(--surface-2)',
+                      color: 'var(--label-2)',
+                      boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                    }}
+                  >
+                    {coverSource}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-3">
+                {coverUrl.trim() === '' ? (
+                  <div
+                    data-testid="cover-url-empty-placeholder"
+                    aria-hidden="true"
+                    className="flex aspect-[2/3] w-11 shrink-0 items-center justify-center rounded-[8px]"
+                    style={{
+                      backgroundColor: 'var(--surface-2)',
+                      color: 'var(--label-3)',
+                      boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                    }}
+                  >
+                    <ImageIcon className="h-4 w-4" />
+                  </div>
+                ) : (
+                  <div
+                    data-testid="cover-url-preview"
+                    className="aspect-[2/3] w-11 shrink-0 overflow-hidden rounded-[8px]"
+                    style={{
+                      backgroundColor: '#141416',
+                      boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                    }}
+                  >
+                    <Artwork
+                      src={coverUrl}
+                      fallbackSrc={
+                        mode === 'edit' &&
+                        editingEntry &&
+                        coverUrl === (editingEntry.coverUrl ?? '')
+                          ? editingEntry.fallbackCoverUrl
+                          : undefined
+                      }
+                      title={title || 'Cover'}
+                      monogramSize="sm"
+                      objectPosition="top"
+                      onStatusChange={setCoverBroken}
+                    />
+                  </div>
+                )}
+                <input
+                  id="entry-cover-url"
+                  type="url"
+                  value={coverUrl}
+                  onChange={(e) => {
+                    setCoverUrl(e.target.value);
+                    setCoverSource(e.target.value.trim() ? 'manual' : '');
+                    setCoverBroken(false);
+                  }}
+                  placeholder="https://… (portrait official poster)"
+                  className="h-10 flex-1 rounded-[11px] px-3 text-[13.5px]"
                   style={{
                     backgroundColor: 'var(--surface-2)',
-                    color: 'var(--label-3)',
+                    color: 'var(--label)',
                     boxShadow: 'inset 0 0 0 1px var(--hairline)',
                   }}
-                >
-                  <ImageIcon className="h-4 w-4" />
-                </div>
-              ) : (
-                <div
-                  data-testid="cover-url-preview"
-                  className={`${
-                    category === 'manga'
-                      ? 'aspect-[2/3] w-[58px]'
-                      : 'aspect-[16/9] w-[84px]'
-                  } shrink-0 overflow-hidden rounded-[10px]`}
-                  style={{
-                    backgroundColor: '#141416',
-                    boxShadow: 'inset 0 0 0 1px var(--hairline)',
-                  }}
-                >
-                  <Artwork
-                    src={coverUrl}
-                    fallbackSrc={
-                      mode === 'edit' &&
-                      editingEntry &&
-                      coverUrl === (editingEntry.coverUrl ?? '')
-                        ? editingEntry.fallbackCoverUrl
-                        : undefined
-                    }
-                    title={title || 'Cover'}
-                    monogramSize="sm"
-                    objectPosition={category === 'manga' ? 'top' : 'center'}
-                    onStatusChange={setCoverBroken}
-                  />
-                </div>
+                />
+              </div>
+              {coverBroken && coverUrl.trim() !== '' && (
+                <p className="text-[12px]" style={{ color: 'var(--label-2)' }}>
+                  Image couldn’t load — neutral dark monogram fallback will be shown automatically.
+                </p>
               )}
-              <input
-                id="entry-cover-url"
-                type="url"
-                value={coverUrl}
-                onChange={(e) => {
-                  setCoverUrl(e.target.value);
-                  setCoverBroken(false);
-                }}
-                placeholder="https://… (blank uses neutral dark fallback)"
-                className="h-10 flex-1 rounded-[11px] px-3 text-[13.5px]"
-                style={{
-                  backgroundColor: 'var(--surface-2)',
-                  color: 'var(--label)',
-                  boxShadow: 'inset 0 0 0 1px var(--hairline)',
-                }}
-              />
             </div>
-            {coverBroken && coverUrl.trim() !== '' && (
-              <p className="text-[12px]" style={{ color: 'var(--label-2)' }}>
-                Image couldn’t load — neutral dark monogram fallback will be shown automatically.
-              </p>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <label
+                  htmlFor="entry-banner-url"
+                  className="block text-[12.5px] font-semibold"
+                  style={{ color: 'var(--label-2)' }}
+                >
+                  Banner URL (Landscape 16:9)
+                </label>
+                {bannerSource && (
+                  <span
+                    className="rounded-full px-2 py-0.5 text-[10.5px] font-semibold capitalize"
+                    style={{
+                      backgroundColor: 'var(--surface-2)',
+                      color: 'var(--label-2)',
+                      boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                    }}
+                  >
+                    {bannerSource}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-3">
+                {bannerUrl.trim() === '' ? (
+                  <div
+                    aria-hidden="true"
+                    className="flex aspect-[16/9] w-[76px] shrink-0 items-center justify-center rounded-[8px]"
+                    style={{
+                      backgroundColor: 'var(--surface-2)',
+                      color: 'var(--label-3)',
+                      boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                    }}
+                  >
+                    <ImageIcon className="h-4 w-4" />
+                  </div>
+                ) : (
+                  <div
+                    className="aspect-[16/9] w-[76px] shrink-0 overflow-hidden rounded-[8px]"
+                    style={{
+                      backgroundColor: '#141416',
+                      boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                    }}
+                  >
+                    <Artwork src={bannerUrl} title={title || 'Banner'} monogramSize="sm" />
+                  </div>
+                )}
+                <input
+                  id="entry-banner-url"
+                  type="url"
+                  value={bannerUrl}
+                  onChange={(e) => {
+                    setBannerUrl(e.target.value);
+                    setBannerSource(e.target.value.trim() ? 'manual' : '');
+                  }}
+                  placeholder="https://… (widescreen hero banner)"
+                  className="h-10 flex-1 rounded-[11px] px-3 text-[13.5px]"
+                  style={{
+                    backgroundColor: 'var(--surface-2)',
+                    color: 'var(--label)',
+                    boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                  }}
+                />
+              </div>
+            </div>
+
+            {mode === 'edit' && (coverSource === 'manual' || bannerSource === 'manual') && (
+              <label className="flex items-center gap-2 text-[12px] cursor-pointer" style={{ color: 'var(--label-2)' }}>
+                <input
+                  type="checkbox"
+                  checked={overwriteManual}
+                  onChange={(e) => setOverwriteManual(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-neutral-400"
+                />
+                <span>Allow Refresh Metadata to overwrite manual artwork</span>
+              </label>
             )}
           </div>
 

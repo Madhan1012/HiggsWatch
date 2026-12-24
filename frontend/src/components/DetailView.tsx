@@ -319,7 +319,17 @@ export function DetailView({
       }}
     >
       <div className="absolute inset-0">
-        <CoverArt key={entry.id} entry={entry} monogramSize="lg" eager />
+        <CoverArt
+          key={entry.id}
+          entry={{
+            id: entry.id,
+            title: entry.title,
+            coverUrl: entry.bannerUrl,
+            fallbackCoverUrl: undefined,
+          }}
+          monogramSize="lg"
+          eager
+        />
       </div>
 
       {/* Seamless gradient scrim */}

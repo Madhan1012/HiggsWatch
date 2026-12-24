@@ -116,6 +116,8 @@ export interface MediaPart {
   order: number;
 }
 
+export type ArtworkSource = 'anilist' | 'mangadex' | 'tmdb' | 'fanart' | 'manual' | '';
+
 export interface MediaEntry {
   id: string;
   title: string;
@@ -129,6 +131,11 @@ export interface MediaEntry {
   labels: string[];
   rating: RatingTier;
   coverUrl?: string;
+  bannerUrl?: string;
+  coverSource?: ArtworkSource;
+  bannerSource?: ArtworkSource;
+  artworkFlags?: string[];
+  lastScannedAt?: string;
   fallbackCoverUrl?: string;
   streamUrl?: string;
   parts: MediaPart[];

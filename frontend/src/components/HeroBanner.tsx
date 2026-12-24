@@ -83,11 +83,16 @@ export function HeroBanner({
           : 'clamp(360px, 48vh, 520px)',
       }}
     >
-      {/* Full-bleed widescreen artwork keyed strictly by entry ID */}
+      {/* Full-bleed widescreen banner artwork (uses bannerUrl ONLY, never stretches portrait coverUrl) */}
       <div className="absolute inset-0">
         <CoverArt
           key={current.id}
-          entry={current}
+          entry={{
+            id: current.id,
+            title: current.title,
+            coverUrl: current.bannerUrl,
+            fallbackCoverUrl: undefined,
+          }}
           monogramSize="lg"
           eager
           className="transition-opacity duration-500"

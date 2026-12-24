@@ -44,6 +44,7 @@ import {
   VisualIconPicker,
 } from './AppleIcons';
 import { ConfirmDialog } from './ConfirmDialog';
+import { MetadataScannerCard } from './MetadataScannerCard';
 import { SegmentedControl } from './SegmentedControl';
 
 const LAST_EXPORTED_KEY = 'higgswatch_last_exported_at';
@@ -94,6 +95,7 @@ interface SettingsViewProps {
   ) => void;
   onImportState: (nextState: HiggsWatchState) => void;
   onResetSeed: () => void;
+  onOpenEntry?: (entryId: string) => void;
 }
 
 const SETTINGS_TABS: ReadonlyArray<{
@@ -279,6 +281,7 @@ export function SettingsView({
   onDeleteSubcategory,
   onImportState,
   onResetSeed,
+  onOpenEntry,
 }: SettingsViewProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -1532,7 +1535,10 @@ export function SettingsView({
                 )}
               </div>
 
-              {/* 3. Danger Zone Card */}
+              {/* 3. Routine Metadata Scanner */}
+              <MetadataScannerCard onOpenEntry={onOpenEntry} />
+
+              {/* 4. Danger Zone Card */}
               <div
                 className="rounded-[16px] p-5"
                 style={{

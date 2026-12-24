@@ -28,7 +28,7 @@ export interface ExportPayload extends HiggsWatchState {
 }
 
 export interface LookupCandidate {
-  provider: 'anilist' | 'tmdb' | 'itunes';
+  provider: 'anilist' | 'mangadex' | 'tmdb' | 'fanart';
   id: string;
   category: MainCategory;
   title: string;
@@ -38,6 +38,9 @@ export interface LookupCandidate {
   countryOfOrigin?: string;
   subcategory: string;
   coverUrl?: string;
+  coverSource?: string;
+  bannerUrl?: string;
+  bannerSource?: string;
   hasBannerImage?: boolean;
   episodes?: number | null;
   chapters?: number | null;
@@ -53,7 +56,7 @@ export interface LookupDetailPart {
 }
 
 export interface LookupDetail {
-  provider: 'anilist' | 'tmdb' | 'itunes';
+  provider: 'anilist' | 'mangadex' | 'tmdb' | 'fanart';
   id: string;
   category: MainCategory;
   title: string;
@@ -63,11 +66,54 @@ export interface LookupDetail {
   countryOfOrigin?: string;
   subcategory: string;
   coverUrl?: string;
+  coverSource?: string;
+  bannerUrl?: string;
+  bannerSource?: string;
   hasBannerImage?: boolean;
   labels: string[];
   parts: LookupDetailPart[];
+  artworkFlags?: string[];
   relatedExternalIds?: string[];
   seasonExternalIds?: string[];
+}
+
+export interface ScannerConfig {
+  enabled: boolean;
+  interval: 'off' | 'daily' | 'weekly';
+  coverSourcePriority: Record<string, string>;
+  mangadexPreferVol1: boolean;
+  forceOverwriteManual: boolean;
+}
+
+export interface ScannerStatus {
+  running: boolean;
+  mode?: string;
+  startedAt?: string;
+  finishedAt?: string;
+  nextRunAt?: string;
+  processed: number;
+  total: number;
+  currentTitle?: string;
+  config: ScannerConfig;
+  providers: {
+    tmdbConfigured: boolean;
+    fanartConfigured: boolean;
+  };
+  lastSummary: {
+    updated: number;
+    skippedManual: number;
+    missingOfficialCover: number;
+    missingOfficialBanner: number;
+    errors: number;
+  };
+  flaggedEntries: Array<{
+    id: string;
+    title: string;
+    category: MainCategory;
+    flags: string[];
+    coverSource?: string;
+    bannerSource?: string;
+  }>;
 }
 
 async function requestJson<T>(
@@ -112,6 +158,9 @@ export const apiClient = {
     labels: string[];
     rating: string;
     coverUrl?: string;
+    bannerUrl?: string;
+    coverSource?: string;
+    bannerSource?: string;
     fallbackCoverUrl?: string;
     streamUrl?: string;
     parts?: MediaPart[];
@@ -135,6 +184,9 @@ export const apiClient = {
       labels: string[];
       rating: string;
       coverUrl: string;
+      bannerUrl: string;
+      coverSource: string;
+      bannerSource: string;
       fallbackCoverUrl: string;
       streamUrl: string;
     }>
@@ -351,5 +403,34 @@ export const apiClient = {
     return requestJson<LookupDetail>(
       `/api/v1/lookup/detail?category=${encodeURIComponent(category)}&provider=${encodeURIComponent(provider)}&id=${encodeURIComponent(id)}`
     );
+  },
+
+  scannerStatus(): Promise<ScannerStatus> {
+    return requestJson<ScannerStatus>('/api/v1/scanner/status');
+  },
+
+  scannerRun(
+    mode: 'missing_only' | 'all',
+    forceOverwriteManual = false
+  ): Promise<ScannerStatus> {
+    return requestJson<ScannerStatus>('/api/v1/scanner/run', {
+      method: 'POST',
+      body: JSON.stringify({ mode, forceOverwriteManual }),
+    });
+  },
+
+  scannerStop(): Promise<ScannerStatus> {
+    return requestJson<ScannerStatus>('/api/v1/scanner/stop', {
+      method: 'POST',
+    });
+  },
+
+  scannerUpdateConfig(
+    patch: Partial<ScannerConfig>
+  ): Promise<ScannerConfig> {
+    return requestJson<ScannerConfig>('/api/v1/scanner/config', {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
   },
 };

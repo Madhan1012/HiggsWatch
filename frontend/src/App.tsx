@@ -328,6 +328,9 @@ export default function App() {
           labels: payload.labels,
           rating: payload.rating,
           coverUrl: payload.coverUrl,
+          bannerUrl: payload.bannerUrl,
+          coverSource: (payload.coverSource as MediaEntry['coverSource']) || undefined,
+          bannerSource: (payload.bannerSource as MediaEntry['bannerSource']) || undefined,
           streamUrl: payload.streamUrl,
           parts,
           relatedIds: [],
@@ -355,6 +358,9 @@ export default function App() {
             labels: created.labels,
             rating: created.rating,
             coverUrl: created.coverUrl,
+            bannerUrl: created.bannerUrl,
+            coverSource: created.coverSource,
+            bannerSource: created.bannerSource,
             streamUrl: created.streamUrl,
             parts: created.parts,
           })
@@ -408,6 +414,9 @@ export default function App() {
             rating: payload.rating,
             labels: payload.labels,
             coverUrl: payload.coverUrl,
+            bannerUrl: payload.bannerUrl,
+            coverSource: payload.coverSource as MediaEntry['coverSource'],
+            bannerSource: payload.bannerSource as MediaEntry['bannerSource'],
             fallbackCoverUrl: coverChanged ? undefined : e.fallbackCoverUrl,
             streamUrl: payload.streamUrl,
             parts: nextParts,
@@ -433,6 +442,9 @@ export default function App() {
           rating: payload.rating,
           labels: payload.labels,
           coverUrl: payload.coverUrl ?? '',
+          bannerUrl: payload.bannerUrl ?? '',
+          coverSource: payload.coverSource ?? '',
+          bannerSource: payload.bannerSource ?? '',
           ...(coverChanged ? { fallbackCoverUrl: '' } : {}),
           streamUrl: payload.streamUrl ?? '',
         })
@@ -1219,6 +1231,7 @@ export default function App() {
               onDeleteSubcategory={handleDeleteSubcategory}
               onImportState={handleImportState}
               onResetSeed={handleResetSeed}
+              onOpenEntry={openEntryDetail}
             />
           )}
         </div>
