@@ -81,6 +81,19 @@ func TestScannerPinnedIDNonDestructiveSyncAndReviewQueue(t *testing.T) {
 			Variables map[string]any `json:"variables"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
+		if rawIDs, ok := req.Variables["ids"].([]any); ok {
+			items := []map[string]any{}
+			for _, x := range rawIDs {
+				if int(x.(float64)) == 101 {
+					items = append(items, map[string]any{
+						"id": 101, "type": "ANIME", "title": map[string]any{"english": "My Pinned Anime S2"},
+						"format": "TV", "episodes": 13, "status": "FINISHED",
+					})
+				}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"Page": map[string]any{"media": items}}})
+			return
+		}
 		if id, ok := req.Variables["id"].(float64); ok {
 			switch int(id) {
 			case 100:

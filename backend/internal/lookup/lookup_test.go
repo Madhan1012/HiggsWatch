@@ -112,9 +112,19 @@ func TestAnimeMultiSeasonChainingAndSplitArtwork(t *testing.T) {
 			Variables map[string]any `json:"variables"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
-		idFloat, _ := req.Variables["id"].(float64)
-		m := mediaDB[int(idFloat)]
-		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"Media": m}})
+		if idFloat, ok := req.Variables["id"].(float64); ok {
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"Media": mediaDB[int(idFloat)]}})
+			return
+		}
+		if rawIDs, ok := req.Variables["ids"].([]any); ok {
+			items := []map[string]any{}
+			for _, x := range rawIDs {
+				if m, ok := mediaDB[int(x.(float64))]; ok {
+					items = append(items, m)
+				}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"Page": map[string]any{"media": items}}})
+		}
 	}))
 	defer srv.Close()
 
@@ -126,11 +136,11 @@ func TestAnimeMultiSeasonChainingAndSplitArtwork(t *testing.T) {
 	if len(detail.Parts) != 3 {
 		t.Fatalf("expected 3 seasons, got %d", len(detail.Parts))
 	}
-	if detail.CoverSource != "anilist" || detail.CoverURL != "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx2.png" {
-		t.Errorf("expected portrait coverURL separately, got url=%s src=%s", detail.CoverURL, detail.CoverSource)
+	if detail.CoverSource != "anilist" || detail.CoverURL != "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx1.png" {
+		t.Errorf("expected canonical root portrait coverURL, got url=%s src=%s", detail.CoverURL, detail.CoverSource)
 	}
-	if detail.BannerSource != "anilist" || detail.BannerURL != "https://s4.anilist.co/file/anilistcdn/media/anime/banner/2.jpg" {
-		t.Errorf("expected bannerURL separately, got url=%s src=%s", detail.BannerURL, detail.BannerSource)
+	if detail.BannerSource != "anilist" || detail.BannerURL != "https://s4.anilist.co/file/anilistcdn/media/anime/banner/1.jpg" {
+		t.Errorf("expected canonical root bannerURL, got url=%s src=%s", detail.BannerURL, detail.BannerSource)
 	}
 }
 
@@ -204,8 +214,19 @@ func TestAnimeChainSkipsUnreleasedAndCancelledSequels(t *testing.T) {
 			Variables map[string]any `json:"variables"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
-		idFloat, _ := req.Variables["id"].(float64)
-		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"Media": mediaDB[int(idFloat)]}})
+		if idFloat, ok := req.Variables["id"].(float64); ok {
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"Media": mediaDB[int(idFloat)]}})
+			return
+		}
+		if rawIDs, ok := req.Variables["ids"].([]any); ok {
+			items := []map[string]any{}
+			for _, x := range rawIDs {
+				if m, ok := mediaDB[int(x.(float64))]; ok {
+					items = append(items, m)
+				}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"Page": map[string]any{"media": items}}})
+		}
 	}))
 	defer srv.Close()
 

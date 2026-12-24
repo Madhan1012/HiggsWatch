@@ -77,6 +77,7 @@ type Candidate struct {
 	Chapters        *int                `json:"chapters,omitempty"`
 	Labels          []string            `json:"labels,omitempty"`
 	Status          string              `json:"status,omitempty"`
+	Subtitle        string              `json:"subtitle,omitempty"`
 }
 
 // DetailPart represents an auto-populated season or main story part.
@@ -512,7 +513,9 @@ type aniListCover struct {
 }
 
 type aniListDate struct {
-	Year *int `json:"year"`
+	Year  *int `json:"year"`
+	Month *int `json:"month"`
+	Day   *int `json:"day"`
 }
 
 type aniListAiring struct {
@@ -607,9 +610,20 @@ query ($search: String, $type: MediaType, $format: MediaFormat, $perPage: Int) {
       chapters
       duration
       seasonYear
-      startDate { year }
+      startDate { year month day }
       status
       countryOfOrigin
+      relations {
+        edges {
+          relationType
+          node {
+            id
+            type
+            format
+            status
+          }
+        }
+      }
     }
   }
 }`
@@ -640,6 +654,10 @@ func (c *Client) searchAniList(ctx context.Context, mediaType, format, q string,
 	}
 	if err := c.postAniList(ctx, aniListSearchQuery, vars, &raw); err != nil {
 		return nil, err
+	}
+
+	if targetCat == models.CategoryAnime {
+		return collapseAnimeSearchResults(raw.Data.Page.Media, q), nil
 	}
 
 	out := make([]Candidate, 0, len(raw.Data.Page.Media))
@@ -939,13 +957,33 @@ func (c *Client) getAniListDetail(ctx context.Context, category models.MainCateg
 
 	switch category {
 	case models.CategoryAnime:
-		detail.Subcategory = MapAnimeSubcategory(m.Format, m.Duration)
-		parts, seasonIDs, err := c.resolveAnimeSeasons(ctx, m)
+		fr, err := c.resolveAnimeFranchise(ctx, m)
 		if err != nil {
 			return Detail{}, err
 		}
-		detail.Parts = parts
-		detail.SeasonExternalIDs = seasonIDs
+		root := fr.Root
+		detail.ID = strconv.Itoa(root.ID)
+		detail.Title = stripTrailingSeason1(pickTitle(root.Title.English, root.Title.Romaji))
+		detail.AltTitles = appendUniqueStrings(collectAltTitles(root.Title.English, root.Title.Romaji, root.Title.Native), root.Synonyms)
+		detail.Subcategory = MapAnimeSubcategory(root.Format, root.Duration)
+		detail.Labels = cleanLabels(root.Genres)
+		if rootCov, rootCovSrc := c.validateCover(ctx, pickAniListPortraitCandidate(root.CoverImage.ExtraLarge, root.CoverImage.Large), "anilist", 0, 0); rootCov != "" {
+			detail.CoverURL = rootCov
+			detail.CoverSource = rootCovSrc
+		}
+		if fr.BannerSource != nil && strings.TrimSpace(fr.BannerSource.BannerImage) != "" {
+			if banURL, banSrc := c.validateBanner(ctx, fr.BannerSource.BannerImage, "anilist", 0, 0); banURL != "" {
+				detail.BannerURL = banURL
+				detail.BannerSource = banSrc
+				detail.HasBannerImage = true
+			}
+		}
+		detail.Parts = fr.Parts
+		detail.SeasonExternalIDs = fr.SeasonIDs
+		detail.RelatedExternalIDs = appendUniqueStrings(detail.RelatedExternalIDs, fr.RelatedIDs)
+		detail.NextAiringEp = fr.NextAiringEp
+		detail.NextAiringAt = fr.NextAiringAt
+		detail.ArtworkFlags = models.ComputeArtworkFlags(detail.CoverURL, detail.BannerURL)
 	case models.CategoryManga:
 		detail.Subcategory = MapMangaSubcategory(m.Format, m.CountryOfOrigin)
 		detail.Parts = []DetailPart{{Label: "Main Story", Current: 0, Total: m.Chapters, Order: 0}}
