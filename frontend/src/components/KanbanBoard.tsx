@@ -292,7 +292,7 @@ export function KanbanBoard({
                 }
               }}
               onDrop={(e) => handleDrop(e, section)}
-              className="flex h-[calc(100vh-235px)] w-[86vw] max-w-[340px] shrink-0 snap-center flex-col rounded-[16px] transition-shadow md:h-[calc(100vh-195px)] md:w-[280px] md:max-w-none xl:w-[296px]"
+              className="flex h-[calc(100dvh-236px)] w-[86vw] max-w-[340px] shrink-0 snap-center flex-col rounded-[16px] transition-shadow md:h-[calc(100dvh-192px)] md:w-[280px] md:max-w-none xl:w-[296px]"
               style={{
                 backgroundColor: 'var(--surface)',
                 boxShadow: isOver

@@ -49,6 +49,8 @@ interface CategoryViewProps {
   state: HiggsWatchState;
   resolvedTheme: ResolvedTheme;
   filterRailOpen: boolean;
+  viewMode?: ViewMode;
+  onViewModeChange?: (mode: ViewMode) => void;
   onOpenEntry: (entryId: string) => void;
   onMoveEntryToSection: (entryId: string, targetSectionId: string) => void;
   onReorderColumn: (
@@ -67,6 +69,8 @@ export function CategoryView({
   state,
   resolvedTheme,
   filterRailOpen,
+  viewMode: controlledViewMode,
+  onViewModeChange,
   onOpenEntry,
   onMoveEntryToSection,
   onReorderColumn,
@@ -92,11 +96,15 @@ export function CategoryView({
   const [selectedSubcategory, setSelectedSubcategory] = useState<string>('all');
   const [selectedLabels, setSelectedLabels] = useState<string[]>([]);
   const [selectedRating, setSelectedRating] = useState<RatingTier | 'all'>('all');
-  const [sortMode, setSortMode] = useState<SortMode>(() =>
-    readStoredViewMode(category) === 'kanban' ? 'manual' : 'updated_desc'
-  );
-  const [viewMode, setViewMode] = useState<ViewMode>(() =>
+  const [internalViewMode, setInternalViewMode] = useState<ViewMode>(() =>
     readStoredViewMode(category)
+  );
+  const viewMode = controlledViewMode ?? internalViewMode;
+
+  const [sortMode, setSortMode] = useState<SortMode>(() =>
+    (controlledViewMode ?? readStoredViewMode(category)) === 'kanban'
+      ? 'manual'
+      : 'updated_desc'
   );
 
   // Drag state
@@ -111,15 +119,21 @@ export function CategoryView({
     setSelectedSubcategory('all');
     setSelectedLabels([]);
     setSelectedRating('all');
-    setViewMode(readStoredViewMode(category));
-  }, [category]);
+    if (!controlledViewMode) {
+      setInternalViewMode(readStoredViewMode(category));
+    }
+  }, [category, controlledViewMode]);
 
   const handleSetViewMode = (mode: ViewMode) => {
-    setViewMode(mode);
-    try {
-      window.localStorage.setItem(`higgswatch_view_mode_${category}`, mode);
-    } catch {
-      // ignore storage errors
+    if (onViewModeChange) {
+      onViewModeChange(mode);
+    } else {
+      setInternalViewMode(mode);
+      try {
+        window.localStorage.setItem(`higgswatch_view_mode_${category}`, mode);
+      } catch {
+        // ignore storage errors
+      }
     }
   };
 
@@ -305,7 +319,7 @@ export function CategoryView({
   return (
     <div
       data-testid={`category-view-${category}`}
-      className="flex flex-1 flex-col pb-16"
+      className={`flex flex-1 flex-col ${viewMode === 'kanban' ? 'pb-3' : 'pb-16'}`}
     >
       {/* Full-bleed (Dark) or Rounded Floating (Light) Category Hero Banner (hidden in Kanban view) */}
       {viewMode !== 'kanban' && bannerEntries.length > 0 && (

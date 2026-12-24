@@ -303,17 +303,50 @@ export default function App() {
     [state.entries]
   );
 
+function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
+  if (typeof window === 'undefined') return 'list';
+  try {
+    const val = window.localStorage.getItem(`higgswatch_view_mode_${category}`);
+    return val === 'kanban' ? 'kanban' : 'list';
+  } catch {
+    return 'list';
+  }
+}
+
+  const [categoryViewMode, setCategoryViewMode] = useState<'list' | 'kanban'>(() =>
+    route.view === 'category' ? readStoredCategoryViewMode(route.category) : 'list'
+  );
+
+  useEffect(() => {
+    if (route.view === 'category') {
+      setCategoryViewMode(readStoredCategoryViewMode(route.category));
+    }
+  }, [route]);
+
+  const handleCategoryViewModeChange = useCallback(
+    (category: MainCategory, mode: 'list' | 'kanban') => {
+      setCategoryViewMode(mode);
+      try {
+        window.localStorage.setItem(`higgswatch_view_mode_${category}`, mode);
+      } catch {
+        // ignore storage errors
+      }
+    },
+    []
+  );
+
   const hasHeroBanner = useMemo(() => {
     if (route.view === 'home') {
       return state.entries.some((e) => e.isBanner);
     }
     if (route.view === 'category') {
+      if (categoryViewMode === 'kanban') return false;
       return state.entries.some(
         (e) => e.category === route.category && e.isBanner
       );
     }
     return false;
-  }, [route, state.entries]);
+  }, [route, state.entries, categoryViewMode]);
 
   // ============================================================
   // Entry Handlers (Optimistic + Backend Sync)
@@ -1340,6 +1373,10 @@ export default function App() {
               state={state}
               resolvedTheme={resolved}
               filterRailOpen={categoryFilterOpen}
+              viewMode={categoryViewMode}
+              onViewModeChange={(mode) =>
+                handleCategoryViewModeChange(route.category, mode)
+              }
               onOpenEntry={openEntryDetail}
               onMoveEntryToSection={handleMoveEntryToSection}
               onReorderColumn={handleReorderColumn}

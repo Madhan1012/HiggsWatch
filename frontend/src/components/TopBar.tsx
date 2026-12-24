@@ -73,7 +73,7 @@ export function TopBar({
           : '1px solid var(--hairline)',
       }}
     >
-      <div className="flex h-14 items-center justify-between gap-3 px-8 lg:px-10">
+      <div className="flex h-14 min-h-[56px] items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
         {/* Left: Mobile menu + View Title */}
         <div className="flex min-w-0 items-center gap-3">
           <button
