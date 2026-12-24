@@ -258,18 +258,12 @@ func SeedDefaultsTx(tx *sql.Tx) error {
 		}
 	}
 
-	var prefCount int
-	if err := tx.QueryRow("SELECT COUNT(*) FROM preferences").Scan(&prefCount); err != nil {
-		return err
-	}
-	if prefCount == 0 {
-		for k, v := range DefaultPreferencesMap() {
-			if _, err := tx.Exec(
-				`INSERT INTO preferences (key, value) VALUES (?, ?)`,
-				k, v,
-			); err != nil {
-				return fmt.Errorf("seed preference %s: %w", k, err)
-			}
+	for k, v := range DefaultPreferencesMap() {
+		if _, err := tx.Exec(
+			`INSERT OR IGNORE INTO preferences (key, value) VALUES (?, ?)`,
+			k, v,
+		); err != nil {
+			return fmt.Errorf("seed preference %s: %w", k, err)
 		}
 	}
 

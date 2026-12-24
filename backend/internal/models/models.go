@@ -127,6 +127,11 @@ type MediaEntry struct {
 	Labels           []string     `json:"labels"`
 	Rating           string       `json:"rating"`
 	CoverURL         string       `json:"coverUrl,omitempty"`
+	BannerURL        string       `json:"bannerUrl,omitempty"`
+	CoverSource      string       `json:"coverSource,omitempty"`
+	BannerSource     string       `json:"bannerSource,omitempty"`
+	ArtworkFlags     []string     `json:"artworkFlags,omitempty"`
+	LastScannedAt    string       `json:"lastScannedAt,omitempty"`
 	FallbackCoverURL string       `json:"fallbackCoverUrl,omitempty"`
 	StreamURL        string       `json:"streamUrl,omitempty"`
 	Parts            []MediaPart  `json:"parts"`
@@ -173,6 +178,28 @@ func GenerateID(prefix string) string {
 // NowISO returns the current UTC timestamp in RFC3339 format.
 func NowISO() string {
 	return time.Now().UTC().Format(time.RFC3339Nano)
+}
+
+// ValidArtworkSources lists permitted provenance tags.
+var ValidArtworkSources = map[string]bool{
+	"":         true,
+	"anilist":  true,
+	"mangadex": true,
+	"tmdb":     true,
+	"fanart":   true,
+	"manual":   true,
+}
+
+// ComputeArtworkFlags returns canonical missing artwork flags for a media item.
+func ComputeArtworkFlags(coverURL, bannerURL string) []string {
+	flags := []string{}
+	if strings.TrimSpace(coverURL) == "" {
+		flags = append(flags, "missing_official_cover")
+	}
+	if strings.TrimSpace(bannerURL) == "" {
+		flags = append(flags, "missing_official_banner")
+	}
+	return flags
 }
 
 // ValidateOptionalURL verifies an optional URL is empty or uses http/https scheme.

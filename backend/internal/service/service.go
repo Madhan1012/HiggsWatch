@@ -2,6 +2,7 @@ package service
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -129,11 +130,55 @@ func (s *Service) listSubcategoriesMap(q queryer) (map[models.MainCategory][]str
 	return out, rows.Err()
 }
 
+func decodeFlags(raw string) []string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return []string{}
+	}
+	var out []string
+	if err := json.Unmarshal([]byte(raw), &out); err == nil {
+		return out
+	}
+	parts := strings.Split(raw, ",")
+	out = []string{}
+	for _, p := range parts {
+		t := strings.TrimSpace(p)
+		if t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+func encodeFlags(flags []string) string {
+	if flags == nil {
+		flags = []string{}
+	}
+	b, err := json.Marshal(flags)
+	if err != nil {
+		return "[]"
+	}
+	return string(b)
+}
+
+func normalizeSource(raw string, hasURL bool) string {
+	if !hasURL {
+		return ""
+	}
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if s == "" || !models.ValidArtworkSources[s] {
+		return "manual"
+	}
+	return s
+}
+
 func (s *Service) listMedia(q queryer) ([]models.MediaEntry, error) {
 	rows, err := q.Query(`
 		SELECT m.id, m.title, m.category, sc.name, m.section_id,
 		       m.is_home, m.is_banner, m.is_rewatch, m.rating,
-		       m.cover_url, m.fallback_cover_url, m.stream_url,
+		       m.cover_url, m.banner_url, m.cover_source, m.banner_source,
+		       m.artwork_flags, m.last_scanned_at,
+		       m.fallback_cover_url, m.stream_url,
 		       m.created_at, m.updated_at
 		FROM media m
 		JOIN subcategories sc ON sc.id = m.subcategory_id
@@ -148,12 +193,14 @@ func (s *Service) listMedia(q queryer) ([]models.MediaEntry, error) {
 	idxByID := map[string]int{}
 	for rows.Next() {
 		var e models.MediaEntry
-		var cat string
+		var cat, rawFlags string
 		var isHome, isBanner, isRewatch int
 		if err := rows.Scan(
 			&e.ID, &e.Title, &cat, &e.Subcategory, &e.SectionID,
 			&isHome, &isBanner, &isRewatch, &e.Rating,
-			&e.CoverURL, &e.FallbackCoverURL, &e.StreamURL,
+			&e.CoverURL, &e.BannerURL, &e.CoverSource, &e.BannerSource,
+			&rawFlags, &e.LastScannedAt,
+			&e.FallbackCoverURL, &e.StreamURL,
 			&e.CreatedAt, &e.UpdatedAt,
 		); err != nil {
 			return nil, err
@@ -162,6 +209,7 @@ func (s *Service) listMedia(q queryer) ([]models.MediaEntry, error) {
 		e.IsHome = isHome == 1
 		e.IsBanner = isBanner == 1
 		e.IsRewatch = isRewatch == 1
+		e.ArtworkFlags = decodeFlags(rawFlags)
 		e.Labels = []string{}
 		e.Parts = []models.MediaPart{}
 		e.RelatedIDs = []string{}
@@ -252,12 +300,14 @@ func (s *Service) GetMedia(id string) (models.MediaEntry, error) {
 
 func (s *Service) getMediaTx(q queryer, id string) (models.MediaEntry, error) {
 	var e models.MediaEntry
-	var cat string
+	var cat, rawFlags string
 	var isHome, isBanner, isRewatch int
 	err := q.QueryRow(`
 		SELECT m.id, m.title, m.category, sc.name, m.section_id,
 		       m.is_home, m.is_banner, m.is_rewatch, m.rating,
-		       m.cover_url, m.fallback_cover_url, m.stream_url,
+		       m.cover_url, m.banner_url, m.cover_source, m.banner_source,
+		       m.artwork_flags, m.last_scanned_at,
+		       m.fallback_cover_url, m.stream_url,
 		       m.created_at, m.updated_at
 		FROM media m
 		JOIN subcategories sc ON sc.id = m.subcategory_id
@@ -265,7 +315,9 @@ func (s *Service) getMediaTx(q queryer, id string) (models.MediaEntry, error) {
 	`, id).Scan(
 		&e.ID, &e.Title, &cat, &e.Subcategory, &e.SectionID,
 		&isHome, &isBanner, &isRewatch, &e.Rating,
-		&e.CoverURL, &e.FallbackCoverURL, &e.StreamURL,
+		&e.CoverURL, &e.BannerURL, &e.CoverSource, &e.BannerSource,
+		&rawFlags, &e.LastScannedAt,
+		&e.FallbackCoverURL, &e.StreamURL,
 		&e.CreatedAt, &e.UpdatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -278,6 +330,7 @@ func (s *Service) getMediaTx(q queryer, id string) (models.MediaEntry, error) {
 	e.IsHome = isHome == 1
 	e.IsBanner = isBanner == 1
 	e.IsRewatch = isRewatch == 1
+	e.ArtworkFlags = decodeFlags(rawFlags)
 	e.Labels = []string{}
 	e.Parts = []models.MediaPart{}
 	e.RelatedIDs = []string{}
@@ -354,6 +407,11 @@ type CreateMediaInput struct {
 	Labels           []string            `json:"labels"`
 	Rating           string              `json:"rating"`
 	CoverURL         string              `json:"coverUrl"`
+	BannerURL        string              `json:"bannerUrl"`
+	CoverSource      string              `json:"coverSource"`
+	BannerSource     string              `json:"bannerSource"`
+	ArtworkFlags     []string            `json:"artworkFlags"`
+	LastScannedAt    string              `json:"lastScannedAt"`
 	FallbackCoverURL string              `json:"fallbackCoverUrl"`
 	StreamURL        string              `json:"streamUrl"`
 	Parts            []models.MediaPart  `json:"parts"`
@@ -446,6 +504,10 @@ func (s *Service) CreateMedia(in CreateMediaInput) (models.MediaEntry, error) {
 	if err != nil {
 		return models.MediaEntry{}, badRequest("invalid coverUrl: %s", err.Error())
 	}
+	bannerURL, err := models.ValidateOptionalURL(in.BannerURL)
+	if err != nil {
+		return models.MediaEntry{}, badRequest("invalid bannerUrl: %s", err.Error())
+	}
 	fallbackCoverURL, err := models.ValidateOptionalURL(in.FallbackCoverURL)
 	if err != nil {
 		return models.MediaEntry{}, badRequest("invalid fallbackCoverUrl: %s", err.Error())
@@ -453,6 +515,12 @@ func (s *Service) CreateMedia(in CreateMediaInput) (models.MediaEntry, error) {
 	streamURL, err := models.ValidateOptionalURL(in.StreamURL)
 	if err != nil {
 		return models.MediaEntry{}, badRequest("invalid streamUrl: %s", err.Error())
+	}
+	coverSource := normalizeSource(in.CoverSource, coverURL != "")
+	bannerSource := normalizeSource(in.BannerSource, bannerURL != "")
+	flags := in.ArtworkFlags
+	if flags == nil {
+		flags = models.ComputeArtworkFlags(coverURL, bannerURL)
 	}
 
 	tx, err := s.db.Begin()
@@ -502,13 +570,17 @@ func (s *Service) CreateMedia(in CreateMediaInput) (models.MediaEntry, error) {
 		INSERT INTO media (
 			id, title, category, subcategory_id, section_id,
 			is_home, is_banner, is_rewatch, rating,
-			cover_url, fallback_cover_url, stream_url,
+			cover_url, banner_url, cover_source, banner_source,
+			artwork_flags, last_scanned_at,
+			fallback_cover_url, stream_url,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`,
 		id, title, string(in.Category), subID, sectionID,
 		boolToInt(in.IsHome), boolToInt(in.IsBanner), boolToInt(isRewatch), rating,
-		coverURL, fallbackCoverURL, streamURL, now, now,
+		coverURL, bannerURL, coverSource, bannerSource,
+		encodeFlags(flags), strings.TrimSpace(in.LastScannedAt),
+		fallbackCoverURL, streamURL, now, now,
 	); err != nil {
 		return models.MediaEntry{}, err
 	}
@@ -576,6 +648,11 @@ type UpdateMediaInput struct {
 	Labels           *[]string            `json:"labels"`
 	Rating           *string              `json:"rating"`
 	CoverURL         *string              `json:"coverUrl"`
+	BannerURL        *string              `json:"bannerUrl"`
+	CoverSource      *string              `json:"coverSource"`
+	BannerSource     *string              `json:"bannerSource"`
+	ArtworkFlags     *[]string            `json:"artworkFlags"`
+	LastScannedAt    *string              `json:"lastScannedAt"`
 	FallbackCoverURL *string              `json:"fallbackCoverUrl"`
 	StreamURL        *string              `json:"streamUrl"`
 }
@@ -669,12 +746,52 @@ func (s *Service) UpdateMedia(id string, in UpdateMediaInput) (models.MediaEntry
 	}
 
 	coverURL := existing.CoverURL
+	coverSource := existing.CoverSource
 	if in.CoverURL != nil {
 		coverURL, err = models.ValidateOptionalURL(*in.CoverURL)
 		if err != nil {
 			return models.MediaEntry{}, badRequest("invalid coverUrl: %s", err.Error())
 		}
+		if in.CoverSource != nil {
+			coverSource = normalizeSource(*in.CoverSource, coverURL != "")
+		} else if coverURL == "" {
+			coverSource = ""
+		} else if coverURL != existing.CoverURL {
+			coverSource = "manual"
+		}
+	} else if in.CoverSource != nil {
+		coverSource = normalizeSource(*in.CoverSource, coverURL != "")
 	}
+
+	bannerURL := existing.BannerURL
+	bannerSource := existing.BannerSource
+	if in.BannerURL != nil {
+		bannerURL, err = models.ValidateOptionalURL(*in.BannerURL)
+		if err != nil {
+			return models.MediaEntry{}, badRequest("invalid bannerUrl: %s", err.Error())
+		}
+		if in.BannerSource != nil {
+			bannerSource = normalizeSource(*in.BannerSource, bannerURL != "")
+		} else if bannerURL == "" {
+			bannerSource = ""
+		} else if bannerURL != existing.BannerURL {
+			bannerSource = "manual"
+		}
+	} else if in.BannerSource != nil {
+		bannerSource = normalizeSource(*in.BannerSource, bannerURL != "")
+	}
+
+	flags := existing.ArtworkFlags
+	if in.ArtworkFlags != nil {
+		flags = *in.ArtworkFlags
+	} else if in.CoverURL != nil || in.BannerURL != nil {
+		flags = models.ComputeArtworkFlags(coverURL, bannerURL)
+	}
+	lastScannedAt := existing.LastScannedAt
+	if in.LastScannedAt != nil {
+		lastScannedAt = strings.TrimSpace(*in.LastScannedAt)
+	}
+
 	fallbackCoverURL := existing.FallbackCoverURL
 	if in.FallbackCoverURL != nil {
 		fallbackCoverURL, err = models.ValidateOptionalURL(*in.FallbackCoverURL)
@@ -695,12 +812,16 @@ func (s *Service) UpdateMedia(id string, in UpdateMediaInput) (models.MediaEntry
 		UPDATE media
 		SET title = ?, category = ?, subcategory_id = ?, section_id = ?,
 		    is_home = ?, is_banner = ?, is_rewatch = ?, rating = ?,
-		    cover_url = ?, fallback_cover_url = ?, stream_url = ?, updated_at = ?
+		    cover_url = ?, banner_url = ?, cover_source = ?, banner_source = ?,
+		    artwork_flags = ?, last_scanned_at = ?,
+		    fallback_cover_url = ?, stream_url = ?, updated_at = ?
 		WHERE id = ?
 	`,
 		title, string(category), subID, sectionID,
 		boolToInt(isHome), boolToInt(isBanner), boolToInt(isRewatch), rating,
-		coverURL, fallbackCoverURL, streamURL, now, id,
+		coverURL, bannerURL, coverSource, bannerSource,
+		encodeFlags(flags), lastScannedAt,
+		fallbackCoverURL, streamURL, now, id,
 	); err != nil {
 		return models.MediaEntry{}, err
 	}
@@ -1850,13 +1971,20 @@ func (s *Service) ImportJSON(payload models.ExportPayload) (models.BootstrapPayl
 			INSERT INTO media (
 				id, title, category, subcategory_id, section_id,
 				is_home, is_banner, is_rewatch, rating,
-				cover_url, fallback_cover_url, stream_url,
+				cover_url, banner_url, cover_source, banner_source,
+				artwork_flags, last_scanned_at,
+				fallback_cover_url, stream_url,
 				created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`,
 			id, strings.TrimSpace(e.Title), string(e.Category), subID, secID,
 			boolToInt(e.IsHome), boolToInt(e.IsBanner), boolToInt(e.IsRewatch), rating,
-			strings.TrimSpace(e.CoverURL), strings.TrimSpace(e.FallbackCoverURL), strings.TrimSpace(e.StreamURL),
+			strings.TrimSpace(e.CoverURL), strings.TrimSpace(e.BannerURL),
+			normalizeSource(e.CoverSource, strings.TrimSpace(e.CoverURL) != ""),
+			normalizeSource(e.BannerSource, strings.TrimSpace(e.BannerURL) != ""),
+			encodeFlags(models.ComputeArtworkFlags(e.CoverURL, e.BannerURL)),
+			strings.TrimSpace(e.LastScannedAt),
+			strings.TrimSpace(e.FallbackCoverURL), strings.TrimSpace(e.StreamURL),
 			createdAt, updatedAt,
 		); err != nil {
 			return models.BootstrapPayload{}, err
