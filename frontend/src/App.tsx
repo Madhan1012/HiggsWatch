@@ -507,6 +507,9 @@ export default function App() {
           clearAniListId: Boolean(payload.clearAniListId),
           clearTmdbId: Boolean(payload.clearTmdbId),
           mangadexId: payload.mangadexId ?? '',
+          latestChapter: payload.latestChapter ?? null,
+          clearLatestChapter: Boolean(payload.clearLatestChapter),
+          chapterCountSource: payload.chapterCountSource ?? '',
           ...(coverChanged ? { fallbackCoverUrl: '' } : {}),
           streamUrl: payload.streamUrl ?? '',
         })

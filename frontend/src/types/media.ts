@@ -142,6 +142,9 @@ export interface MediaEntry {
   tmdbId?: number | null;
   nextAiringEp?: number | null;
   nextAiringAt?: number | null;
+  latestChapter?: number | null;
+  mangaupdatesId?: number | null;
+  chapterCountSource?: string;
   fallbackCoverUrl?: string;
   streamUrl?: string;
   parts: MediaPart[];

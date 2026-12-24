@@ -277,9 +277,20 @@ export function DetailView({
     entry.category === 'manga' && isEntryInCompletedSection(entry, state.sections);
   const showMangaTotal = isCompletedManga && activePart?.total !== null;
 
-  const progressPercent =
+  const isOngoingWithLatest =
+    entry.category === 'manga' &&
+    activePart?.total === null &&
+    Boolean(entry.latestChapter && entry.latestChapter > 0);
+  const progressDenominator =
     activePart && activePart.total && activePart.total > 0
-      ? Math.min(100, Math.round((activePart.current / activePart.total) * 100))
+      ? activePart.total
+      : isOngoingWithLatest
+      ? entry.latestChapter!
+      : null;
+
+  const progressPercent =
+    activePart && progressDenominator && progressDenominator > 0
+      ? Math.min(100, Math.round((activePart.current / progressDenominator) * 100))
       : null;
 
   const catMeta = CATEGORY_LABELS[entry.category];
@@ -701,8 +712,10 @@ export function DetailView({
                         style={{ opacity: selected ? 0.72 : 0.7 }}
                       >
                         {entry.category === 'manga'
-                          ? isCompletedManga && part.total !== null
+                          ? part.total !== null && part.total > 0
                             ? `${part.current}/${part.total}`
+                            : entry.latestChapter && entry.latestChapter > 0
+                            ? `${part.current}/${entry.latestChapter}+`
                             : `Ch. ${part.current}`
                           : `${part.current}/${part.total ?? '∞'}`}
                       </span>
@@ -762,10 +775,14 @@ export function DetailView({
                     data-testid="active-part-counter"
                   >
                     {entry.category === 'manga' ? (
-                      showMangaTotal ? (
+                      activePart.total !== null && activePart.total > 0 ? (
                         <>
                           Chapter {activePart.current} / {activePart.total}
                           {progressPercent !== null ? ` · ${progressPercent}%` : ''}
+                        </>
+                      ) : isOngoingWithLatest ? (
+                        <>
+                          Chapter {activePart.current} / {entry.latestChapter} released · Ongoing
                         </>
                       ) : (
                         <>Chapter {activePart.current}</>

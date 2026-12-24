@@ -34,6 +34,9 @@ export interface EntryFormPayload {
   clearAniListId?: boolean;
   clearTmdbId?: boolean;
   mangadexId?: string;
+  latestChapter?: number | null;
+  clearLatestChapter?: boolean;
+  chapterCountSource?: string;
   initialPart?: {
     label: string;
     current: number;
@@ -78,6 +81,8 @@ export function EntryModal({
   const [clearAniListId, setClearAniListId] = useState(false);
   const [clearTmdbId, setClearTmdbId] = useState(false);
   const [clearMangaDexId, setClearMangaDexId] = useState(false);
+  const [latestChapterDraft, setLatestChapterDraft] = useState('');
+  const [chapterCountSource, setChapterCountSource] = useState('');
   const [coverBroken, setCoverBroken] = useState(false);
   const [streamUrl, setStreamUrl] = useState('');
   const [isHome, setIsHome] = useState(false);
@@ -137,6 +142,12 @@ export function EntryModal({
       setBannerUrl(editingEntry.bannerUrl ?? '');
       setCoverSource(editingEntry.coverSource ?? '');
       setBannerSource(editingEntry.bannerSource ?? '');
+      setLatestChapterDraft(
+        editingEntry.latestChapter !== null && editingEntry.latestChapter !== undefined
+          ? String(editingEntry.latestChapter)
+          : ''
+      );
+      setChapterCountSource(editingEntry.chapterCountSource ?? '');
       setStreamUrl(editingEntry.streamUrl ?? '');
       setIsHome(editingEntry.isHome);
       setIsBanner(editingEntry.isBanner);
@@ -160,6 +171,8 @@ export function EntryModal({
       setBannerUrl('');
       setCoverSource('');
       setBannerSource('');
+      setLatestChapterDraft('');
+      setChapterCountSource('');
       setStreamUrl('');
       setIsHome(true);
       setIsBanner(false);
@@ -303,6 +316,14 @@ export function EntryModal({
       clearAniListId,
       clearTmdbId,
       ...(clearMangaDexId ? { mangadexId: '' } : {}),
+      ...(category === 'manga'
+        ? latestChapterDraft.trim() === ''
+          ? { clearLatestChapter: true, latestChapter: null, chapterCountSource: '' }
+          : {
+              latestChapter: Number(latestChapterDraft),
+              chapterCountSource: chapterCountSource || 'manual',
+            }
+        : {}),
       initialPart,
       autoParts: mode === 'add' && autoParts && autoParts.length > 0 ? autoParts : undefined,
     });
@@ -1051,6 +1072,51 @@ export function EntryModal({
               </div>
             )}
           </div>
+
+          {/* Optional Latest Released Chapter (Manga Edit/Add) */}
+          {category === 'manga' && (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <label
+                  htmlFor="entry-latest-chapter"
+                  className="block text-[12.5px] font-semibold"
+                  style={{ color: 'var(--label-2)' }}
+                >
+                  Latest Released Chapter (optional)
+                </label>
+                {chapterCountSource && (
+                  <span
+                    className="rounded-full px-2 py-0.5 text-[10.5px] font-semibold capitalize"
+                    style={{
+                      backgroundColor: 'var(--surface-2)',
+                      color: 'var(--label-2)',
+                      boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                    }}
+                  >
+                    {chapterCountSource}
+                  </span>
+                )}
+              </div>
+              <input
+                id="entry-latest-chapter"
+                type="number"
+                min={0}
+                step="any"
+                value={latestChapterDraft}
+                onChange={(e) => {
+                  setLatestChapterDraft(e.target.value);
+                  setChapterCountSource(e.target.value.trim() ? 'manual' : '');
+                }}
+                placeholder="e.g. 248 (shows Ch. 0 / 248+ for ongoing)"
+                className="tabular-nums h-10 w-full rounded-[11px] px-3 text-[13.5px]"
+                style={{
+                  backgroundColor: 'var(--surface-2)',
+                  color: 'var(--label)',
+                  boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                }}
+              />
+            </div>
+          )}
 
           {/* Optional Stream / Site URL */}
           <div className="space-y-1.5">

@@ -430,9 +430,14 @@ export function formatCardProgress(
     : String(part.current);
 
   if (entry.category === 'manga') {
-    const isCompleted = isEntryInCompletedSection(entry, sections);
-    if (isCompleted && part.total !== null && part.total > 0) {
+    if (part.total !== null && part.total > 0) {
       return `Ch. ${num} / ${part.total}`;
+    }
+    if (entry.latestChapter !== null && entry.latestChapter !== undefined && entry.latestChapter > 0) {
+      const lc = Number.isInteger(entry.latestChapter)
+        ? String(entry.latestChapter)
+        : String(entry.latestChapter);
+      return `Ch. ${num} / ${lc}+`;
     }
     return `Ch. ${num}`;
   }

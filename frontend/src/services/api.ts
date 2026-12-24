@@ -72,6 +72,9 @@ export interface LookupDetail {
   hasBannerImage?: boolean;
   labels: string[];
   parts: LookupDetailPart[];
+  latestChapter?: number | null;
+  mangaupdatesId?: number | null;
+  chapterCountSource?: string;
   artworkFlags?: string[];
   relatedExternalIds?: string[];
   seasonExternalIds?: string[];
@@ -249,6 +252,9 @@ export const apiClient = {
       clearAniListId: boolean;
       clearTmdbId: boolean;
       mangadexId: string;
+      latestChapter: number | null;
+      clearLatestChapter: boolean;
+      chapterCountSource: string;
       fallbackCoverUrl: string;
       streamUrl: string;
     }>
