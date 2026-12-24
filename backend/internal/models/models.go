@@ -136,9 +136,12 @@ type MediaEntry struct {
 	AniListID        *int         `json:"anilistId,omitempty"`
 	MangaDexID       string       `json:"mangadexId,omitempty"`
 	TMDBID           *int         `json:"tmdbId,omitempty"`
-	NextAiringEp     *int         `json:"nextAiringEp,omitempty"`
-	NextAiringAt     *int64       `json:"nextAiringAt,omitempty"`
-	FallbackCoverURL string       `json:"fallbackCoverUrl,omitempty"`
+	NextAiringEp       *int     `json:"nextAiringEp,omitempty"`
+	NextAiringAt       *int64   `json:"nextAiringAt,omitempty"`
+	LatestChapter      *float64 `json:"latestChapter,omitempty"`
+	MangaUpdatesID     *int     `json:"mangaupdatesId,omitempty"`
+	ChapterCountSource string   `json:"chapterCountSource,omitempty"`
+	FallbackCoverURL   string   `json:"fallbackCoverUrl,omitempty"`
 	StreamURL        string       `json:"streamUrl,omitempty"`
 	Parts            []MediaPart  `json:"parts"`
 	RelatedIDs       []string     `json:"relatedIds"`

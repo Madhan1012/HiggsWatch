@@ -157,7 +157,8 @@ func (s *Service) UndoDelete(token string) (models.MediaEntry, error) {
 		return models.MediaEntry{}, err
 	}
 
-	var aniID, tmdbID, nextEp, nextAt sql.NullInt64
+	var aniID, tmdbID, nextEp, nextAt, muID sql.NullInt64
+	var latestCh sql.NullFloat64
 	if entry.AniListID != nil && *entry.AniListID > 0 {
 		aniID = sql.NullInt64{Int64: int64(*entry.AniListID), Valid: true}
 	}
@@ -170,6 +171,12 @@ func (s *Service) UndoDelete(token string) (models.MediaEntry, error) {
 	if entry.NextAiringAt != nil && *entry.NextAiringAt > 0 {
 		nextAt = sql.NullInt64{Int64: *entry.NextAiringAt, Valid: true}
 	}
+	if entry.LatestChapter != nil && *entry.LatestChapter > 0 {
+		latestCh = sql.NullFloat64{Float64: *entry.LatestChapter, Valid: true}
+	}
+	if entry.MangaUpdatesID != nil && *entry.MangaUpdatesID > 0 {
+		muID = sql.NullInt64{Int64: int64(*entry.MangaUpdatesID), Valid: true}
+	}
 
 	if _, err := tx.Exec(`
 		INSERT INTO media (
@@ -179,9 +186,10 @@ func (s *Service) UndoDelete(token string) (models.MediaEntry, error) {
 			artwork_flags, last_scanned_at,
 			position, anilist_id, mangadex_id, tmdb_id,
 			next_airing_ep, next_airing_at,
+			latest_chapter, mangaupdates_id, chapter_count_source,
 			fallback_cover_url, stream_url,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`,
 		entry.ID, entry.Title, string(entry.Category), subID, entry.SectionID,
 		boolToInt(entry.IsHome), boolToInt(entry.IsBanner), boolToInt(entry.IsRewatch), entry.Rating,
@@ -189,6 +197,7 @@ func (s *Service) UndoDelete(token string) (models.MediaEntry, error) {
 		encodeFlags(entry.ArtworkFlags), entry.LastScannedAt,
 		entry.Position, aniID, entry.MangaDexID, tmdbID,
 		nextEp, nextAt,
+		latestCh, muID, entry.ChapterCountSource,
 		entry.FallbackCoverURL, entry.StreamURL,
 		entry.CreatedAt, entry.UpdatedAt,
 	); err != nil {

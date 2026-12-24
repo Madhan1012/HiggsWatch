@@ -181,6 +181,7 @@ func (s *Service) listMedia(q queryer) ([]models.MediaEntry, error) {
 		       m.artwork_flags, m.last_scanned_at,
 		       m.position, m.anilist_id, m.mangadex_id, m.tmdb_id,
 		       m.next_airing_ep, m.next_airing_at,
+		       m.latest_chapter, m.mangaupdates_id, m.chapter_count_source,
 		       m.fallback_cover_url, m.stream_url,
 		       m.created_at, m.updated_at
 		FROM media m
@@ -198,8 +199,8 @@ func (s *Service) listMedia(q queryer) ([]models.MediaEntry, error) {
 		var e models.MediaEntry
 		var cat, rawFlags string
 		var isHome, isBanner, isRewatch int
-		var aniID, tmdbID, nextEp sql.NullInt64
-		var nextAt sql.NullInt64
+		var aniID, tmdbID, nextEp, nextAt, muID sql.NullInt64
+		var latestCh sql.NullFloat64
 		if err := rows.Scan(
 			&e.ID, &e.Title, &cat, &e.Subcategory, &e.SectionID,
 			&isHome, &isBanner, &isRewatch, &e.Rating,
@@ -207,10 +208,19 @@ func (s *Service) listMedia(q queryer) ([]models.MediaEntry, error) {
 			&rawFlags, &e.LastScannedAt,
 			&e.Position, &aniID, &e.MangaDexID, &tmdbID,
 			&nextEp, &nextAt,
+			&latestCh, &muID, &e.ChapterCountSource,
 			&e.FallbackCoverURL, &e.StreamURL,
 			&e.CreatedAt, &e.UpdatedAt,
 		); err != nil {
 			return nil, err
+		}
+		if latestCh.Valid {
+			v := latestCh.Float64
+			e.LatestChapter = &v
+		}
+		if muID.Valid {
+			v := int(muID.Int64)
+			e.MangaUpdatesID = &v
 		}
 		if aniID.Valid {
 			v := int(aniID.Int64)
@@ -325,7 +335,8 @@ func (s *Service) getMediaTx(q queryer, id string) (models.MediaEntry, error) {
 	var e models.MediaEntry
 	var cat, rawFlags string
 	var isHome, isBanner, isRewatch int
-	var aniID, tmdbID, nextEp, nextAt sql.NullInt64
+	var aniID, tmdbID, nextEp, nextAt, muID sql.NullInt64
+	var latestCh sql.NullFloat64
 	err := q.QueryRow(`
 		SELECT m.id, m.title, m.category, sc.name, m.section_id,
 		       m.is_home, m.is_banner, m.is_rewatch, m.rating,
@@ -333,6 +344,7 @@ func (s *Service) getMediaTx(q queryer, id string) (models.MediaEntry, error) {
 		       m.artwork_flags, m.last_scanned_at,
 		       m.position, m.anilist_id, m.mangadex_id, m.tmdb_id,
 		       m.next_airing_ep, m.next_airing_at,
+		       m.latest_chapter, m.mangaupdates_id, m.chapter_count_source,
 		       m.fallback_cover_url, m.stream_url,
 		       m.created_at, m.updated_at
 		FROM media m
@@ -345,6 +357,7 @@ func (s *Service) getMediaTx(q queryer, id string) (models.MediaEntry, error) {
 		&rawFlags, &e.LastScannedAt,
 		&e.Position, &aniID, &e.MangaDexID, &tmdbID,
 		&nextEp, &nextAt,
+		&latestCh, &muID, &e.ChapterCountSource,
 		&e.FallbackCoverURL, &e.StreamURL,
 		&e.CreatedAt, &e.UpdatedAt,
 	)
@@ -353,6 +366,14 @@ func (s *Service) getMediaTx(q queryer, id string) (models.MediaEntry, error) {
 	}
 	if err != nil {
 		return models.MediaEntry{}, err
+	}
+	if latestCh.Valid {
+		v := latestCh.Float64
+		e.LatestChapter = &v
+	}
+	if muID.Valid {
+		v := int(muID.Int64)
+		e.MangaUpdatesID = &v
 	}
 	if aniID.Valid {
 		v := int(aniID.Int64)
@@ -460,9 +481,12 @@ type CreateMediaInput struct {
 	AniListID        *int                `json:"anilistId"`
 	MangaDexID       string              `json:"mangadexId"`
 	TMDBID           *int                `json:"tmdbId"`
-	NextAiringEp     *int                `json:"nextAiringEp"`
-	NextAiringAt     *int64              `json:"nextAiringAt"`
-	FallbackCoverURL string              `json:"fallbackCoverUrl"`
+	NextAiringEp       *int                `json:"nextAiringEp"`
+	NextAiringAt       *int64              `json:"nextAiringAt"`
+	LatestChapter      *float64            `json:"latestChapter"`
+	MangaUpdatesID     *int                `json:"mangaupdatesId"`
+	ChapterCountSource string              `json:"chapterCountSource"`
+	FallbackCoverURL   string              `json:"fallbackCoverUrl"`
 	StreamURL        string              `json:"streamUrl"`
 	Parts            []models.MediaPart  `json:"parts"`
 }
@@ -629,7 +653,8 @@ func (s *Service) CreateMedia(in CreateMediaInput) (models.MediaEntry, error) {
 		}
 	}
 
-	var aniID, tmdbID, nextEp, nextAt sql.NullInt64
+	var aniID, tmdbID, nextEp, nextAt, muID sql.NullInt64
+	var latestCh sql.NullFloat64
 	if in.AniListID != nil && *in.AniListID > 0 {
 		aniID = sql.NullInt64{Int64: int64(*in.AniListID), Valid: true}
 	}
@@ -642,6 +667,12 @@ func (s *Service) CreateMedia(in CreateMediaInput) (models.MediaEntry, error) {
 	if in.NextAiringAt != nil && *in.NextAiringAt > 0 {
 		nextAt = sql.NullInt64{Int64: *in.NextAiringAt, Valid: true}
 	}
+	if in.LatestChapter != nil && *in.LatestChapter > 0 {
+		latestCh = sql.NullFloat64{Float64: *in.LatestChapter, Valid: true}
+	}
+	if in.MangaUpdatesID != nil && *in.MangaUpdatesID > 0 {
+		muID = sql.NullInt64{Int64: int64(*in.MangaUpdatesID), Valid: true}
+	}
 
 	if _, err := tx.Exec(`
 		INSERT INTO media (
@@ -651,9 +682,10 @@ func (s *Service) CreateMedia(in CreateMediaInput) (models.MediaEntry, error) {
 			artwork_flags, last_scanned_at,
 			position, anilist_id, mangadex_id, tmdb_id,
 			next_airing_ep, next_airing_at,
+			latest_chapter, mangaupdates_id, chapter_count_source,
 			fallback_cover_url, stream_url,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`,
 		id, title, string(in.Category), subID, sectionID,
 		boolToInt(in.IsHome), boolToInt(in.IsBanner), boolToInt(isRewatch), rating,
@@ -661,6 +693,7 @@ func (s *Service) CreateMedia(in CreateMediaInput) (models.MediaEntry, error) {
 		encodeFlags(flags), strings.TrimSpace(in.LastScannedAt),
 		position, aniID, strings.TrimSpace(in.MangaDexID), tmdbID,
 		nextEp, nextAt,
+		latestCh, muID, strings.TrimSpace(in.ChapterCountSource),
 		fallbackCoverURL, streamURL, now, now,
 	); err != nil {
 		return models.MediaEntry{}, err
@@ -740,10 +773,15 @@ type UpdateMediaInput struct {
 	MangaDexID       *string              `json:"mangadexId"`
 	TMDBID           *int                 `json:"tmdbId"`
 	ClearTMDBID      bool                 `json:"clearTmdbId"`
-	NextAiringEp     *int                 `json:"nextAiringEp"`
-	NextAiringAt     *int64               `json:"nextAiringAt"`
-	ClearNextAiring  bool                 `json:"clearNextAiring"`
-	FallbackCoverURL *string              `json:"fallbackCoverUrl"`
+	NextAiringEp       *int                 `json:"nextAiringEp"`
+	NextAiringAt       *int64               `json:"nextAiringAt"`
+	ClearNextAiring    bool                 `json:"clearNextAiring"`
+	LatestChapter      *float64             `json:"latestChapter"`
+	ClearLatestChapter bool                 `json:"clearLatestChapter"`
+	MangaUpdatesID     *int                 `json:"mangaupdatesId"`
+	ClearMangaUpdates  bool                 `json:"clearMangaUpdatesId"`
+	ChapterCountSource *string              `json:"chapterCountSource"`
+	FallbackCoverURL   *string              `json:"fallbackCoverUrl"`
 	StreamURL        *string              `json:"streamUrl"`
 }
 
@@ -946,6 +984,35 @@ func (s *Service) UpdateMedia(id string, in UpdateMediaInput) (models.MediaEntry
 		}
 	}
 
+	var latestCh sql.NullFloat64
+	chapterSource := existing.ChapterCountSource
+	if !in.ClearLatestChapter {
+		if in.LatestChapter != nil && *in.LatestChapter > 0 {
+			latestCh = sql.NullFloat64{Float64: *in.LatestChapter, Valid: true}
+			if in.ChapterCountSource != nil {
+				chapterSource = strings.TrimSpace(*in.ChapterCountSource)
+			} else if existing.LatestChapter == nil || *existing.LatestChapter != *in.LatestChapter {
+				chapterSource = "manual"
+			}
+		} else if existing.LatestChapter != nil && *existing.LatestChapter > 0 {
+			latestCh = sql.NullFloat64{Float64: *existing.LatestChapter, Valid: true}
+		}
+	} else {
+		chapterSource = ""
+	}
+	if in.ChapterCountSource != nil && !in.ClearLatestChapter {
+		chapterSource = strings.TrimSpace(*in.ChapterCountSource)
+	}
+
+	var muID sql.NullInt64
+	if !in.ClearMangaUpdates {
+		if in.MangaUpdatesID != nil && *in.MangaUpdatesID > 0 {
+			muID = sql.NullInt64{Int64: int64(*in.MangaUpdatesID), Valid: true}
+		} else if existing.MangaUpdatesID != nil && *existing.MangaUpdatesID > 0 {
+			muID = sql.NullInt64{Int64: int64(*existing.MangaUpdatesID), Valid: true}
+		}
+	}
+
 	now := models.NowISO()
 	if _, err := tx.Exec(`
 		UPDATE media
@@ -955,6 +1022,7 @@ func (s *Service) UpdateMedia(id string, in UpdateMediaInput) (models.MediaEntry
 		    artwork_flags = ?, last_scanned_at = ?,
 		    position = ?, anilist_id = ?, mangadex_id = ?, tmdb_id = ?,
 		    next_airing_ep = ?, next_airing_at = ?,
+		    latest_chapter = ?, mangaupdates_id = ?, chapter_count_source = ?,
 		    fallback_cover_url = ?, stream_url = ?, updated_at = ?
 		WHERE id = ?
 	`,
@@ -964,6 +1032,7 @@ func (s *Service) UpdateMedia(id string, in UpdateMediaInput) (models.MediaEntry
 		encodeFlags(flags), lastScannedAt,
 		position, aniID, mangaDexID, tmdbID,
 		nextEp, nextAt,
+		latestCh, muID, chapterSource,
 		fallbackCoverURL, streamURL, now, id,
 	); err != nil {
 		return models.MediaEntry{}, err
@@ -2110,7 +2179,8 @@ func (s *Service) ImportJSON(payload models.ExportPayload) (models.BootstrapPayl
 			updatedAt = now
 		}
 
-		var aniID, tmdbID, nextEp, nextAt sql.NullInt64
+		var aniID, tmdbID, nextEp, nextAt, muID sql.NullInt64
+		var latestCh sql.NullFloat64
 		if e.AniListID != nil && *e.AniListID > 0 {
 			aniID = sql.NullInt64{Int64: int64(*e.AniListID), Valid: true}
 		}
@@ -2123,6 +2193,12 @@ func (s *Service) ImportJSON(payload models.ExportPayload) (models.BootstrapPayl
 		if e.NextAiringAt != nil && *e.NextAiringAt > 0 {
 			nextAt = sql.NullInt64{Int64: *e.NextAiringAt, Valid: true}
 		}
+		if e.LatestChapter != nil && *e.LatestChapter > 0 {
+			latestCh = sql.NullFloat64{Float64: *e.LatestChapter, Valid: true}
+		}
+		if e.MangaUpdatesID != nil && *e.MangaUpdatesID > 0 {
+			muID = sql.NullInt64{Int64: int64(*e.MangaUpdatesID), Valid: true}
+		}
 
 		if _, err := tx.Exec(`
 			INSERT INTO media (
@@ -2132,9 +2208,10 @@ func (s *Service) ImportJSON(payload models.ExportPayload) (models.BootstrapPayl
 				artwork_flags, last_scanned_at,
 				position, anilist_id, mangadex_id, tmdb_id,
 				next_airing_ep, next_airing_at,
+				latest_chapter, mangaupdates_id, chapter_count_source,
 				fallback_cover_url, stream_url,
 				created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`,
 			id, strings.TrimSpace(e.Title), string(e.Category), subID, secID,
 			boolToInt(e.IsHome), boolToInt(e.IsBanner), boolToInt(e.IsRewatch), rating,
@@ -2145,6 +2222,7 @@ func (s *Service) ImportJSON(payload models.ExportPayload) (models.BootstrapPayl
 			strings.TrimSpace(e.LastScannedAt),
 			e.Position, aniID, strings.TrimSpace(e.MangaDexID), tmdbID,
 			nextEp, nextAt,
+			latestCh, muID, strings.TrimSpace(e.ChapterCountSource),
 			strings.TrimSpace(e.FallbackCoverURL), strings.TrimSpace(e.StreamURL),
 			createdAt, updatedAt,
 		); err != nil {
