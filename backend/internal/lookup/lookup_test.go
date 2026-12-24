@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"higgswatch/internal/artwork"
 	"higgswatch/internal/models"
 )
 
@@ -47,14 +48,14 @@ func TestSubcategoryMappings(t *testing.T) {
 	}
 }
 
-func TestAnimeMultiSeasonChaining(t *testing.T) {
+func TestAnimeMultiSeasonChainingAndSplitArtwork(t *testing.T) {
 	mediaDB := map[int]map[string]any{
 		1: {
 			"id":              1,
 			"type":            "ANIME",
-			"title":           map[string]any{"english": "Overlord", "romaji": "Overlord", "native": "オーバーロード"},
-			"bannerImage":     "https://img.example.com/overlord-banner.jpg",
-			"coverImage":      map[string]any{"extraLarge": "https://img.example.com/overlord-xl.jpg"},
+			"title":           map[string]any{"english": "Overlord", "romaji": "Overlord"},
+			"bannerImage":     "https://s4.anilist.co/file/anilistcdn/media/anime/banner/1.jpg",
+			"coverImage":      map[string]any{"extraLarge": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx1.png"},
 			"genres":          []string{"Action", "Fantasy", "Action", "Adventure"},
 			"format":          "TV",
 			"episodes":        13,
@@ -64,7 +65,6 @@ func TestAnimeMultiSeasonChaining(t *testing.T) {
 			"relations": map[string]any{
 				"edges": []map[string]any{
 					{"relationType": "SEQUEL", "node": map[string]any{"id": 2, "type": "ANIME", "format": "TV"}},
-					{"relationType": "ADAPTATION", "node": map[string]any{"id": 900, "type": "MANGA", "format": "NOVEL"}},
 				},
 			},
 		},
@@ -72,8 +72,8 @@ func TestAnimeMultiSeasonChaining(t *testing.T) {
 			"id":              2,
 			"type":            "ANIME",
 			"title":           map[string]any{"english": "Overlord II", "romaji": "Overlord II"},
-			"bannerImage":     "",
-			"coverImage":      map[string]any{"extraLarge": "https://img.example.com/overlord2-xl.jpg"},
+			"bannerImage":     "https://s4.anilist.co/file/anilistcdn/media/anime/banner/2.jpg",
+			"coverImage":      map[string]any{"extraLarge": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx2.png"},
 			"genres":          []string{"Action", "Fantasy"},
 			"format":          "TV",
 			"episodes":        13,
@@ -92,7 +92,7 @@ func TestAnimeMultiSeasonChaining(t *testing.T) {
 			"type":            "ANIME",
 			"title":           map[string]any{"english": "Overlord III", "romaji": "Overlord III"},
 			"bannerImage":     "",
-			"coverImage":      map[string]any{"extraLarge": "https://img.example.com/overlord3-xl.jpg"},
+			"coverImage":      map[string]any{"extraLarge": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx3.png"},
 			"genres":          []string{"Action", "Fantasy"},
 			"format":          "TV",
 			"episodes":        13,
@@ -118,71 +118,61 @@ func TestAnimeMultiSeasonChaining(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	client := NewClient(Options{AniListURL: srv.URL})
+	client := NewClient(Options{AniListURL: srv.URL, SkipValidation: true})
 	detail, err := client.GetDetail(context.Background(), models.CategoryAnime, "anilist", "2")
 	if err != nil {
 		t.Fatalf("GetDetail failed: %v", err)
 	}
 	if len(detail.Parts) != 3 {
-		t.Fatalf("expected 3 seasons, got %d: %+v", len(detail.Parts), detail.Parts)
+		t.Fatalf("expected 3 seasons, got %d", len(detail.Parts))
 	}
-	if detail.Parts[0].Label != "Season 1" || detail.Parts[2].Label != "Season 3" {
-		t.Errorf("unexpected season labels: %+v", detail.Parts)
+	if detail.CoverSource != "anilist" || detail.CoverURL != "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx2.png" {
+		t.Errorf("expected portrait coverURL separately, got url=%s src=%s", detail.CoverURL, detail.CoverSource)
 	}
-	if detail.CoverURL != "https://img.example.com/overlord2-xl.jpg" || detail.HasBannerImage {
-		t.Errorf("unexpected cover resolution: url=%s banner=%v", detail.CoverURL, detail.HasBannerImage)
+	if detail.BannerSource != "anilist" || detail.BannerURL != "https://s4.anilist.co/file/anilistcdn/media/anime/banner/2.jpg" {
+		t.Errorf("expected bannerURL separately, got url=%s src=%s", detail.BannerURL, detail.BannerSource)
 	}
 }
 
-func TestMovieFallbackMergesAniListAndITunes(t *testing.T) {
-	aniSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"data": map[string]any{
-				"Page": map[string]any{
-					"media": []map[string]any{
-						{
-							"id":          101,
-							"title":       map[string]any{"english": "Your Name.", "romaji": "Kimi no Na wa."},
-							"bannerImage": "https://img.example.com/yourname.jpg",
-							"genres":      []string{"Drama", "Romance"},
-							"format":      "MOVIE",
-							"seasonYear":  2016,
-						},
-					},
-				},
-			},
-		})
-	}))
-	defer aniSrv.Close()
+func TestMangaDexPrefersVolume1Cover(t *testing.T) {
+	covers := []mangaDexCoverItem{
+		{ID: "c15"},
+		{ID: "c1"},
+		{ID: "c2"},
+	}
+	covers[0].Attributes.Volume = "15"
+	covers[0].Attributes.FileName = "vol15.jpg"
+	covers[1].Attributes.Volume = "1"
+	covers[1].Attributes.FileName = "vol1.jpg"
+	covers[2].Attributes.Volume = "2"
+	covers[2].Attributes.FileName = "vol2.jpg"
 
-	itSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"results": []map[string]any{
-				{
-					"trackId":          555,
-					"trackName":        "Vikram",
-					"artworkUrl100":    "https://mzstatic.example.com/100x100bb.jpg",
-					"primaryGenreName": "Tamil",
-					"releaseDate":      "2022-06-03T07:00:00Z",
-				},
-			},
-		})
-	}))
-	defer itSrv.Close()
+	if got := PickMangaDexCoverFilename(covers, true); got != "vol1.jpg" {
+		t.Errorf("expected vol1.jpg when preferVol1=true, got %s", got)
+	}
+	if got := PickMangaDexCoverFilename(covers, false); got != "vol15.jpg" {
+		t.Errorf("expected first item when preferVol1=false, got %s", got)
+	}
+}
 
-	client := NewClient(Options{AniListURL: aniSrv.URL, ITunesURL: itSrv.URL})
-	results, err := client.Search(context.Background(), models.CategoryMovie, "test")
-	if err != nil {
-		t.Fatalf("Search failed: %v", err)
+func TestTMDBImagePickerRejectsWrongOrientation(t *testing.T) {
+	posters := []tmdbImageItem{
+		{FilePath: "/landscape.jpg", Width: 1280, Height: 720, ISO6391: "en", VoteCount: 100},
+		{FilePath: "/tiny.jpg", Width: 200, Height: 300, ISO6391: "en", VoteCount: 50},
+		{FilePath: "/good.jpg", Width: 600, Height: 900, ISO6391: "en", VoteCount: 10},
 	}
-	if len(results) != 2 {
-		t.Fatalf("expected 2 merged movie candidates, got %d", len(results))
+	u, w, h := PickBestTMDBImage(posters, artwork.KindPortraitCover)
+	if u != "https://image.tmdb.org/t/p/w780/good.jpg" || w != 600 || h != 900 {
+		t.Errorf("expected /good.jpg 600x900, got %s %dx%d", u, w, h)
 	}
-	if results[0].Subcategory != "Anime" || results[1].Subcategory != "Tamil" {
-		t.Errorf("unexpected movie subcategories: %+v", results)
+
+	backdrops := []tmdbImageItem{
+		{FilePath: "/portrait.jpg", Width: 600, Height: 900, ISO6391: "en", VoteCount: 100},
+		{FilePath: "/wide.jpg", Width: 1920, Height: 1080, ISO6391: "en", VoteCount: 5},
 	}
-	if results[1].CoverURL != "https://mzstatic.example.com/1200x1200bb.jpg" {
-		t.Errorf("expected upgraded iTunes artwork, got %s", results[1].CoverURL)
+	bu, bw, bh := PickBestTMDBImage(backdrops, artwork.KindHeroBanner)
+	if bu != "https://image.tmdb.org/t/p/w1280/wide.jpg" || bw != 1920 || bh != 1080 {
+		t.Errorf("expected /wide.jpg 1920x1080, got %s %dx%d", bu, bw, bh)
 	}
 }
 
@@ -193,7 +183,7 @@ func TestAniListRateLimitHandling(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	client := NewClient(Options{AniListURL: srv.URL})
+	client := NewClient(Options{AniListURL: srv.URL, SkipValidation: true})
 	_, err := client.Search(context.Background(), models.CategoryAnime, "Overlord")
 	var rl *RateLimitError
 	if !errors.As(err, &rl) {

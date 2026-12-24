@@ -9,21 +9,24 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"higgswatch/internal/artwork"
 	"higgswatch/internal/models"
 )
 
 const (
-	defaultAniListURL = "https://graphql.anilist.co"
-	defaultITunesURL  = "https://itunes.apple.com/search"
-	defaultTMDBURL    = "https://api.themoviedb.org/3"
-	maxBodyBytes      = 1 << 20 // 1 MiB response cap
-	maxCandidates     = 6
-	maxLabels         = 6
-	maxChainHops      = 10
+	defaultAniListURL  = "https://graphql.anilist.co"
+	defaultMangaDexURL = "https://api.mangadex.org"
+	defaultTMDBURL     = "https://api.themoviedb.org/3"
+	defaultFanartURL   = "https://webservice.fanart.tv/v3.2"
+	maxBodyBytes       = 1 << 20 // 1 MiB response cap
+	maxCandidates      = 6
+	maxLabels          = 6
+	maxChainHops       = 10
 )
 
 // RateLimitError signals an upstream HTTP 429 response.
@@ -56,7 +59,7 @@ func (e *NotFoundError) Error() string {
 
 // Candidate is a compact search result returned by GET /api/v1/lookup.
 type Candidate struct {
-	Provider        string              `json:"provider"` // anilist | tmdb | itunes
+	Provider        string              `json:"provider"` // anilist | mangadex | tmdb | fanart
 	ID              string              `json:"id"`
 	Category        models.MainCategory `json:"category"`
 	Title           string              `json:"title"`
@@ -66,6 +69,9 @@ type Candidate struct {
 	CountryOfOrigin string              `json:"countryOfOrigin,omitempty"`
 	Subcategory     string              `json:"subcategory"`
 	CoverURL        string              `json:"coverUrl,omitempty"`
+	CoverSource     string              `json:"coverSource,omitempty"`
+	BannerURL       string              `json:"bannerUrl,omitempty"`
+	BannerSource    string              `json:"bannerSource,omitempty"`
 	HasBannerImage  bool                `json:"hasBannerImage,omitempty"`
 	Episodes        *int                `json:"episodes,omitempty"`
 	Chapters        *int                `json:"chapters,omitempty"`
@@ -93,29 +99,47 @@ type Detail struct {
 	CountryOfOrigin    string              `json:"countryOfOrigin,omitempty"`
 	Subcategory        string              `json:"subcategory"`
 	CoverURL           string              `json:"coverUrl,omitempty"`
+	CoverSource        string              `json:"coverSource,omitempty"`
+	BannerURL          string              `json:"bannerUrl,omitempty"`
+	BannerSource       string              `json:"bannerSource,omitempty"`
 	HasBannerImage     bool                `json:"hasBannerImage,omitempty"`
 	Labels             []string            `json:"labels"`
 	Parts              []DetailPart        `json:"parts"`
+	ArtworkFlags       []string            `json:"artworkFlags,omitempty"`
 	RelatedExternalIDs []string            `json:"relatedExternalIds,omitempty"`
 	SeasonExternalIDs  []string            `json:"seasonExternalIds,omitempty"`
 }
 
-// Client queries AniList, iTunes, and optionally TMDB with a shared low-RAM http.Client.
-type Client struct {
-	http       *http.Client
-	aniListURL string
-	iTunesURL  string
-	tmdbURL    string
-	tmdbToken  string
+// QueryOptions lets callers pass per-request priority & MangaDex Vol-1 preferences.
+type QueryOptions struct {
+	Priority   []string
+	PreferVol1 bool
 }
 
-// Options allows overriding provider URLs (used in tests) and setting optional TMDB token.
+// Client queries only approved official artwork providers with a shared low-RAM http.Client.
+type Client struct {
+	http        *http.Client
+	validator   *artwork.Validator
+	aniListURL  string
+	mangaDexURL string
+	tmdbURL     string
+	tmdbToken   string
+	fanartURL   string
+	fanartKey   string
+}
+
+// Options allows overriding provider URLs (used in tests) and setting optional API keys.
 type Options struct {
-	AniListURL string
-	ITunesURL  string
-	TMDBURL    string
-	TMDBToken  string
-	HTTPClient *http.Client
+	AniListURL     string
+	MangaDexURL    string
+	TMDBURL        string
+	TMDBToken      string
+	FanartURL      string
+	FanartKey      string
+	HTTPClient     *http.Client
+	Validator      *artwork.Validator
+	AllowTestHosts map[string]bool
+	SkipValidation bool
 }
 
 // NewClient constructs a lookup Client reusing a single http.Client.
@@ -126,24 +150,59 @@ func NewClient(opts Options) *Client {
 			Timeout: 10 * time.Second,
 		}
 	}
+	v := opts.Validator
+	if v == nil {
+		v = &artwork.Validator{
+			Client:         hc,
+			AllowTestHosts: opts.AllowTestHosts,
+			SkipRemote:     opts.SkipValidation,
+		}
+	}
 	aniURL := strings.TrimSpace(opts.AniListURL)
 	if aniURL == "" {
 		aniURL = defaultAniListURL
 	}
-	itURL := strings.TrimSpace(opts.ITunesURL)
-	if itURL == "" {
-		itURL = defaultITunesURL
+	mdURL := strings.TrimRight(strings.TrimSpace(opts.MangaDexURL), "/")
+	if mdURL == "" {
+		mdURL = defaultMangaDexURL
 	}
 	tmdbURL := strings.TrimRight(strings.TrimSpace(opts.TMDBURL), "/")
 	if tmdbURL == "" {
 		tmdbURL = defaultTMDBURL
 	}
+	faURL := strings.TrimRight(strings.TrimSpace(opts.FanartURL), "/")
+	if faURL == "" {
+		faURL = defaultFanartURL
+	}
 	return &Client{
-		http:       hc,
-		aniListURL: aniURL,
-		iTunesURL:  itURL,
-		tmdbURL:    tmdbURL,
-		tmdbToken:  strings.TrimSpace(opts.TMDBToken),
+		http:        hc,
+		validator:   v,
+		aniListURL:  aniURL,
+		mangaDexURL: mdURL,
+		tmdbURL:     tmdbURL,
+		tmdbToken:   strings.TrimSpace(opts.TMDBToken),
+		fanartURL:   faURL,
+		fanartKey:   strings.TrimSpace(opts.FanartKey),
+	}
+}
+
+// HasTMDBKey reports whether HIGGSWATCH_TMDB_TOKEN is configured.
+func (c *Client) HasTMDBKey() bool { return c.tmdbToken != "" }
+
+// HasFanartKey reports whether HIGGSWATCH_FANART_KEY is configured.
+func (c *Client) HasFanartKey() bool { return c.fanartKey != "" }
+
+// DefaultPriorityFor returns default approved provider order per category.
+func DefaultPriorityFor(cat models.MainCategory) []string {
+	switch cat {
+	case models.CategoryAnime:
+		return []string{"anilist", "tmdb"}
+	case models.CategoryManga:
+		return []string{"anilist", "mangadex"}
+	case models.CategoryMovie:
+		return []string{"tmdb", "fanart"}
+	default:
+		return []string{"anilist"}
 	}
 }
 
@@ -208,33 +267,6 @@ func collectAltTitles(eng, romaji, native string) []string {
 	return out
 }
 
-func pickCover(banner, extraLarge, large string) (url string, hasBanner bool) {
-	if b := strings.TrimSpace(banner); b != "" {
-		return b, true
-	}
-	if x := strings.TrimSpace(extraLarge); x != "" {
-		return x, false
-	}
-	if l := strings.TrimSpace(large); l != "" {
-		return l, false
-	}
-	return "", false
-}
-
-// pickMangaCover prefers vertical portrait cover art (extraLarge -> large) for 2:3 Manga posters.
-func pickMangaCover(extraLarge, large, banner string) (url string, hasBanner bool) {
-	if x := strings.TrimSpace(extraLarge); x != "" {
-		return x, strings.TrimSpace(banner) != ""
-	}
-	if l := strings.TrimSpace(large); l != "" {
-		return l, strings.TrimSpace(banner) != ""
-	}
-	if b := strings.TrimSpace(banner); b != "" {
-		return b, true
-	}
-	return "", false
-}
-
 // MapAnimeSubcategory maps AniList format + duration to HiggsWatch anime subcategory names.
 func MapAnimeSubcategory(format string, duration *int) string {
 	switch strings.ToUpper(strings.TrimSpace(format)) {
@@ -266,8 +298,44 @@ func MapMangaSubcategory(format, country string) string {
 	}
 }
 
-// Search returns up to 6 ranked candidate matches for the given category and query.
+func (c *Client) validateCover(ctx context.Context, rawURL, fallbackSource string, w, h int) (url string, source string) {
+	if strings.TrimSpace(rawURL) == "" {
+		return "", ""
+	}
+	if _, _, err := c.validator.ValidateCandidate(ctx, rawURL, artwork.KindPortraitCover, w, h); err != nil {
+		return "", ""
+	}
+	src := artwork.SourceForURL(rawURL)
+	if src == "" {
+		src = fallbackSource
+	}
+	return rawURL, src
+}
+
+func (c *Client) validateBanner(ctx context.Context, rawURL, fallbackSource string, w, h int) (url string, source string) {
+	if strings.TrimSpace(rawURL) == "" {
+		return "", ""
+	}
+	if _, _, err := c.validator.ValidateCandidate(ctx, rawURL, artwork.KindHeroBanner, w, h); err != nil {
+		return "", ""
+	}
+	src := artwork.SourceForURL(rawURL)
+	if src == "" {
+		src = fallbackSource
+	}
+	return rawURL, src
+}
+
+// Search returns up to 6 ranked candidate matches using approved providers only.
 func (c *Client) Search(ctx context.Context, category models.MainCategory, query string) ([]Candidate, error) {
+	return c.SearchWithOptions(ctx, category, query, QueryOptions{
+		Priority:   DefaultPriorityFor(category),
+		PreferVol1: true,
+	})
+}
+
+// SearchWithOptions searches using the configured per-category provider priority.
+func (c *Client) SearchWithOptions(ctx context.Context, category models.MainCategory, query string, opts QueryOptions) ([]Candidate, error) {
 	q := strings.TrimSpace(query)
 	if !models.ValidCategories[category] {
 		return nil, &BadRequestError{Msg: fmt.Sprintf("invalid category %q", category)}
@@ -276,23 +344,86 @@ func (c *Client) Search(ctx context.Context, category models.MainCategory, query
 		return nil, &BadRequestError{Msg: "query parameter q is required"}
 	}
 
-	switch category {
-	case models.CategoryAnime:
-		return c.searchAniList(ctx, "ANIME", "", q, models.CategoryAnime)
-	case models.CategoryManga:
-		return c.searchAniList(ctx, "MANGA", "", q, models.CategoryManga)
-	case models.CategoryMovie:
-		if c.tmdbToken != "" {
-			return c.searchTMDBMovies(ctx, q)
-		}
-		return c.searchMoviesFallback(ctx, q)
-	default:
-		return nil, &BadRequestError{Msg: fmt.Sprintf("unsupported category %q", category)}
+	priority := opts.Priority
+	if len(priority) == 0 {
+		priority = DefaultPriorityFor(category)
 	}
+
+	merged := make([]Candidate, 0, maxCandidates)
+	seen := map[string]bool{}
+	var lastErr error
+
+	for _, rawProv := range priority {
+		prov := strings.ToLower(strings.TrimSpace(rawProv))
+		var list []Candidate
+		var err error
+
+		switch {
+		case category == models.CategoryAnime && prov == "anilist":
+			list, err = c.searchAniList(ctx, "ANIME", "", q, models.CategoryAnime)
+		case category == models.CategoryAnime && prov == "tmdb" && c.tmdbToken != "":
+			list, err = c.searchTMDBTV(ctx, q)
+		case category == models.CategoryManga && prov == "anilist":
+			list, err = c.searchAniList(ctx, "MANGA", "", q, models.CategoryManga)
+		case category == models.CategoryManga && prov == "mangadex":
+			list, err = c.searchMangaDex(ctx, q, opts.PreferVol1)
+		case category == models.CategoryMovie && prov == "tmdb" && c.tmdbToken != "":
+			list, err = c.searchTMDBMovies(ctx, q)
+		case category == models.CategoryMovie && prov == "anilist":
+			list, err = c.searchAniList(ctx, "ANIME", "MOVIE", q, models.CategoryMovie)
+		default:
+			continue
+		}
+
+		if err != nil {
+			var rl *RateLimitError
+			if errors.As(err, &rl) && len(merged) == 0 {
+				return nil, err
+			}
+			lastErr = err
+			continue
+		}
+		for _, item := range list {
+			k := item.Provider + ":" + item.ID
+			if seen[k] {
+				continue
+			}
+			seen[k] = true
+			merged = append(merged, item)
+			if len(merged) >= maxCandidates {
+				return merged, nil
+			}
+		}
+	}
+
+	// If movies requested and TMDb token not configured, allow AniList anime movies (zero-key approved host).
+	if category == models.CategoryMovie && len(merged) == 0 && c.tmdbToken == "" {
+		list, err := c.searchAniList(ctx, "ANIME", "MOVIE", q, models.CategoryMovie)
+		if err == nil {
+			for _, item := range list {
+				merged = append(merged, item)
+				if len(merged) >= maxCandidates {
+					break
+				}
+			}
+		} else {
+			lastErr = err
+		}
+	}
+
+	if len(merged) == 0 && lastErr != nil {
+		return nil, lastErr
+	}
+	return merged, nil
 }
 
-// GetDetail fetches full enriched metadata including multi-season resolution for anime.
+// GetDetail fetches full enriched metadata including split portrait coverUrl and landscape bannerUrl.
 func (c *Client) GetDetail(ctx context.Context, category models.MainCategory, provider, externalID string) (Detail, error) {
+	return c.GetDetailWithOptions(ctx, category, provider, externalID, QueryOptions{PreferVol1: true})
+}
+
+// GetDetailWithOptions fetches full enriched metadata with optional MangaDex Vol-1 preference.
+func (c *Client) GetDetailWithOptions(ctx context.Context, category models.MainCategory, provider, externalID string, opts QueryOptions) (Detail, error) {
 	if !models.ValidCategories[category] {
 		return Detail{}, &BadRequestError{Msg: fmt.Sprintf("invalid category %q", category)}
 	}
@@ -309,11 +440,14 @@ func (c *Client) GetDetail(ctx context.Context, category models.MainCategory, pr
 			return Detail{}, &BadRequestError{Msg: fmt.Sprintf("invalid anilist id %q", id)}
 		}
 		return c.getAniListDetail(ctx, category, numID)
-	case "itunes":
-		return c.getITunesMovieDetail(ctx, id)
+	case "mangadex":
+		return c.getMangaDexDetail(ctx, id, opts.PreferVol1)
 	case "tmdb":
 		if c.tmdbToken == "" {
 			return Detail{}, &BadRequestError{Msg: "TMDB token not configured"}
+		}
+		if category == models.CategoryAnime {
+			return c.getTMDBTVDetail(ctx, id)
 		}
 		return c.getTMDBMovieDetail(ctx, id)
 	default:
@@ -322,7 +456,7 @@ func (c *Client) GetDetail(ctx context.Context, category models.MainCategory, pr
 }
 
 // ============================================================
-// AniList GraphQL
+// AniList GraphQL (s4.anilist.co)
 // ============================================================
 
 type aniListTitle struct {
@@ -408,7 +542,7 @@ func (c *Client) postAniList(ctx context.Context, query string, variables map[st
 	return nil
 }
 
-const aniListSearchAnimeQuery = `
+const aniListSearchQuery = `
 query ($search: String, $type: MediaType, $format: MediaFormat, $perPage: Int) {
   Page(perPage: $perPage) {
     media(search: $search, type: $type, format: $format, sort: SEARCH_MATCH) {
@@ -430,6 +564,13 @@ query ($search: String, $type: MediaType, $format: MediaFormat, $perPage: Int) {
   }
 }`
 
+func pickAniListPortraitCandidate(extraLarge, large string) string {
+	if x := strings.TrimSpace(extraLarge); x != "" {
+		return x
+	}
+	return strings.TrimSpace(large)
+}
+
 func (c *Client) searchAniList(ctx context.Context, mediaType, format, q string, targetCat models.MainCategory) ([]Candidate, error) {
 	vars := map[string]any{
 		"search":  q,
@@ -447,19 +588,30 @@ func (c *Client) searchAniList(ctx context.Context, mediaType, format, q string,
 			} `json:"Page"`
 		} `json:"data"`
 	}
-	if err := c.postAniList(ctx, aniListSearchAnimeQuery, vars, &raw); err != nil {
+	if err := c.postAniList(ctx, aniListSearchQuery, vars, &raw); err != nil {
 		return nil, err
 	}
 
 	out := make([]Candidate, 0, len(raw.Data.Page.Media))
 	for _, m := range raw.Data.Page.Media {
-		var cover string
-		var hasBanner bool
-		if targetCat == models.CategoryManga {
-			cover, hasBanner = pickMangaCover(m.CoverImage.ExtraLarge, m.CoverImage.Large, m.BannerImage)
-		} else {
-			cover, hasBanner = pickCover(m.BannerImage, m.CoverImage.ExtraLarge, m.CoverImage.Large)
+		cover := pickAniListPortraitCandidate(m.CoverImage.ExtraLarge, m.CoverImage.Large)
+		banner := strings.TrimSpace(m.BannerImage)
+		// Validate URLs only (fast search path; full geometry probe happens in GetDetail).
+		if _, err := artwork.ValidateURL(cover, c.validator.AllowTestHosts); err != nil {
+			cover = ""
 		}
+		if _, err := artwork.ValidateURL(banner, c.validator.AllowTestHosts); err != nil {
+			banner = ""
+		}
+		coverSrc := ""
+		if cover != "" {
+			coverSrc = "anilist"
+		}
+		bannerSrc := ""
+		if banner != "" {
+			bannerSrc = "anilist"
+		}
+
 		year := 0
 		if m.SeasonYear != nil && *m.SeasonYear > 0 {
 			year = *m.SeasonYear
@@ -486,7 +638,10 @@ func (c *Client) searchAniList(ctx context.Context, mediaType, format, q string,
 			CountryOfOrigin: m.CountryOfOrigin,
 			Subcategory:     sub,
 			CoverURL:        cover,
-			HasBannerImage:  hasBanner,
+			CoverSource:     coverSrc,
+			BannerURL:       banner,
+			BannerSource:    bannerSrc,
+			HasBannerImage:  banner != "",
 			Episodes:        m.Episodes,
 			Chapters:        m.Chapters,
 			Labels:          cleanLabels(m.Genres),
@@ -582,7 +737,6 @@ func (c *Client) resolveAnimeSeasons(ctx context.Context, start *aniListMedia) (
 		return []DetailPart{{Label: label, Current: 0, Total: start.Episodes, Order: 0}}, []string{strconv.Itoa(start.ID)}, nil
 	}
 
-	// Walk PREQUEL backwards to find root season.
 	visited := map[int]bool{start.ID: true}
 	cur := start
 	for hops := 0; hops < maxChainHops; hops++ {
@@ -605,17 +759,11 @@ func (c *Client) resolveAnimeSeasons(ctx context.Context, start *aniListMedia) (
 		visited[prevID] = true
 		prevMedia, err := c.fetchAniListMedia(ctx, prevID)
 		if err != nil {
-			// If rate limited during chain walk, stop cleanly rather than failing whole lookup.
-			var rl *RateLimitError
-			if errors.As(err, &rl) {
-				break
-			}
 			break
 		}
 		cur = prevMedia
 	}
 
-	// Walk SEQUEL forward collecting seasons in chronological order.
 	chain := []*aniListMedia{cur}
 	seenFwd := map[int]bool{cur.ID: true}
 	for hops := 0; hops < maxChainHops; hops++ {
@@ -669,13 +817,13 @@ func (c *Client) getAniListDetail(ctx context.Context, category models.MainCateg
 	if err != nil {
 		return Detail{}, err
 	}
-	var cover string
-	var hasBanner bool
-	if category == models.CategoryManga {
-		cover, hasBanner = pickMangaCover(m.CoverImage.ExtraLarge, m.CoverImage.Large, m.BannerImage)
-	} else {
-		cover, hasBanner = pickCover(m.BannerImage, m.CoverImage.ExtraLarge, m.CoverImage.Large)
+
+	coverURL, coverSrc := c.validateCover(ctx, pickAniListPortraitCandidate(m.CoverImage.ExtraLarge, m.CoverImage.Large), "anilist", 0, 0)
+	if coverURL == "" && m.CoverImage.Large != "" && m.CoverImage.Large != m.CoverImage.ExtraLarge {
+		coverURL, coverSrc = c.validateCover(ctx, m.CoverImage.Large, "anilist", 0, 0)
 	}
+	bannerURL, bannerSrc := c.validateBanner(ctx, m.BannerImage, "anilist", 0, 0)
+
 	year := 0
 	if m.SeasonYear != nil && *m.SeasonYear > 0 {
 		year = *m.SeasonYear
@@ -692,10 +840,14 @@ func (c *Client) getAniListDetail(ctx context.Context, category models.MainCateg
 		Year:               year,
 		Format:             m.Format,
 		CountryOfOrigin:    m.CountryOfOrigin,
-		CoverURL:           cover,
-		HasBannerImage:     hasBanner,
+		CoverURL:           coverURL,
+		CoverSource:        coverSrc,
+		BannerURL:          bannerURL,
+		BannerSource:       bannerSrc,
+		HasBannerImage:     bannerURL != "",
 		Labels:             cleanLabels(m.Genres),
 		Parts:              []DetailPart{},
+		ArtworkFlags:       models.ComputeArtworkFlags(coverURL, bannerURL),
 		RelatedExternalIDs: collectRelatedIDs(m),
 	}
 
@@ -720,63 +872,325 @@ func (c *Client) getAniListDetail(ctx context.Context, category models.MainCateg
 }
 
 // ============================================================
-// Movies: iTunes Search API (Zero-Key) & TMDB (Optional Token)
+// MangaDex (uploads.mangadex.org/covers ONLY — never @home chapter pages)
 // ============================================================
 
-func upgradeITunesArtwork(raw string) string {
-	s := strings.TrimSpace(raw)
-	if s == "" {
+type mangaDexCoverItem struct {
+	ID         string `json:"id"`
+	Attributes struct {
+		Volume   string `json:"volume"`
+		FileName string `json:"fileName"`
+	} `json:"attributes"`
+}
+
+func PickMangaDexCoverFilename(covers []mangaDexCoverItem, preferVol1 bool) string {
+	if len(covers) == 0 {
 		return ""
 	}
-	s = strings.Replace(s, "100x100bb", "1200x1200bb", 1)
-	s = strings.Replace(s, "60x60bb", "1200x1200bb", 1)
-	return s
-}
-
-func (c *Client) searchMoviesFallback(ctx context.Context, q string) ([]Candidate, error) {
-	// Query both AniList (anime movies) and iTunes Search API (English/Tamil/general).
-	aniResults, aniErr := c.searchAniList(ctx, "ANIME", "MOVIE", q, models.CategoryMovie)
-	itResults, itErr := c.searchITunesMovies(ctx, q)
-
-	if aniErr != nil && itErr != nil {
-		return nil, aniErr
-	}
-
-	merged := make([]Candidate, 0, maxCandidates)
-	// Interleave or take top results from both so anime and live-action both appear.
-	maxLen := len(aniResults)
-	if len(itResults) > maxLen {
-		maxLen = len(itResults)
-	}
-	for i := 0; i < maxLen && len(merged) < maxCandidates; i++ {
-		if i < len(aniResults) {
-			merged = append(merged, aniResults[i])
+	if !preferVol1 {
+		for _, cv := range covers {
+			if strings.TrimSpace(cv.Attributes.FileName) != "" {
+				return strings.TrimSpace(cv.Attributes.FileName)
+			}
 		}
-		if i < len(itResults) && len(merged) < maxCandidates {
-			merged = append(merged, itResults[i])
+		return ""
+	}
+
+	type parsedVol struct {
+		vol      float64
+		hasNum   bool
+		fileName string
+	}
+	list := make([]parsedVol, 0, len(covers))
+	for _, cv := range covers {
+		fn := strings.TrimSpace(cv.Attributes.FileName)
+		if fn == "" {
+			continue
+		}
+		vStr := strings.TrimSpace(cv.Attributes.Volume)
+		vNum, err := strconv.ParseFloat(vStr, 64)
+		list = append(list, parsedVol{
+			vol:      vNum,
+			hasNum:   err == nil && vNum > 0,
+			fileName: fn,
+		})
+	}
+	if len(list) == 0 {
+		return ""
+	}
+	// Exact Volume 1 wins first.
+	for _, pv := range list {
+		if pv.hasNum && pv.vol == 1 {
+			return pv.fileName
 		}
 	}
-	return merged, nil
+	// Otherwise lowest positive numbered volume.
+	sort.SliceStable(list, func(i, j int) bool {
+		if list[i].hasNum != list[j].hasNum {
+			return list[i].hasNum
+		}
+		if list[i].hasNum && list[j].hasNum {
+			return list[i].vol < list[j].vol
+		}
+		return false
+	})
+	return list[0].fileName
 }
 
-type iTunesResult struct {
-	TrackID          int    `json:"trackId"`
-	TrackName        string `json:"trackName"`
-	ArtworkURL100    string `json:"artworkUrl100"`
-	PrimaryGenreName string `json:"primaryGenreName"`
-	ReleaseDate      string `json:"releaseDate"`
-	Country          string `json:"country"`
+func (c *Client) getJSON(ctx context.Context, rawURL, bearer string, dst any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "HiggsWatch/1.0")
+	if bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return &RateLimitError{Provider: "upstream", RetryAfter: parseRetryAfter(resp.Header.Get("Retry-After"))}
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		return &NotFoundError{Msg: "not found"}
+	}
+	data, err := readBodyLimited(resp)
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	return json.Unmarshal(data, dst)
 }
 
-func inferITunesMovieSubcategory(genre, title string) string {
-	g := strings.ToLower(genre)
-	if strings.Contains(g, "anime") {
-		return "Anime"
+func (c *Client) fetchMangaDexCoverURL(ctx context.Context, mangaID string, preferVol1 bool) (string, error) {
+	u := fmt.Sprintf("%s/cover?manga[]=%s&order[volume]=asc&limit=25", c.mangaDexURL, url.QueryEscape(mangaID))
+	var parsed struct {
+		Data []mangaDexCoverItem `json:"data"`
 	}
-	if strings.Contains(g, "tamil") || strings.Contains(strings.ToLower(title), "tamil") {
-		return "Tamil"
+	if err := c.getJSON(ctx, u, "", &parsed); err != nil {
+		return "", err
 	}
-	return "English"
+	fn := PickMangaDexCoverFilename(parsed.Data, preferVol1)
+	if fn == "" {
+		return "", nil
+	}
+	return fmt.Sprintf("https://uploads.mangadex.org/covers/%s/%s.512.jpg", mangaID, fn), nil
+}
+
+func pickMangaDexTitle(titles map[string]string) string {
+	for _, k := range []string{"en", "ja-ro", "ko-ro", "zh-ro"} {
+		if v := strings.TrimSpace(titles[k]); v != "" {
+			return v
+		}
+	}
+	for _, v := range titles {
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+func mapMangaDexCountry(origLang string) string {
+	switch strings.ToLower(strings.TrimSpace(origLang)) {
+	case "ko":
+		return "KR"
+	case "zh", "zh-hk":
+		return "CN"
+	case "ja":
+		return "JP"
+	default:
+		return strings.ToUpper(origLang)
+	}
+}
+
+func (c *Client) searchMangaDex(ctx context.Context, q string, preferVol1 bool) ([]Candidate, error) {
+	u := fmt.Sprintf("%s/manga?title=%s&limit=%d&includes[]=cover_art", c.mangaDexURL, url.QueryEscape(q), maxCandidates)
+	var parsed struct {
+		Data []struct {
+			ID         string `json:"id"`
+			Attributes struct {
+				Title            map[string]string `json:"title"`
+				OriginalLanguage string            `json:"originalLanguage"`
+				Year             int               `json:"year"`
+				Status           string            `json:"status"`
+				Tags             []struct {
+					Attributes struct {
+						Name map[string]string `json:"name"`
+					} `json:"attributes"`
+				} `json:"tags"`
+			} `json:"attributes"`
+			Relationships []struct {
+				Type       string `json:"type"`
+				Attributes *struct {
+					FileName string `json:"fileName"`
+				} `json:"attributes"`
+			} `json:"relationships"`
+		} `json:"data"`
+	}
+	if err := c.getJSON(ctx, u, "", &parsed); err != nil {
+		return nil, err
+	}
+
+	out := make([]Candidate, 0, len(parsed.Data))
+	for _, m := range parsed.Data {
+		title := pickMangaDexTitle(m.Attributes.Title)
+		if title == "" {
+			continue
+		}
+		cover := ""
+		if preferVol1 {
+			if cv, err := c.fetchMangaDexCoverURL(ctx, m.ID, true); err == nil && cv != "" {
+				cover = cv
+			}
+		}
+		if cover == "" {
+			for _, rel := range m.Relationships {
+				if rel.Type == "cover_art" && rel.Attributes != nil && rel.Attributes.FileName != "" {
+					cover = fmt.Sprintf("https://uploads.mangadex.org/covers/%s/%s.512.jpg", m.ID, rel.Attributes.FileName)
+					break
+				}
+			}
+		}
+		if _, err := artwork.ValidateURL(cover, c.validator.AllowTestHosts); err != nil {
+			cover = ""
+		}
+		tags := []string{}
+		for _, t := range m.Attributes.Tags {
+			if name := strings.TrimSpace(t.Attributes.Name["en"]); name != "" {
+				tags = append(tags, name)
+			}
+		}
+		cc := mapMangaDexCountry(m.Attributes.OriginalLanguage)
+		out = append(out, Candidate{
+			Provider:        "mangadex",
+			ID:              m.ID,
+			Category:        models.CategoryManga,
+			Title:           title,
+			Year:            m.Attributes.Year,
+			Format:          "MANGA",
+			CountryOfOrigin: cc,
+			Subcategory:     MapMangaSubcategory("MANGA", cc),
+			CoverURL:        cover,
+			CoverSource:     "mangadex",
+			Labels:          cleanLabels(tags),
+			Status:          strings.ToUpper(m.Attributes.Status),
+		})
+	}
+	return out, nil
+}
+
+func (c *Client) getMangaDexDetail(ctx context.Context, mangaID string, preferVol1 bool) (Detail, error) {
+	u := fmt.Sprintf("%s/manga/%s?includes[]=cover_art", c.mangaDexURL, url.PathEscape(mangaID))
+	var parsed struct {
+		Data struct {
+			ID         string `json:"id"`
+			Attributes struct {
+				Title            map[string]string `json:"title"`
+				OriginalLanguage string            `json:"originalLanguage"`
+				Year             int               `json:"year"`
+				LastChapter      string            `json:"lastChapter"`
+				Tags             []struct {
+					Attributes struct {
+						Name map[string]string `json:"name"`
+					} `json:"attributes"`
+				} `json:"tags"`
+			} `json:"attributes"`
+		} `json:"data"`
+	}
+	if err := c.getJSON(ctx, u, "", &parsed); err != nil {
+		return Detail{}, err
+	}
+	rawCover, _ := c.fetchMangaDexCoverURL(ctx, mangaID, preferVol1)
+	coverURL, coverSrc := c.validateCover(ctx, rawCover, "mangadex", 0, 0)
+
+	tags := []string{}
+	for _, t := range parsed.Data.Attributes.Tags {
+		if name := strings.TrimSpace(t.Attributes.Name["en"]); name != "" {
+			tags = append(tags, name)
+		}
+	}
+	var totalPtr *int
+	if ch, err := strconv.Atoi(strings.TrimSpace(parsed.Data.Attributes.LastChapter)); err == nil && ch > 0 {
+		totalPtr = &ch
+	}
+	cc := mapMangaDexCountry(parsed.Data.Attributes.OriginalLanguage)
+	return Detail{
+		Provider:        "mangadex",
+		ID:              mangaID,
+		Category:        models.CategoryManga,
+		Title:           pickMangaDexTitle(parsed.Data.Attributes.Title),
+		Year:            parsed.Data.Attributes.Year,
+		Format:          "MANGA",
+		CountryOfOrigin: cc,
+		Subcategory:     MapMangaSubcategory("MANGA", cc),
+		CoverURL:        coverURL,
+		CoverSource:     coverSrc,
+		Labels:          cleanLabels(tags),
+		Parts:           []DetailPart{{Label: "Main Story", Current: 0, Total: totalPtr, Order: 0}},
+		ArtworkFlags:    models.ComputeArtworkFlags(coverURL, ""),
+	}, nil
+}
+
+// ============================================================
+// TMDb (Optional Bearer Token — posters[] & backdrops[] ONLY, NEVER stills[])
+// ============================================================
+
+type tmdbImageItem struct {
+	FilePath    string  `json:"file_path"`
+	Width       int     `json:"width"`
+	Height      int     `json:"height"`
+	ISO6391     string  `json:"iso_639_1"`
+	VoteAverage float64 `json:"vote_average"`
+	VoteCount   int     `json:"vote_count"`
+}
+
+func PickBestTMDBImage(items []tmdbImageItem, kind artwork.Kind) (string, int, int) {
+	filtered := make([]tmdbImageItem, 0, len(items))
+	for _, it := range items {
+		if strings.TrimSpace(it.FilePath) == "" {
+			continue
+		}
+		if err := artwork.ValidateDimensions(it.Width, it.Height, kind); err != nil {
+			continue
+		}
+		filtered = append(filtered, it)
+	}
+	if len(filtered) == 0 {
+		return "", 0, 0
+	}
+	langRank := func(lang string) int {
+		switch strings.ToLower(strings.TrimSpace(lang)) {
+		case "en":
+			return 2
+		case "":
+			return 1
+		default:
+			return 0
+		}
+	}
+	sort.SliceStable(filtered, func(i, j int) bool {
+		li, lj := langRank(filtered[i].ISO6391), langRank(filtered[j].ISO6391)
+		if li != lj {
+			return li > lj
+		}
+		if filtered[i].VoteCount != filtered[j].VoteCount {
+			return filtered[i].VoteCount > filtered[j].VoteCount
+		}
+		return filtered[i].VoteAverage > filtered[j].VoteAverage
+	})
+	best := filtered[0]
+	size := "w780"
+	if kind == artwork.KindHeroBanner {
+		size = "w1280"
+	}
+	return fmt.Sprintf("https://image.tmdb.org/t/p/%s%s", size, best.FilePath), best.Width, best.Height
 }
 
 func parseYear(dateStr string) int {
@@ -788,130 +1202,6 @@ func parseYear(dateStr string) int {
 	return 0
 }
 
-func (c *Client) searchITunesMovies(ctx context.Context, q string) ([]Candidate, error) {
-	u, err := url.Parse(c.iTunesURL)
-	if err != nil {
-		return nil, err
-	}
-	params := u.Query()
-	params.Set("media", "movie")
-	params.Set("limit", "5")
-	params.Set("term", q)
-	u.RawQuery = params.Encode()
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("User-Agent", "HiggsWatch/1.0")
-
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusTooManyRequests {
-		return nil, &RateLimitError{Provider: "itunes", RetryAfter: parseRetryAfter(resp.Header.Get("Retry-After"))}
-	}
-	data, err := readBodyLimited(resp)
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("itunes HTTP %d", resp.StatusCode)
-	}
-
-	var parsed struct {
-		Results []iTunesResult `json:"results"`
-	}
-	if err := json.Unmarshal(data, &parsed); err != nil {
-		return nil, fmt.Errorf("decode itunes response: %w", err)
-	}
-
-	out := make([]Candidate, 0, len(parsed.Results))
-	for _, r := range parsed.Results {
-		if r.TrackID == 0 || strings.TrimSpace(r.TrackName) == "" {
-			continue
-		}
-		labels := []string{}
-		if g := strings.TrimSpace(r.PrimaryGenreName); g != "" {
-			labels = append(labels, g)
-		}
-		out = append(out, Candidate{
-			Provider:        "itunes",
-			ID:              strconv.Itoa(r.TrackID),
-			Category:        models.CategoryMovie,
-			Title:           strings.TrimSpace(r.TrackName),
-			Year:            parseYear(r.ReleaseDate),
-			Format:          "MOVIE",
-			CountryOfOrigin: r.Country,
-			Subcategory:     inferITunesMovieSubcategory(r.PrimaryGenreName, r.TrackName),
-			CoverURL:        upgradeITunesArtwork(r.ArtworkURL100),
-			Labels:          cleanLabels(labels),
-		})
-	}
-	return out, nil
-}
-
-func (c *Client) getITunesMovieDetail(ctx context.Context, id string) (Detail, error) {
-	u, err := url.Parse(c.iTunesURL)
-	if err != nil {
-		return Detail{}, err
-	}
-	// Derive lookup URL from search URL (same host in prod and tests).
-	u.Path = strings.Replace(u.Path, "/search", "/lookup", 1)
-	params := u.Query()
-	params.Set("id", id)
-	u.RawQuery = params.Encode()
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
-	if err != nil {
-		return Detail{}, err
-	}
-	req.Header.Set("User-Agent", "HiggsWatch/1.0")
-
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return Detail{}, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusTooManyRequests {
-		return Detail{}, &RateLimitError{Provider: "itunes", RetryAfter: parseRetryAfter(resp.Header.Get("Retry-After"))}
-	}
-	data, err := readBodyLimited(resp)
-	if err != nil {
-		return Detail{}, err
-	}
-	var parsed struct {
-		Results []iTunesResult `json:"results"`
-	}
-	if err := json.Unmarshal(data, &parsed); err != nil {
-		return Detail{}, err
-	}
-	if len(parsed.Results) == 0 {
-		return Detail{}, &NotFoundError{Msg: fmt.Sprintf("itunes movie %s not found", id)}
-	}
-	r := parsed.Results[0]
-	labels := []string{}
-	if g := strings.TrimSpace(r.PrimaryGenreName); g != "" {
-		labels = append(labels, g)
-	}
-	return Detail{
-		Provider:        "itunes",
-		ID:              strconv.Itoa(r.TrackID),
-		Category:        models.CategoryMovie,
-		Title:           strings.TrimSpace(r.TrackName),
-		Year:            parseYear(r.ReleaseDate),
-		Format:          "MOVIE",
-		CountryOfOrigin: r.Country,
-		Subcategory:     inferITunesMovieSubcategory(r.PrimaryGenreName, r.TrackName),
-		CoverURL:        upgradeITunesArtwork(r.ArtworkURL100),
-		Labels:          cleanLabels(labels),
-		Parts:           []DetailPart{},
-	}, nil
-}
-
-// TMDB (optional Bearer token)
 func mapTMDBSubcategory(lang string, genreIDs []int) string {
 	switch strings.ToLower(strings.TrimSpace(lang)) {
 	case "ta":
@@ -928,28 +1218,6 @@ func mapTMDBSubcategory(lang string, genreIDs []int) string {
 
 func (c *Client) searchTMDBMovies(ctx context.Context, q string) ([]Candidate, error) {
 	u := fmt.Sprintf("%s/search/movie?query=%s&include_adult=false&page=1", c.tmdbURL, url.QueryEscape(q))
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+c.tmdbToken)
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusTooManyRequests {
-		return nil, &RateLimitError{Provider: "tmdb", RetryAfter: parseRetryAfter(resp.Header.Get("Retry-After"))}
-	}
-	data, err := readBodyLimited(resp)
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("tmdb HTTP %d", resp.StatusCode)
-	}
 	var parsed struct {
 		Results []struct {
 			ID               int    `json:"id"`
@@ -961,22 +1229,21 @@ func (c *Client) searchTMDBMovies(ctx context.Context, q string) ([]Candidate, e
 			GenreIDs         []int  `json:"genre_ids"`
 		} `json:"results"`
 	}
-	if err := json.Unmarshal(data, &parsed); err != nil {
+	if err := c.getJSON(ctx, u, c.tmdbToken, &parsed); err != nil {
 		return nil, err
 	}
-
 	out := make([]Candidate, 0, maxCandidates)
 	for _, r := range parsed.Results {
 		if len(out) >= maxCandidates {
 			break
 		}
 		cover := ""
-		hasBanner := false
+		if r.PosterPath != "" {
+			cover = "https://image.tmdb.org/t/p/w780" + r.PosterPath
+		}
+		banner := ""
 		if r.BackdropPath != "" {
-			cover = "https://image.tmdb.org/t/p/w1280" + r.BackdropPath
-			hasBanner = true
-		} else if r.PosterPath != "" {
-			cover = "https://image.tmdb.org/t/p/w1280" + r.PosterPath
+			banner = "https://image.tmdb.org/t/p/w1280" + r.BackdropPath
 		}
 		out = append(out, Candidate{
 			Provider:        "tmdb",
@@ -988,64 +1255,101 @@ func (c *Client) searchTMDBMovies(ctx context.Context, q string) ([]Candidate, e
 			CountryOfOrigin: strings.ToUpper(r.OriginalLanguage),
 			Subcategory:     mapTMDBSubcategory(r.OriginalLanguage, r.GenreIDs),
 			CoverURL:        cover,
-			HasBannerImage:  hasBanner,
+			CoverSource:     "tmdb",
+			BannerURL:       banner,
+			BannerSource:    "tmdb",
+			HasBannerImage:  banner != "",
 		})
 	}
 	return out, nil
 }
 
+func (c *Client) searchTMDBTV(ctx context.Context, q string) ([]Candidate, error) {
+	u := fmt.Sprintf("%s/search/tv?query=%s&include_adult=false&page=1", c.tmdbURL, url.QueryEscape(q))
+	var parsed struct {
+		Results []struct {
+			ID               int    `json:"id"`
+			Name             string `json:"name"`
+			OriginalLanguage string `json:"original_language"`
+			FirstAirDate     string `json:"first_air_date"`
+			BackdropPath     string `json:"backdrop_path"`
+			PosterPath       string `json:"poster_path"`
+		} `json:"results"`
+	}
+	if err := c.getJSON(ctx, u, c.tmdbToken, &parsed); err != nil {
+		return nil, err
+	}
+	out := make([]Candidate, 0, maxCandidates)
+	for _, r := range parsed.Results {
+		if len(out) >= maxCandidates {
+			break
+		}
+		cover := ""
+		if r.PosterPath != "" {
+			cover = "https://image.tmdb.org/t/p/w780" + r.PosterPath
+		}
+		banner := ""
+		if r.BackdropPath != "" {
+			banner = "https://image.tmdb.org/t/p/w1280" + r.BackdropPath
+		}
+		out = append(out, Candidate{
+			Provider:        "tmdb",
+			ID:              strconv.Itoa(r.ID),
+			Category:        models.CategoryAnime,
+			Title:           r.Name,
+			Year:            parseYear(r.FirstAirDate),
+			Format:          "TV",
+			CountryOfOrigin: strings.ToUpper(r.OriginalLanguage),
+			Subcategory:     "Default",
+			CoverURL:        cover,
+			CoverSource:     "tmdb",
+			BannerURL:       banner,
+			BannerSource:    "tmdb",
+			HasBannerImage:  banner != "",
+		})
+	}
+	return out, nil
+}
+
+func (c *Client) fetchTMDBImages(ctx context.Context, kindPath, id string) (posters []tmdbImageItem, backdrops []tmdbImageItem) {
+	u := fmt.Sprintf("%s/%s/%s/images", c.tmdbURL, kindPath, url.PathEscape(id))
+	var imgs struct {
+		Posters   []tmdbImageItem `json:"posters"`
+		Backdrops []tmdbImageItem `json:"backdrops"`
+		// Explicitly NEVER decode or use stills[]
+	}
+	if err := c.getJSON(ctx, u, c.tmdbToken, &imgs); err != nil {
+		return nil, nil
+	}
+	return imgs.Posters, imgs.Backdrops
+}
+
 func (c *Client) getTMDBMovieDetail(ctx context.Context, id string) (Detail, error) {
 	u := fmt.Sprintf("%s/movie/%s", c.tmdbURL, url.PathEscape(id))
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-	if err != nil {
-		return Detail{}, err
-	}
-	req.Header.Set("Authorization", "Bearer "+c.tmdbToken)
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return Detail{}, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusTooManyRequests {
-		return Detail{}, &RateLimitError{Provider: "tmdb", RetryAfter: parseRetryAfter(resp.Header.Get("Retry-After"))}
-	}
-	if resp.StatusCode == http.StatusNotFound {
-		return Detail{}, &NotFoundError{Msg: fmt.Sprintf("tmdb movie %s not found", id)}
-	}
-	data, err := readBodyLimited(resp)
-	if err != nil {
-		return Detail{}, err
-	}
 	var r struct {
 		ID               int    `json:"id"`
 		Title            string `json:"title"`
 		OriginalLanguage string `json:"original_language"`
 		ReleaseDate      string `json:"release_date"`
-		BackdropPath     string `json:"backdrop_path"`
-		PosterPath       string `json:"poster_path"`
 		Genres           []struct {
 			ID   int    `json:"id"`
 			Name string `json:"name"`
 		} `json:"genres"`
 	}
-	if err := json.Unmarshal(data, &r); err != nil {
+	if err := c.getJSON(ctx, u, c.tmdbToken, &r); err != nil {
 		return Detail{}, err
 	}
+	posters, backdrops := c.fetchTMDBImages(ctx, "movie", id)
+	rawCover, cw, ch := PickBestTMDBImage(posters, artwork.KindPortraitCover)
+	rawBanner, bw, bh := PickBestTMDBImage(backdrops, artwork.KindHeroBanner)
+	coverURL, coverSrc := c.validateCover(ctx, rawCover, "tmdb", cw, ch)
+	bannerURL, bannerSrc := c.validateBanner(ctx, rawBanner, "tmdb", bw, bh)
+
 	genreIDs := make([]int, 0, len(r.Genres))
 	genreNames := make([]string, 0, len(r.Genres))
 	for _, g := range r.Genres {
 		genreIDs = append(genreIDs, g.ID)
 		genreNames = append(genreNames, g.Name)
-	}
-	cover := ""
-	hasBanner := false
-	if r.BackdropPath != "" {
-		cover = "https://image.tmdb.org/t/p/w1280" + r.BackdropPath
-		hasBanner = true
-	} else if r.PosterPath != "" {
-		cover = "https://image.tmdb.org/t/p/w1280" + r.PosterPath
 	}
 	return Detail{
 		Provider:        "tmdb",
@@ -1056,9 +1360,78 @@ func (c *Client) getTMDBMovieDetail(ctx context.Context, id string) (Detail, err
 		Format:          "MOVIE",
 		CountryOfOrigin: strings.ToUpper(r.OriginalLanguage),
 		Subcategory:     mapTMDBSubcategory(r.OriginalLanguage, genreIDs),
-		CoverURL:        cover,
-		HasBannerImage:  hasBanner,
+		CoverURL:        coverURL,
+		CoverSource:     coverSrc,
+		BannerURL:       bannerURL,
+		BannerSource:    bannerSrc,
+		HasBannerImage:  bannerURL != "",
 		Labels:          cleanLabels(genreNames),
 		Parts:           []DetailPart{},
+		ArtworkFlags:    models.ComputeArtworkFlags(coverURL, bannerURL),
+	}, nil
+}
+
+func (c *Client) getTMDBTVDetail(ctx context.Context, id string) (Detail, error) {
+	u := fmt.Sprintf("%s/tv/%s", c.tmdbURL, url.PathEscape(id))
+	var r struct {
+		ID               int    `json:"id"`
+		Name             string `json:"name"`
+		OriginalLanguage string `json:"original_language"`
+		FirstAirDate     string `json:"first_air_date"`
+		Genres           []struct {
+			Name string `json:"name"`
+		} `json:"genres"`
+		Seasons []struct {
+			SeasonNumber int `json:"season_number"`
+			EpisodeCount int `json:"episode_count"`
+		} `json:"seasons"`
+	}
+	if err := c.getJSON(ctx, u, c.tmdbToken, &r); err != nil {
+		return Detail{}, err
+	}
+	posters, backdrops := c.fetchTMDBImages(ctx, "tv", id)
+	rawCover, cw, ch := PickBestTMDBImage(posters, artwork.KindPortraitCover)
+	rawBanner, bw, bh := PickBestTMDBImage(backdrops, artwork.KindHeroBanner)
+	coverURL, coverSrc := c.validateCover(ctx, rawCover, "tmdb", cw, ch)
+	bannerURL, bannerSrc := c.validateBanner(ctx, rawBanner, "tmdb", bw, bh)
+
+	genreNames := make([]string, 0, len(r.Genres))
+	for _, g := range r.Genres {
+		genreNames = append(genreNames, g.Name)
+	}
+	parts := []DetailPart{}
+	for _, s := range r.Seasons {
+		if s.SeasonNumber <= 0 {
+			continue
+		}
+		var tot *int
+		if s.EpisodeCount > 0 {
+			ec := s.EpisodeCount
+			tot = &ec
+		}
+		parts = append(parts, DetailPart{
+			Label:   fmt.Sprintf("Season %d", s.SeasonNumber),
+			Current: 0,
+			Total:   tot,
+			Order:   len(parts),
+		})
+	}
+	return Detail{
+		Provider:        "tmdb",
+		ID:              strconv.Itoa(r.ID),
+		Category:        models.CategoryAnime,
+		Title:           r.Name,
+		Year:            parseYear(r.FirstAirDate),
+		Format:          "TV",
+		CountryOfOrigin: strings.ToUpper(r.OriginalLanguage),
+		Subcategory:     "Default",
+		CoverURL:        coverURL,
+		CoverSource:     coverSrc,
+		BannerURL:       bannerURL,
+		BannerSource:    bannerSrc,
+		HasBannerImage:  bannerURL != "",
+		Labels:          cleanLabels(genreNames),
+		Parts:           parts,
+		ArtworkFlags:    models.ComputeArtworkFlags(coverURL, bannerURL),
 	}, nil
 }
