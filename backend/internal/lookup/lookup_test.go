@@ -176,6 +176,52 @@ func TestTMDBImagePickerRejectsWrongOrientation(t *testing.T) {
 	}
 }
 
+func TestAnimeChainSkipsUnreleasedAndCancelledSequels(t *testing.T) {
+	mediaDB := map[int]map[string]any{
+		1: {
+			"id": 1, "type": "ANIME", "title": map[string]any{"english": "Test Show"},
+			"format": "TV", "status": "FINISHED", "episodes": 12,
+			"relations": map[string]any{"edges": []map[string]any{
+				{"relationType": "SEQUEL", "node": map[string]any{"id": 2, "type": "ANIME", "format": "TV", "status": "RELEASING"}},
+			}},
+		},
+		2: {
+			"id": 2, "type": "ANIME", "title": map[string]any{"english": "Test Show S2"},
+			"format": "TV", "status": "RELEASING", "episodes": nil,
+			"relations": map[string]any{"edges": []map[string]any{
+				{"relationType": "PREQUEL", "node": map[string]any{"id": 1, "type": "ANIME", "format": "TV", "status": "FINISHED"}},
+				{"relationType": "SEQUEL", "node": map[string]any{"id": 3, "type": "ANIME", "format": "TV", "status": "NOT_YET_RELEASED"}},
+			}},
+		},
+		3: {
+			"id": 3, "type": "ANIME", "title": map[string]any{"english": "Test Show S3 TBA"},
+			"format": "TV", "status": "NOT_YET_RELEASED", "episodes": nil,
+		},
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Variables map[string]any `json:"variables"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		idFloat, _ := req.Variables["id"].(float64)
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"Media": mediaDB[int(idFloat)]}})
+	}))
+	defer srv.Close()
+
+	client := NewClient(Options{AniListURL: srv.URL, SkipValidation: true})
+	detail, err := client.GetDetail(context.Background(), models.CategoryAnime, "anilist", "1")
+	if err != nil {
+		t.Fatalf("GetDetail failed: %v", err)
+	}
+	if len(detail.Parts) != 2 {
+		t.Fatalf("expected 2 seasons (FINISHED + RELEASING, skipping NOT_YET_RELEASED), got %d: %+v", len(detail.Parts), detail.Parts)
+	}
+	if detail.Parts[0].Label != "Season 1" || detail.Parts[1].Label != "Season 2" {
+		t.Errorf("unexpected labels: %+v", detail.Parts)
+	}
+}
+
 func TestAniListRateLimitHandling(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Retry-After", "42")

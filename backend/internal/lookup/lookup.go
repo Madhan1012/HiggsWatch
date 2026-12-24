@@ -534,6 +534,7 @@ type aniListMedia struct {
 				ID     int    `json:"id"`
 				Type   string `json:"type"`
 				Format string `json:"format"`
+				Status string `json:"status"`
 			} `json:"node"`
 		} `json:"edges"`
 	} `json:"relations"`
@@ -716,6 +717,7 @@ query ($id: Int) {
           id
           type
           format
+          status
         }
       }
     }
@@ -766,6 +768,15 @@ func collectRelatedIDs(m *aniListMedia) []string {
 	return out
 }
 
+func isUnreleasedOrCancelled(status string) bool {
+	switch strings.ToUpper(strings.TrimSpace(status)) {
+	case "NOT_YET_RELEASED", "CANCELLED":
+		return true
+	default:
+		return false
+	}
+}
+
 func (c *Client) resolveAnimeSeasons(ctx context.Context, start *aniListMedia) ([]DetailPart, []string, error) {
 	if !isSeasonFormat(start.Format) {
 		label := "Season 1"
@@ -789,6 +800,7 @@ func (c *Client) resolveAnimeSeasons(ctx context.Context, start *aniListMedia) (
 			if strings.ToUpper(edge.RelationType) == "PREQUEL" &&
 				strings.ToUpper(edge.Node.Type) == "ANIME" &&
 				isSeasonFormat(edge.Node.Format) &&
+				!isUnreleasedOrCancelled(edge.Node.Status) &&
 				!visited[edge.Node.ID] {
 				prevID = edge.Node.ID
 				break
@@ -800,6 +812,9 @@ func (c *Client) resolveAnimeSeasons(ctx context.Context, start *aniListMedia) (
 		visited[prevID] = true
 		prevMedia, err := c.fetchAniListMedia(ctx, prevID)
 		if err != nil {
+			break
+		}
+		if isUnreleasedOrCancelled(prevMedia.Status) {
 			break
 		}
 		cur = prevMedia
@@ -817,6 +832,7 @@ func (c *Client) resolveAnimeSeasons(ctx context.Context, start *aniListMedia) (
 			if strings.ToUpper(edge.RelationType) == "SEQUEL" &&
 				strings.ToUpper(edge.Node.Type) == "ANIME" &&
 				isSeasonFormat(edge.Node.Format) &&
+				!isUnreleasedOrCancelled(edge.Node.Status) &&
 				!seenFwd[edge.Node.ID] {
 				nextID = edge.Node.ID
 				break
@@ -835,6 +851,13 @@ func (c *Client) resolveAnimeSeasons(ctx context.Context, start *aniListMedia) (
 				break
 			}
 			nextMedia = m
+		}
+		// Never append NOT_YET_RELEASED / CANCELLED seasons or episode-less non-releasing TBAs.
+		if isUnreleasedOrCancelled(nextMedia.Status) {
+			continue
+		}
+		if nextMedia.Episodes == nil && !strings.EqualFold(nextMedia.Status, "RELEASING") {
+			continue
 		}
 		chain = append(chain, nextMedia)
 	}
