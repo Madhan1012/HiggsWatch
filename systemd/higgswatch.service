@@ -1,0 +1,19 @@
+[Unit]
+Description=HiggsWatch Personal Media Ledger
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/Projects/HiggsWatch
+ExecStart=%h/Projects/HiggsWatch/bin/higgswatch
+Environment=HIGGSWATCH_HOST=127.0.0.1
+Environment=HIGGSWATCH_PORT=6021
+Environment=HIGGSWATCH_DB=%h/.local/share/higgswatch/higgswatch.db
+Environment=GOMEMLIMIT=28MiB
+MemoryHigh=32M
+MemoryMax=45M
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target
