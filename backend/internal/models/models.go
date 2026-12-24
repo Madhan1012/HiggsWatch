@@ -132,6 +132,12 @@ type MediaEntry struct {
 	BannerSource     string       `json:"bannerSource,omitempty"`
 	ArtworkFlags     []string     `json:"artworkFlags,omitempty"`
 	LastScannedAt    string       `json:"lastScannedAt,omitempty"`
+	Position         int          `json:"position"`
+	AniListID        *int         `json:"anilistId,omitempty"`
+	MangaDexID       string       `json:"mangadexId,omitempty"`
+	TMDBID           *int         `json:"tmdbId,omitempty"`
+	NextAiringEp     *int         `json:"nextAiringEp,omitempty"`
+	NextAiringAt     *int64       `json:"nextAiringAt,omitempty"`
 	FallbackCoverURL string       `json:"fallbackCoverUrl,omitempty"`
 	StreamURL        string       `json:"streamUrl,omitempty"`
 	Parts            []MediaPart  `json:"parts"`

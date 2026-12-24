@@ -178,11 +178,13 @@ func (s *Service) listMedia(q queryer) ([]models.MediaEntry, error) {
 		       m.is_home, m.is_banner, m.is_rewatch, m.rating,
 		       m.cover_url, m.banner_url, m.cover_source, m.banner_source,
 		       m.artwork_flags, m.last_scanned_at,
+		       m.position, m.anilist_id, m.mangadex_id, m.tmdb_id,
+		       m.next_airing_ep, m.next_airing_at,
 		       m.fallback_cover_url, m.stream_url,
 		       m.created_at, m.updated_at
 		FROM media m
 		JOIN subcategories sc ON sc.id = m.subcategory_id
-		ORDER BY m.updated_at DESC, m.id ASC
+		ORDER BY m.position ASC, m.updated_at DESC, m.id ASC
 	`)
 	if err != nil {
 		return nil, err
@@ -195,15 +197,35 @@ func (s *Service) listMedia(q queryer) ([]models.MediaEntry, error) {
 		var e models.MediaEntry
 		var cat, rawFlags string
 		var isHome, isBanner, isRewatch int
+		var aniID, tmdbID, nextEp sql.NullInt64
+		var nextAt sql.NullInt64
 		if err := rows.Scan(
 			&e.ID, &e.Title, &cat, &e.Subcategory, &e.SectionID,
 			&isHome, &isBanner, &isRewatch, &e.Rating,
 			&e.CoverURL, &e.BannerURL, &e.CoverSource, &e.BannerSource,
 			&rawFlags, &e.LastScannedAt,
+			&e.Position, &aniID, &e.MangaDexID, &tmdbID,
+			&nextEp, &nextAt,
 			&e.FallbackCoverURL, &e.StreamURL,
 			&e.CreatedAt, &e.UpdatedAt,
 		); err != nil {
 			return nil, err
+		}
+		if aniID.Valid {
+			v := int(aniID.Int64)
+			e.AniListID = &v
+		}
+		if tmdbID.Valid {
+			v := int(tmdbID.Int64)
+			e.TMDBID = &v
+		}
+		if nextEp.Valid {
+			v := int(nextEp.Int64)
+			e.NextAiringEp = &v
+		}
+		if nextAt.Valid {
+			v := nextAt.Int64
+			e.NextAiringAt = &v
 		}
 		e.Category = models.MainCategory(cat)
 		e.IsHome = isHome == 1
@@ -302,11 +324,14 @@ func (s *Service) getMediaTx(q queryer, id string) (models.MediaEntry, error) {
 	var e models.MediaEntry
 	var cat, rawFlags string
 	var isHome, isBanner, isRewatch int
+	var aniID, tmdbID, nextEp, nextAt sql.NullInt64
 	err := q.QueryRow(`
 		SELECT m.id, m.title, m.category, sc.name, m.section_id,
 		       m.is_home, m.is_banner, m.is_rewatch, m.rating,
 		       m.cover_url, m.banner_url, m.cover_source, m.banner_source,
 		       m.artwork_flags, m.last_scanned_at,
+		       m.position, m.anilist_id, m.mangadex_id, m.tmdb_id,
+		       m.next_airing_ep, m.next_airing_at,
 		       m.fallback_cover_url, m.stream_url,
 		       m.created_at, m.updated_at
 		FROM media m
@@ -317,6 +342,8 @@ func (s *Service) getMediaTx(q queryer, id string) (models.MediaEntry, error) {
 		&isHome, &isBanner, &isRewatch, &e.Rating,
 		&e.CoverURL, &e.BannerURL, &e.CoverSource, &e.BannerSource,
 		&rawFlags, &e.LastScannedAt,
+		&e.Position, &aniID, &e.MangaDexID, &tmdbID,
+		&nextEp, &nextAt,
 		&e.FallbackCoverURL, &e.StreamURL,
 		&e.CreatedAt, &e.UpdatedAt,
 	)
@@ -325,6 +352,22 @@ func (s *Service) getMediaTx(q queryer, id string) (models.MediaEntry, error) {
 	}
 	if err != nil {
 		return models.MediaEntry{}, err
+	}
+	if aniID.Valid {
+		v := int(aniID.Int64)
+		e.AniListID = &v
+	}
+	if tmdbID.Valid {
+		v := int(tmdbID.Int64)
+		e.TMDBID = &v
+	}
+	if nextEp.Valid {
+		v := int(nextEp.Int64)
+		e.NextAiringEp = &v
+	}
+	if nextAt.Valid {
+		v := nextAt.Int64
+		e.NextAiringAt = &v
 	}
 	e.Category = models.MainCategory(cat)
 	e.IsHome = isHome == 1
@@ -412,6 +455,12 @@ type CreateMediaInput struct {
 	BannerSource     string              `json:"bannerSource"`
 	ArtworkFlags     []string            `json:"artworkFlags"`
 	LastScannedAt    string              `json:"lastScannedAt"`
+	Position         *int                `json:"position"`
+	AniListID        *int                `json:"anilistId"`
+	MangaDexID       string              `json:"mangadexId"`
+	TMDBID           *int                `json:"tmdbId"`
+	NextAiringEp     *int                `json:"nextAiringEp"`
+	NextAiringAt     *int64              `json:"nextAiringAt"`
 	FallbackCoverURL string              `json:"fallbackCoverUrl"`
 	StreamURL        string              `json:"streamUrl"`
 	Parts            []models.MediaPart  `json:"parts"`
@@ -566,20 +615,51 @@ func (s *Service) CreateMedia(in CreateMediaInput) (models.MediaEntry, error) {
 	}
 	now := models.NowISO()
 
+	position := 0
+	if in.Position != nil {
+		position = *in.Position
+	} else {
+		var maxPos sql.NullInt64
+		if err := tx.QueryRow(
+			`SELECT MAX(position) FROM media WHERE category = ? AND is_rewatch = ? AND section_id = ?`,
+			string(in.Category), boolToInt(isRewatch), sectionID,
+		).Scan(&maxPos); err == nil && maxPos.Valid {
+			position = int(maxPos.Int64) + 1
+		}
+	}
+
+	var aniID, tmdbID, nextEp, nextAt sql.NullInt64
+	if in.AniListID != nil && *in.AniListID > 0 {
+		aniID = sql.NullInt64{Int64: int64(*in.AniListID), Valid: true}
+	}
+	if in.TMDBID != nil && *in.TMDBID > 0 {
+		tmdbID = sql.NullInt64{Int64: int64(*in.TMDBID), Valid: true}
+	}
+	if in.NextAiringEp != nil && *in.NextAiringEp > 0 {
+		nextEp = sql.NullInt64{Int64: int64(*in.NextAiringEp), Valid: true}
+	}
+	if in.NextAiringAt != nil && *in.NextAiringAt > 0 {
+		nextAt = sql.NullInt64{Int64: *in.NextAiringAt, Valid: true}
+	}
+
 	if _, err := tx.Exec(`
 		INSERT INTO media (
 			id, title, category, subcategory_id, section_id,
 			is_home, is_banner, is_rewatch, rating,
 			cover_url, banner_url, cover_source, banner_source,
 			artwork_flags, last_scanned_at,
+			position, anilist_id, mangadex_id, tmdb_id,
+			next_airing_ep, next_airing_at,
 			fallback_cover_url, stream_url,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`,
 		id, title, string(in.Category), subID, sectionID,
 		boolToInt(in.IsHome), boolToInt(in.IsBanner), boolToInt(isRewatch), rating,
 		coverURL, bannerURL, coverSource, bannerSource,
 		encodeFlags(flags), strings.TrimSpace(in.LastScannedAt),
+		position, aniID, strings.TrimSpace(in.MangaDexID), tmdbID,
+		nextEp, nextAt,
 		fallbackCoverURL, streamURL, now, now,
 	); err != nil {
 		return models.MediaEntry{}, err
@@ -653,6 +733,15 @@ type UpdateMediaInput struct {
 	BannerSource     *string              `json:"bannerSource"`
 	ArtworkFlags     *[]string            `json:"artworkFlags"`
 	LastScannedAt    *string              `json:"lastScannedAt"`
+	Position         *int                 `json:"position"`
+	AniListID        *int                 `json:"anilistId"`
+	ClearAniListID   bool                 `json:"clearAniListId"`
+	MangaDexID       *string              `json:"mangadexId"`
+	TMDBID           *int                 `json:"tmdbId"`
+	ClearTMDBID      bool                 `json:"clearTmdbId"`
+	NextAiringEp     *int                 `json:"nextAiringEp"`
+	NextAiringAt     *int64               `json:"nextAiringAt"`
+	ClearNextAiring  bool                 `json:"clearNextAiring"`
 	FallbackCoverURL *string              `json:"fallbackCoverUrl"`
 	StreamURL        *string              `json:"streamUrl"`
 }
@@ -807,6 +896,55 @@ func (s *Service) UpdateMedia(id string, in UpdateMediaInput) (models.MediaEntry
 		}
 	}
 
+	position := existing.Position
+	if in.Position != nil {
+		position = *in.Position
+	} else if category != existing.Category || sectionID != existing.SectionID || isRewatch != existing.IsRewatch {
+		var maxPos sql.NullInt64
+		if err := tx.QueryRow(
+			`SELECT MAX(position) FROM media WHERE category = ? AND is_rewatch = ? AND section_id = ? AND id != ?`,
+			string(category), boolToInt(isRewatch), sectionID, id,
+		).Scan(&maxPos); err == nil && maxPos.Valid {
+			position = int(maxPos.Int64) + 1
+		} else {
+			position = 0
+		}
+	}
+
+	var aniID sql.NullInt64
+	if !in.ClearAniListID {
+		if in.AniListID != nil && *in.AniListID > 0 {
+			aniID = sql.NullInt64{Int64: int64(*in.AniListID), Valid: true}
+		} else if existing.AniListID != nil && *existing.AniListID > 0 {
+			aniID = sql.NullInt64{Int64: int64(*existing.AniListID), Valid: true}
+		}
+	}
+	mangaDexID := existing.MangaDexID
+	if in.MangaDexID != nil {
+		mangaDexID = strings.TrimSpace(*in.MangaDexID)
+	}
+	var tmdbID sql.NullInt64
+	if !in.ClearTMDBID {
+		if in.TMDBID != nil && *in.TMDBID > 0 {
+			tmdbID = sql.NullInt64{Int64: int64(*in.TMDBID), Valid: true}
+		} else if existing.TMDBID != nil && *existing.TMDBID > 0 {
+			tmdbID = sql.NullInt64{Int64: int64(*existing.TMDBID), Valid: true}
+		}
+	}
+	var nextEp, nextAt sql.NullInt64
+	if !in.ClearNextAiring {
+		if in.NextAiringEp != nil && *in.NextAiringEp > 0 {
+			nextEp = sql.NullInt64{Int64: int64(*in.NextAiringEp), Valid: true}
+		} else if existing.NextAiringEp != nil && *existing.NextAiringEp > 0 {
+			nextEp = sql.NullInt64{Int64: int64(*existing.NextAiringEp), Valid: true}
+		}
+		if in.NextAiringAt != nil && *in.NextAiringAt > 0 {
+			nextAt = sql.NullInt64{Int64: *in.NextAiringAt, Valid: true}
+		} else if existing.NextAiringAt != nil && *existing.NextAiringAt > 0 {
+			nextAt = sql.NullInt64{Int64: *existing.NextAiringAt, Valid: true}
+		}
+	}
+
 	now := models.NowISO()
 	if _, err := tx.Exec(`
 		UPDATE media
@@ -814,6 +952,8 @@ func (s *Service) UpdateMedia(id string, in UpdateMediaInput) (models.MediaEntry
 		    is_home = ?, is_banner = ?, is_rewatch = ?, rating = ?,
 		    cover_url = ?, banner_url = ?, cover_source = ?, banner_source = ?,
 		    artwork_flags = ?, last_scanned_at = ?,
+		    position = ?, anilist_id = ?, mangadex_id = ?, tmdb_id = ?,
+		    next_airing_ep = ?, next_airing_at = ?,
 		    fallback_cover_url = ?, stream_url = ?, updated_at = ?
 		WHERE id = ?
 	`,
@@ -821,6 +961,8 @@ func (s *Service) UpdateMedia(id string, in UpdateMediaInput) (models.MediaEntry
 		boolToInt(isHome), boolToInt(isBanner), boolToInt(isRewatch), rating,
 		coverURL, bannerURL, coverSource, bannerSource,
 		encodeFlags(flags), lastScannedAt,
+		position, aniID, mangaDexID, tmdbID,
+		nextEp, nextAt,
 		fallbackCoverURL, streamURL, now, id,
 	); err != nil {
 		return models.MediaEntry{}, err
@@ -1967,15 +2109,31 @@ func (s *Service) ImportJSON(payload models.ExportPayload) (models.BootstrapPayl
 			updatedAt = now
 		}
 
+		var aniID, tmdbID, nextEp, nextAt sql.NullInt64
+		if e.AniListID != nil && *e.AniListID > 0 {
+			aniID = sql.NullInt64{Int64: int64(*e.AniListID), Valid: true}
+		}
+		if e.TMDBID != nil && *e.TMDBID > 0 {
+			tmdbID = sql.NullInt64{Int64: int64(*e.TMDBID), Valid: true}
+		}
+		if e.NextAiringEp != nil && *e.NextAiringEp > 0 {
+			nextEp = sql.NullInt64{Int64: int64(*e.NextAiringEp), Valid: true}
+		}
+		if e.NextAiringAt != nil && *e.NextAiringAt > 0 {
+			nextAt = sql.NullInt64{Int64: *e.NextAiringAt, Valid: true}
+		}
+
 		if _, err := tx.Exec(`
 			INSERT INTO media (
 				id, title, category, subcategory_id, section_id,
 				is_home, is_banner, is_rewatch, rating,
 				cover_url, banner_url, cover_source, banner_source,
 				artwork_flags, last_scanned_at,
+				position, anilist_id, mangadex_id, tmdb_id,
+				next_airing_ep, next_airing_at,
 				fallback_cover_url, stream_url,
 				created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`,
 			id, strings.TrimSpace(e.Title), string(e.Category), subID, secID,
 			boolToInt(e.IsHome), boolToInt(e.IsBanner), boolToInt(e.IsRewatch), rating,
@@ -1984,6 +2142,8 @@ func (s *Service) ImportJSON(payload models.ExportPayload) (models.BootstrapPayl
 			normalizeSource(e.BannerSource, strings.TrimSpace(e.BannerURL) != ""),
 			encodeFlags(models.ComputeArtworkFlags(e.CoverURL, e.BannerURL)),
 			strings.TrimSpace(e.LastScannedAt),
+			e.Position, aniID, strings.TrimSpace(e.MangaDexID), tmdbID,
+			nextEp, nextAt,
 			strings.TrimSpace(e.FallbackCoverURL), strings.TrimSpace(e.StreamURL),
 			createdAt, updatedAt,
 		); err != nil {

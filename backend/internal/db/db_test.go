@@ -46,8 +46,8 @@ func TestOpenFreshDBAndSeeding(t *testing.T) {
 	if err := conn.QueryRow("PRAGMA user_version;").Scan(&userVer); err != nil {
 		t.Fatalf("user_version query: %v", err)
 	}
-	if userVer != 2 {
-		t.Errorf("expected user_version=2, got %d", userVer)
+	if userVer != 3 {
+		t.Errorf("expected user_version=3, got %d", userVer)
 	}
 
 	// Verify default sections (7 anime + 7 manga + 4 movie = 18).
