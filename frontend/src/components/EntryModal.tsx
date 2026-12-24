@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, Image as ImageIcon, Loader2, Plus, Sparkles, X } from 'lucide-react';
+import { Image as ImageIcon, Loader2, Plus, Sparkles, X } from 'lucide-react';
 import { apiClient, type LookupCandidate, type LookupDetailPart } from '../services/api';
 import {
   getCategorySections,
@@ -15,6 +15,7 @@ import {
   type RatingTier,
 } from '../types/media';
 import { Artwork, clearFailedUrl } from './Artwork';
+import { MonochromeSelect } from './MonochromeSelect';
 
 export interface EntryFormPayload {
   title: string;
@@ -65,6 +66,7 @@ export function EntryModal({
   onSubmit,
 }: EntryModalProps) {
   const titleRef = useRef<HTMLInputElement>(null);
+  const lookupWrapRef = useRef<HTMLDivElement>(null);
 
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState<MainCategory>(defaultCategory);
@@ -207,13 +209,30 @@ export function EntryModal({
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (lookupOpen) {
+          e.preventDefault();
+          e.stopPropagation();
+          setLookupOpen(false);
+          return;
+        }
         e.preventDefault();
         onClose();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  }, [open, onClose, lookupOpen]);
+
+  useEffect(() => {
+    if (!lookupOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (lookupWrapRef.current && !lookupWrapRef.current.contains(e.target as Node)) {
+        setLookupOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    return () => document.removeEventListener('mousedown', onPointerDown);
+  }, [lookupOpen]);
 
   if (!open) return null;
 
@@ -330,9 +349,12 @@ export function EntryModal({
   };
 
   const handleTriggerLookup = async () => {
+    if (lookupLoading || detailLoadingId) return;
     const q = title.trim();
     if (!q) {
+      setLookupResults([]);
       setLookupError('Type a title first to auto-fill.');
+      setLookupOpen(true);
       titleRef.current?.focus();
       return;
     }
@@ -343,7 +365,7 @@ export function EntryModal({
       const res = await apiClient.lookup(category, q);
       setLookupResults(res.results ?? []);
       if (!res.results || res.results.length === 0) {
-        setLookupError('No matches found.');
+        setLookupError(`No matches found for “${q}”.`);
       }
     } catch (err) {
       setLookupResults([]);
@@ -476,7 +498,7 @@ export function EntryModal({
           )}
 
           {/* Required Field 1: Title + Monochrome Auto-fill */}
-          <div className="relative space-y-1.5">
+          <div ref={lookupWrapRef} className="relative space-y-1.5">
             <label
               htmlFor="entry-title-input"
               className="block text-[12.5px] font-semibold"
@@ -512,17 +534,25 @@ export function EntryModal({
               <button
                 type="button"
                 data-testid="autofill-btn"
-                disabled={lookupLoading}
+                disabled={lookupLoading || Boolean(detailLoadingId)}
                 onClick={() => void handleTriggerLookup()}
                 className="tv-btn-glass inline-flex h-11 shrink-0 items-center gap-1.5 rounded-[12px] px-3.5 text-[13px] font-semibold whitespace-nowrap cursor-pointer disabled:opacity-60"
                 style={{ color: 'var(--label)' }}
               >
-                {lookupLoading ? (
+                {lookupLoading || detailLoadingId ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
                   <Sparkles className="h-3.5 w-3.5" />
                 )}
-                <span>{mode === 'edit' ? 'Refresh Metadata' : 'Auto-fill'}</span>
+                <span>
+                  {lookupLoading
+                    ? 'Searching…'
+                    : detailLoadingId
+                    ? 'Applying…'
+                    : mode === 'edit'
+                    ? 'Refresh Metadata'
+                    : 'Auto-fill'}
+                </span>
               </button>
             </div>
 
@@ -621,6 +651,19 @@ export function EntryModal({
                           .filter(Boolean)
                           .join(' · ');
 
+                      const isPinnedMatch =
+                        mode === 'edit' &&
+                        editingEntry &&
+                        ((cand.provider === 'anilist' &&
+                          editingEntry.anilistId &&
+                          String(editingEntry.anilistId) === String(cand.id)) ||
+                          (cand.provider === 'mangadex' &&
+                            editingEntry.mangadexId &&
+                            editingEntry.mangadexId === cand.id) ||
+                          (cand.provider === 'tmdb' &&
+                            editingEntry.tmdbId &&
+                            String(editingEntry.tmdbId) === String(cand.id)));
+
                       return (
                         <button
                           key={key}
@@ -645,12 +688,25 @@ export function EntryModal({
                             )}
                           </div>
                           <div className="min-w-0 flex-1">
-                            <p
-                              className="truncate text-[13.5px] font-semibold"
-                              style={{ color: 'var(--label)' }}
-                            >
-                              {cand.title}
-                            </p>
+                            <div className="flex items-center gap-1.5">
+                              <p
+                                className="truncate text-[13.5px] font-semibold"
+                                style={{ color: 'var(--label)' }}
+                              >
+                                {cand.title}
+                              </p>
+                              {isPinnedMatch && (
+                                <span
+                                  className="shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.04em]"
+                                  style={{
+                                    backgroundColor: 'var(--cta-primary-bg)',
+                                    color: 'var(--cta-primary-fg)',
+                                  }}
+                                >
+                                  Pinned
+                                </span>
+                              )}
+                            </div>
                             <div
                               className="mt-0.5 flex flex-wrap items-center gap-2 text-[11.5px]"
                               style={{ color: 'var(--label-2)' }}
@@ -731,30 +787,12 @@ export function EntryModal({
               >
                 Subcategory <span style={{ color: 'var(--red)' }}>*</span>
               </label>
-              <div className="relative">
-                <select
-                  id="entry-subcategory-select"
-                  value={subcategory}
-                  onChange={(e) => setSubcategory(e.target.value)}
-                  className="h-10 w-full appearance-none rounded-[11px] pl-3 pr-8 text-[13.5px]"
-                  style={{
-                    backgroundColor: 'var(--surface-2)',
-                    color: 'var(--label)',
-                    boxShadow: 'inset 0 0 0 1px var(--hairline)',
-                  }}
-                >
-                  {catSubcategories.map((sub) => (
-                    <option key={sub} value={sub}>
-                      {sub}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown
-                  aria-hidden="true"
-                  className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2"
-                  style={{ color: 'var(--label-3)' }}
-                />
-              </div>
+              <MonochromeSelect
+                id="entry-subcategory-select"
+                value={subcategory}
+                options={catSubcategories.map((sub) => ({ value: sub, label: sub }))}
+                onChange={setSubcategory}
+              />
             </div>
 
             <div className="space-y-1.5">
@@ -765,36 +803,17 @@ export function EntryModal({
               >
                 Section / Status <span style={{ color: 'var(--red)' }}>*</span>
               </label>
-              <div className="relative">
-                <select
-                  id="entry-section-select"
-                  value={sectionId}
-                  onChange={(e) => {
-                    const nextId = e.target.value;
-                    setSectionId(nextId);
-                    const sec = catSections.find((s) => s.id === nextId);
-                    if (sec?.isRewatchColumn) setIsRewatch(true);
-                    else setIsRewatch(false);
-                  }}
-                  className="h-10 w-full appearance-none rounded-[11px] pl-3 pr-8 text-[13.5px]"
-                  style={{
-                    backgroundColor: 'var(--surface-2)',
-                    color: 'var(--label)',
-                    boxShadow: 'inset 0 0 0 1px var(--hairline)',
-                  }}
-                >
-                  {catSections.map((sec) => (
-                    <option key={sec.id} value={sec.id}>
-                      {sec.name}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown
-                  aria-hidden="true"
-                  className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2"
-                  style={{ color: 'var(--label-3)' }}
-                />
-              </div>
+              <MonochromeSelect
+                id="entry-section-select"
+                value={sectionId}
+                options={catSections.map((sec) => ({ value: sec.id, label: sec.name }))}
+                onChange={(nextId) => {
+                  setSectionId(nextId);
+                  const sec = catSections.find((s) => s.id === nextId);
+                  if (sec?.isRewatchColumn) setIsRewatch(true);
+                  else setIsRewatch(false);
+                }}
+              />
             </div>
           </div>
 
@@ -808,30 +827,12 @@ export function EntryModal({
               >
                 My Rating
               </label>
-              <div className="relative">
-                <select
-                  id="entry-rating-select"
-                  value={rating}
-                  onChange={(e) => setRating(e.target.value as RatingTier)}
-                  className="h-10 w-full appearance-none rounded-[11px] pl-3 pr-8 text-[13.5px]"
-                  style={{
-                    backgroundColor: 'var(--surface-2)',
-                    color: 'var(--label)',
-                    boxShadow: 'inset 0 0 0 1px var(--hairline)',
-                  }}
-                >
-                  {RATING_TIERS.map((tier) => (
-                    <option key={tier} value={tier}>
-                      {tier}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown
-                  aria-hidden="true"
-                  className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2"
-                  style={{ color: 'var(--label-3)' }}
-                />
-              </div>
+              <MonochromeSelect
+                id="entry-rating-select"
+                value={rating}
+                options={RATING_TIERS.map((tier) => ({ value: tier, label: tier }))}
+                onChange={(val) => setRating(val as RatingTier)}
+              />
             </div>
 
             <div className="space-y-1.5">

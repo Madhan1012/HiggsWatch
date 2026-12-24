@@ -8,6 +8,7 @@ import {
 } from '../services/api';
 import type { HiggsWatchState, MediaEntry } from '../types/media';
 import { ReviewQueuePanel } from './ReviewQueuePanel';
+import { MonochromeSelect } from './MonochromeSelect';
 
 interface MetadataScannerCardProps {
   state?: HiggsWatchState;
@@ -337,38 +338,44 @@ export function MetadataScannerCard({
 
           {scopeType === 'filter' && (
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-              <select
+              <MonochromeSelect
+                variant="compact"
                 value={filterCat}
-                onChange={(e) => setFilterCat(e.target.value)}
-                className="h-9 rounded-[10px] px-3 text-[12.5px]"
-                style={{ backgroundColor: 'var(--surface-2)', color: 'var(--label)', boxShadow: 'inset 0 0 0 1px var(--hairline)' }}
-              >
-                <option value="">All Categories</option>
-                <option value="anime">Anime</option>
-                <option value="manga">Manga</option>
-                <option value="movie">Movies</option>
-              </select>
-              <select
+                buttonStyle={{
+                  backgroundColor: 'var(--surface-2)',
+                  color: 'var(--label)',
+                  boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                }}
+                options={[
+                  { value: '', label: 'All Categories' },
+                  { value: 'anime', label: 'Anime' },
+                  { value: 'manga', label: 'Manga' },
+                  { value: 'movie', label: 'Movies' },
+                ]}
+                onChange={setFilterCat}
+              />
+              <MonochromeSelect
+                variant="compact"
                 value={filterSec}
-                onChange={(e) => setFilterSec(e.target.value)}
-                className="h-9 rounded-[10px] px-3 text-[12.5px]"
-                style={{ backgroundColor: 'var(--surface-2)', color: 'var(--label)', boxShadow: 'inset 0 0 0 1px var(--hairline)' }}
-              >
-                <option value="">All Sections</option>
-                {(state?.sections ?? [])
-                  .filter((s) => !filterCat || s.category === filterCat)
-                  .map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name} ({s.category})
-                    </option>
-                  ))}
-              </select>
+                buttonStyle={{
+                  backgroundColor: 'var(--surface-2)',
+                  color: 'var(--label)',
+                  boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                }}
+                options={[
+                  { value: '', label: 'All Sections' },
+                  ...(state?.sections ?? [])
+                    .filter((s) => !filterCat || s.category === filterCat)
+                    .map((s) => ({ value: s.id, label: `${s.name} (${s.category})` })),
+                ]}
+                onChange={setFilterSec}
+              />
               <input
                 type="text"
                 value={filterSub}
                 onChange={(e) => setFilterSub(e.target.value)}
                 placeholder="Subcategory (optional)"
-                className="h-9 rounded-[10px] px-3 text-[12.5px]"
+                className="h-8 rounded-[9px] px-3 text-[12.5px]"
                 style={{ backgroundColor: 'var(--surface-2)', color: 'var(--label)', boxShadow: 'inset 0 0 0 1px var(--hairline)' }}
               />
             </div>

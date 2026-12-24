@@ -25,6 +25,7 @@ import {
   VisualIconPicker,
 } from './AppleIcons';
 import { ConfirmDialog } from './ConfirmDialog';
+import { MonochromeSelect } from './MonochromeSelect';
 
 interface SectionManagerModalProps {
   open: boolean;
@@ -594,30 +595,12 @@ export function SectionManagerModal({
           >
             Reassign entries to
           </label>
-          <div className="relative">
-            <select
-              id="reassign-section-select"
-              value={reassignId}
-              onChange={(e) => setReassignId(e.target.value)}
-              className="h-10 w-full appearance-none rounded-[11px] pl-3 pr-8 text-[13.5px]"
-              style={{
-                backgroundColor: 'var(--surface-2)',
-                color: 'var(--label)',
-                boxShadow: 'inset 0 0 0 1px var(--hairline)',
-              }}
-            >
-              {remainingForDelete.map((sec) => (
-                <option key={sec.id} value={sec.id}>
-                  {sec.name}
-                </option>
-              ))}
-            </select>
-            <ChevronDown
-              aria-hidden="true"
-              className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2"
-              style={{ color: 'var(--label-3)' }}
-            />
-          </div>
+          <MonochromeSelect
+            id="reassign-section-select"
+            value={reassignId}
+            options={remainingForDelete.map((sec) => ({ value: sec.id, label: sec.name }))}
+            onChange={setReassignId}
+          />
         </div>
       </ConfirmDialog>
     </div>

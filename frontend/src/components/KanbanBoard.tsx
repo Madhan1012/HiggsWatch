@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeftRight, Check, ChevronDown, ImageOff, X } from 'lucide-react';
+import { ArrowLeftRight, Check, ImageOff, X } from 'lucide-react';
 import { formatCardProgress, getEffectiveSectionId } from '../services/storage';
 import {
   type CategorySection,
@@ -9,6 +9,7 @@ import {
 } from '../types/media';
 import { SectionIcon } from './AppleIcons';
 import { CoverArt } from './Artwork';
+import { MonochromeSelect } from './MonochromeSelect';
 
 interface KanbanBoardProps {
   category: MainCategory;
@@ -219,30 +220,20 @@ export function KanbanBoard({
           >
             Sort
           </label>
-          <div className="relative">
-            <select
-              id="kanban-sort-select"
-              data-testid="kanban-sort-select"
-              value={sortMode}
-              onChange={(e) => onChangeSort(e.target.value as SortMode)}
-              className="h-8 appearance-none rounded-full pl-3 pr-7 text-[12px] font-semibold cursor-pointer"
-              style={{
-                backgroundColor: 'var(--surface-2)',
-                color: 'var(--label)',
-                boxShadow: 'inset 0 0 0 1px var(--hairline)',
-              }}
-            >
-              <option value="manual">Manual Order</option>
-              <option value="updated_desc">Recently Updated</option>
-              <option value="title_asc">Title</option>
-              <option value="rating_desc">Rating</option>
-            </select>
-            <ChevronDown
-              aria-hidden="true"
-              className="pointer-events-none absolute top-1/2 right-2 h-3.5 w-3.5 -translate-y-1/2"
-              style={{ color: 'var(--label-3)' }}
-            />
-          </div>
+          <MonochromeSelect
+            id="kanban-sort-select"
+            testId="kanban-sort-select"
+            value={sortMode}
+            align="right"
+            buttonClassName="flex h-8 items-center justify-between gap-2 rounded-full pl-3 pr-7 text-[12px] font-semibold cursor-pointer whitespace-nowrap"
+            options={[
+              { value: 'manual', label: 'Manual Order' },
+              { value: 'updated_desc', label: 'Recently Updated' },
+              { value: 'title_asc', label: 'Title' },
+              { value: 'rating_desc', label: 'Rating' },
+            ]}
+            onChange={(val) => onChangeSort(val as SortMode)}
+          />
         </div>
       </div>
 

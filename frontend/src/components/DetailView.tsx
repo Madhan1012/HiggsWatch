@@ -31,6 +31,7 @@ import {
   type ResolvedTheme,
 } from '../types/media';
 import { CoverArt } from './Artwork';
+import { MonochromeSelect } from './MonochromeSelect';
 import { ConfirmDialog } from './ConfirmDialog';
 import { MediaCard } from './MediaCard';
 
@@ -527,62 +528,38 @@ export function DetailView({
           <div className="space-y-3 lg:col-span-5 lg:text-right">
               <div className="flex flex-wrap items-center gap-2 lg:justify-end">
                 {/* Manual Status / Section Dropdown */}
-                <div className="relative">
+                <div>
                   <label htmlFor="detail-section-select" className="sr-only">
                     Section / Status
                   </label>
-                  <select
+                  <MonochromeSelect
                     id="detail-section-select"
-                    data-testid="detail-section-select"
+                    testId="detail-section-select"
+                    variant="hero"
+                    align="right"
                     value={effectiveSectionId}
-                    onChange={(e) => onMoveToSection(entry.id, e.target.value)}
-                    className="tv-hero-btn-glass h-9 appearance-none rounded-full pl-3.5 pr-8 text-[13px] font-semibold cursor-pointer"
-                  >
-                    {sections.map((sec) => (
-                      <option
-                        key={sec.id}
-                        value={sec.id}
-                        className="bg-[#1C1C1E] text-white"
-                      >
-                        {sec.name}
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown
-                    aria-hidden="true"
-                    className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2 text-white/75"
+                    options={sections.map((sec) => ({ value: sec.id, label: sec.name }))}
+                    onChange={(nextId) => onMoveToSection(entry.id, nextId)}
                   />
                 </div>
 
                 {/* Manual Rating Dropdown */}
-                <div className="relative">
+                <div>
                   <label htmlFor="detail-rating-select" className="sr-only">
                     My Rating
                   </label>
-                  <select
+                  <MonochromeSelect
                     id="detail-rating-select"
-                    data-testid="detail-rating-select"
+                    testId="detail-rating-select"
+                    variant="hero"
+                    align="right"
                     value={entry.rating}
-                    onChange={(e) =>
+                    options={RATING_TIERS.map((tier) => ({ value: tier, label: tier }))}
+                    onChange={(nextRating) =>
                       onUpdateFlags(entry.id, {
-                        rating: e.target.value as RatingTier,
+                        rating: nextRating as RatingTier,
                       })
                     }
-                    className="tv-hero-btn-glass h-9 appearance-none rounded-full pl-3.5 pr-8 text-[13px] font-semibold cursor-pointer"
-                  >
-                    {RATING_TIERS.map((tier) => (
-                      <option
-                        key={tier}
-                        value={tier}
-                        className="bg-[#1C1C1E] text-white"
-                      >
-                        {tier}
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown
-                    aria-hidden="true"
-                    className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2 text-white/75"
                   />
                 </div>
               </div>

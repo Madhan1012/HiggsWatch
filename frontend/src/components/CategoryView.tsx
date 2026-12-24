@@ -30,6 +30,7 @@ import { SectionIcon } from './AppleIcons';
 import { HeroBanner } from './HeroBanner';
 import { KanbanBoard } from './KanbanBoard';
 import { MediaCard } from './MediaCard';
+import { MonochromeSelect } from './MonochromeSelect';
 
 type ViewMode = 'list' | 'kanban';
 
@@ -892,33 +893,21 @@ export function CategoryView({
                 >
                   Rating
                 </label>
-                <div className="relative">
-                  <select
-                    id="category-rating-filter"
-                    value={selectedRating}
-                    onChange={(e) =>
-                      setSelectedRating(e.target.value as RatingTier | 'all')
-                    }
-                    className="h-8 w-full appearance-none rounded-[9px] pl-2.5 pr-7 text-[12.5px] font-medium cursor-pointer"
-                    style={{
-                      backgroundColor: 'var(--surface)',
-                      color: 'var(--label)',
-                      boxShadow: 'inset 0 0 0 1px var(--hairline)',
-                    }}
-                  >
-                    <option value="all">All Ratings</option>
-                    {[...RATING_TIERS].reverse().map((tier) => (
-                      <option key={tier} value={tier}>
-                        {tier}
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown
-                    aria-hidden="true"
-                    className="pointer-events-none absolute top-1/2 right-2 h-3.5 w-3.5 -translate-y-1/2"
-                    style={{ color: 'var(--label-3)' }}
-                  />
-                </div>
+                <MonochromeSelect
+                  id="category-rating-filter"
+                  variant="compact"
+                  value={selectedRating}
+                  buttonStyle={{
+                    backgroundColor: 'var(--surface)',
+                    color: 'var(--label)',
+                    boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                  }}
+                  options={[
+                    { value: 'all', label: 'All Ratings' },
+                    ...[...RATING_TIERS].reverse().map((tier) => ({ value: tier, label: tier })),
+                  ]}
+                  onChange={(val) => setSelectedRating(val as RatingTier | 'all')}
+                />
               </div>
 
               {/* Labels Multi-Select */}
@@ -971,28 +960,22 @@ export function CategoryView({
                 >
                   Sort By
                 </label>
-                <div className="relative">
-                  <select
-                    id="category-sort-select"
-                    value={sortMode}
-                    onChange={(e) => setSortMode(e.target.value as SortMode)}
-                    className="h-8 w-full appearance-none rounded-[9px] pl-2.5 pr-7 text-[12.5px] font-medium cursor-pointer"
-                    style={{
-                      backgroundColor: 'var(--surface)',
-                      color: 'var(--label)',
-                      boxShadow: 'inset 0 0 0 1px var(--hairline)',
-                    }}
-                  >
-                    <option value="updated_desc">Recently Updated</option>
-                    <option value="title_asc">Title A–Z</option>
-                    <option value="rating_desc">Rating High–Low</option>
-                  </select>
-                  <ChevronDown
-                    aria-hidden="true"
-                    className="pointer-events-none absolute top-1/2 right-2 h-3.5 w-3.5 -translate-y-1/2"
-                    style={{ color: 'var(--label-3)' }}
-                  />
-                </div>
+                <MonochromeSelect
+                  id="category-sort-select"
+                  variant="compact"
+                  value={sortMode}
+                  buttonStyle={{
+                    backgroundColor: 'var(--surface)',
+                    color: 'var(--label)',
+                    boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                  }}
+                  options={[
+                    { value: 'updated_desc', label: 'Recently Updated' },
+                    { value: 'title_asc', label: 'Title A–Z' },
+                    { value: 'rating_desc', label: 'Rating High–Low' },
+                  ]}
+                  onChange={(val) => setSortMode(val as SortMode)}
+                />
               </div>
 
               {hasSecondaryFilters && (

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { MonochromeSelect } from './MonochromeSelect';
 import {
   AlertTriangle,
   BookOpen,
@@ -1617,32 +1618,14 @@ export function SettingsView({
           >
             Reassign entries to
           </label>
-          <div className="relative">
-            <select
-              id="settings-reassign-sec"
-              value={reassignSecId}
-              onChange={(e) => setReassignSecId(e.target.value)}
-              className="h-10 w-full appearance-none rounded-[11px] pl-3 pr-8 text-[13.5px]"
-              style={{
-                backgroundColor: 'var(--surface-2)',
-                color: 'var(--label)',
-                border: '1px solid var(--hairline)',
-              }}
-            >
-              {catSections
-                .filter((s) => s.id !== deletingSec?.id)
-                .map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-            </select>
-            <ChevronDown
-              aria-hidden="true"
-              className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2"
-              style={{ color: 'var(--label-3)' }}
-            />
-          </div>
+          <MonochromeSelect
+            id="settings-reassign-sec"
+            value={reassignSecId}
+            options={catSections
+              .filter((s) => s.id !== deletingSec?.id)
+              .map((s) => ({ value: s.id, label: s.name }))}
+            onChange={setReassignSecId}
+          />
         </div>
       </ConfirmDialog>
 
@@ -1669,32 +1652,14 @@ export function SettingsView({
           >
             Reassign entries to
           </label>
-          <div className="relative">
-            <select
-              id="reassign-sub-select"
-              value={reassignSub}
-              onChange={(e) => setReassignSub(e.target.value)}
-              className="h-10 w-full appearance-none rounded-[11px] pl-3 pr-8 text-[13.5px]"
-              style={{
-                backgroundColor: 'var(--surface-2)',
-                color: 'var(--label)',
-                border: '1px solid var(--hairline)',
-              }}
-            >
-              {subcategories
-                .filter((s) => s !== deletingSub)
-                .map((sub) => (
-                  <option key={sub} value={sub}>
-                    {sub}
-                  </option>
-                ))}
-            </select>
-            <ChevronDown
-              aria-hidden="true"
-              className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2"
-              style={{ color: 'var(--label-3)' }}
-            />
-          </div>
+          <MonochromeSelect
+            id="reassign-sub-select"
+            value={reassignSub}
+            options={subcategories
+              .filter((s) => s !== deletingSub)
+              .map((sub) => ({ value: sub, label: sub }))}
+            onChange={setReassignSub}
+          />
         </div>
       </ConfirmDialog>
 
