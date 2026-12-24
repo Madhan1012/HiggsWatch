@@ -1180,9 +1180,6 @@ export default function App() {
               filterRailOpen={categoryFilterOpen}
               onOpenEntry={openEntryDetail}
               onMoveEntryToSection={handleMoveEntryToSection}
-              onIncrementPart={(entryId, partId) =>
-                handleUpdatePartCounter(entryId, partId, 'increment', 1)
-              }
               onReorderSections={handleReorderSections}
               onOpenAddForCategory={(cat) => openAddModal(cat)}
               onOpenSectionManager={(cat) =>

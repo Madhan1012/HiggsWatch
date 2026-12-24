@@ -50,7 +50,6 @@ interface CategoryViewProps {
   filterRailOpen: boolean;
   onOpenEntry: (entryId: string) => void;
   onMoveEntryToSection: (entryId: string, targetSectionId: string) => void;
-  onIncrementPart: (entryId: string, partId: string) => void;
   onReorderSections: (category: MainCategory, orderedIds: string[]) => void;
   onOpenAddForCategory: (category: MainCategory) => void;
   onOpenSectionManager: (category: MainCategory) => void;
@@ -63,7 +62,6 @@ export function CategoryView({
   filterRailOpen,
   onOpenEntry,
   onMoveEntryToSection,
-  onIncrementPart,
   onReorderSections,
   onOpenAddForCategory,
   onOpenSectionManager,
@@ -310,7 +308,7 @@ export function CategoryView({
       )}
 
       {/* Main Content Area: Full-Width Apple TV Shelves (left) + Sleek Collapsible Right Filter Rail */}
-      <div className="flex w-full flex-1 flex-col gap-6 px-8 pt-5 lg:flex-row lg:px-10">
+      <div className="flex w-full flex-1 flex-col gap-6 px-4 pt-4 md:px-6 lg:flex-row lg:px-8 lg:pt-5">
         {/* Primary Full-Width Apple TV Shelves Column */}
         <div className="min-w-0 flex-1 space-y-5">
           {/* Category Toolbar: Quick Status Pills (List mode) + View Toggle (List / Kanban) + Manage Sections */}
@@ -496,7 +494,6 @@ export function CategoryView({
               onChangeSort={setSortMode}
               onOpenEntry={onOpenEntry}
               onMoveEntryToSection={onMoveEntryToSection}
-              onIncrementPart={onIncrementPart}
             />
           ) : (
             <>
