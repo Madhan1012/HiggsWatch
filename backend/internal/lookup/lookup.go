@@ -108,6 +108,9 @@ type Detail struct {
 	Status             string              `json:"status,omitempty"`
 	NextAiringEp       *int                `json:"nextAiringEp,omitempty"`
 	NextAiringAt       *int64              `json:"nextAiringAt,omitempty"`
+	LatestChapter      *float64            `json:"latestChapter,omitempty"`
+	MangaUpdatesID     *int                `json:"mangaupdatesId,omitempty"`
+	ChapterCountSource string              `json:"chapterCountSource,omitempty"`
 	ArtworkFlags       []string            `json:"artworkFlags,omitempty"`
 	RelatedExternalIDs []string            `json:"relatedExternalIds,omitempty"`
 	SeasonExternalIDs  []string            `json:"seasonExternalIds,omitempty"`
@@ -121,28 +124,30 @@ type QueryOptions struct {
 
 // Client queries only approved official artwork providers with a shared low-RAM http.Client.
 type Client struct {
-	http        *http.Client
-	validator   *artwork.Validator
-	aniListURL  string
-	mangaDexURL string
-	tmdbURL     string
-	tmdbToken   string
-	fanartURL   string
-	fanartKey   string
+	http            *http.Client
+	validator       *artwork.Validator
+	aniListURL      string
+	mangaDexURL     string
+	mangaUpdatesURL string
+	tmdbURL         string
+	tmdbToken       string
+	fanartURL       string
+	fanartKey       string
 }
 
 // Options allows overriding provider URLs (used in tests) and setting optional API keys.
 type Options struct {
-	AniListURL     string
-	MangaDexURL    string
-	TMDBURL        string
-	TMDBToken      string
-	FanartURL      string
-	FanartKey      string
-	HTTPClient     *http.Client
-	Validator      *artwork.Validator
-	AllowTestHosts map[string]bool
-	SkipValidation bool
+	AniListURL      string
+	MangaDexURL     string
+	MangaUpdatesURL string
+	TMDBURL         string
+	TMDBToken       string
+	FanartURL       string
+	FanartKey       string
+	HTTPClient      *http.Client
+	Validator       *artwork.Validator
+	AllowTestHosts  map[string]bool
+	SkipValidation  bool
 }
 
 // NewClient constructs a lookup Client reusing a single http.Client.
@@ -169,6 +174,10 @@ func NewClient(opts Options) *Client {
 	if mdURL == "" {
 		mdURL = defaultMangaDexURL
 	}
+	muURL := strings.TrimRight(strings.TrimSpace(opts.MangaUpdatesURL), "/")
+	if muURL == "" {
+		muURL = defaultMangaUpdatesURL
+	}
 	tmdbURL := strings.TrimRight(strings.TrimSpace(opts.TMDBURL), "/")
 	if tmdbURL == "" {
 		tmdbURL = defaultTMDBURL
@@ -178,14 +187,15 @@ func NewClient(opts Options) *Client {
 		faURL = defaultFanartURL
 	}
 	return &Client{
-		http:        hc,
-		validator:   v,
-		aniListURL:  aniURL,
-		mangaDexURL: mdURL,
-		tmdbURL:     tmdbURL,
-		tmdbToken:   strings.TrimSpace(opts.TMDBToken),
-		fanartURL:   faURL,
-		fanartKey:   strings.TrimSpace(opts.FanartKey),
+		http:            hc,
+		validator:       v,
+		aniListURL:      aniURL,
+		mangaDexURL:     mdURL,
+		mangaUpdatesURL: muURL,
+		tmdbURL:         tmdbURL,
+		tmdbToken:       strings.TrimSpace(opts.TMDBToken),
+		fanartURL:       faURL,
+		fanartKey:       strings.TrimSpace(opts.FanartKey),
 	}
 }
 
@@ -939,6 +949,24 @@ func (c *Client) getAniListDetail(ctx context.Context, category models.MainCateg
 	case models.CategoryManga:
 		detail.Subcategory = MapMangaSubcategory(m.Format, m.CountryOfOrigin)
 		detail.Parts = []DetailPart{{Label: "Main Story", Current: 0, Total: m.Chapters, Order: 0}}
+		if chRes, err := c.ResolveMangaLatestChapter(ctx, ResolveMangaChapterQuery{
+			Title:         detail.Title,
+			MangaType:     detail.Subcategory,
+			AniListStatus: m.Status,
+			AniListChs:    m.Chapters,
+		}); err == nil && chRes != nil {
+			lc := chRes.LatestChapter
+			detail.LatestChapter = &lc
+			detail.ChapterCountSource = chRes.Source
+			if chRes.MangaUpdatesID > 0 {
+				mu := chRes.MangaUpdatesID
+				detail.MangaUpdatesID = &mu
+			}
+			if chRes.Completed && (detail.Parts[0].Total == nil || *detail.Parts[0].Total <= 0) {
+				t := int(chRes.LatestChapter)
+				detail.Parts[0].Total = &t
+			}
+		}
 	case models.CategoryMovie:
 		detail.Subcategory = "Anime"
 		detail.Parts = []DetailPart{}

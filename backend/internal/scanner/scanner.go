@@ -572,6 +572,7 @@ func isActiveSectionForSmartScan(sectionID string, isRewatch bool) bool {
 func hasPinnedID(e models.MediaEntry) bool {
 	return (e.AniListID != nil && *e.AniListID > 0) ||
 		strings.TrimSpace(e.MangaDexID) != "" ||
+		(e.MangaUpdatesID != nil && *e.MangaUpdatesID > 0) ||
 		(e.TMDBID != nil && *e.TMDBID > 0)
 }
 
@@ -868,6 +869,23 @@ func (s *Scanner) applyDetailToEntry(
 			patch.NextAiringAt = &at
 		} else {
 			patch.ClearNextAiring = true
+		}
+	}
+
+	// Ongoing Manga latest released chapter sync (NEVER modifies current_ep).
+	if e.Category == models.CategoryManga && fields.Parts {
+		if detail.LatestChapter != nil && *detail.LatestChapter > 0 {
+			if e.LatestChapter == nil || *detail.LatestChapter >= *e.LatestChapter || e.ChapterCountSource == "" {
+				lc := *detail.LatestChapter
+				cs := detail.ChapterCountSource
+				patch.LatestChapter = &lc
+				patch.ChapterCountSource = &cs
+				notes = append(notes, fmt.Sprintf("latest ch %g", lc))
+			}
+		}
+		if detail.MangaUpdatesID != nil && *detail.MangaUpdatesID > 0 {
+			mu := *detail.MangaUpdatesID
+			patch.MangaUpdatesID = &mu
 		}
 	}
 
