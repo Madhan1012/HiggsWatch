@@ -525,21 +525,41 @@ export function EntryModal({
             </div>
 
             {autoParts && autoParts.length > 0 && (
-              <p className="text-[12px]" style={{ color: 'var(--label-2)' }}>
-                {mode === 'edit'
-                  ? `Will sync ${autoParts.length} ${category === 'anime' ? 'season' : 'part'}${autoParts.length > 1 ? 's' : ''} (${autoParts.map((p) => (p.total ? `${p.label}: ${p.total}` : p.label)).join(', ')}) on save without changing your current progress.`
-                  : `Auto-fill queued ${autoParts.length} seasons (${autoParts.map((p) => p.label).join(', ')}).`}
-              </p>
+              <div
+                data-testid="detected-seasons-strip"
+                className="flex flex-wrap items-center gap-1.5 pt-0.5"
+              >
+                <span
+                  className="text-[11px] font-semibold uppercase tracking-[0.05em]"
+                  style={{ color: 'var(--label-3)' }}
+                >
+                  {mode === 'edit' ? 'Sync on save' : 'Detected'}
+                </span>
+                {autoParts.map((p, idx) => {
+                  const shortLabel = p.label
+                    .replace(/^Season\s+(\d+)/i, 'S$1')
+                    .replace(/\s+Part\s+(\d+)/i, ' P$1');
+                  return (
+                    <span
+                      key={`${p.label}-${idx}`}
+                      className="tabular-nums rounded-full px-2 py-0.5 text-[11px] font-semibold"
+                      style={{
+                        backgroundColor: 'var(--surface-2)',
+                        color: 'var(--label-2)',
+                        boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                      }}
+                    >
+                      {p.total ? `${shortLabel} · ${p.total} ep` : shortLabel}
+                    </span>
+                  );
+                })}
+              </div>
             )}
 
             {lookupOpen && (
               <div
                 data-testid="autofill-results"
-                className="tv-vibrancy-strong absolute right-0 left-0 z-30 mt-1.5 max-h-[280px] overflow-y-auto rounded-[14px] p-1.5"
-                style={{
-                  boxShadow:
-                    'var(--shadow-modal), inset 0 0 0 1px var(--hairline-strong)',
-                }}
+                className="absolute right-0 left-0 z-50 mt-1.5 max-h-[300px] overflow-y-auto rounded-[14px] border border-black/15 bg-white p-1.5 shadow-[0_20px_50px_rgba(0,0,0,0.18)] dark:border-white/15 dark:bg-[#1C1C1E] dark:shadow-[0_20px_50px_rgba(0,0,0,0.85)]"
               >
                 <div className="flex items-center justify-between px-2.5 py-1.5">
                   <span
@@ -589,13 +609,15 @@ export function EntryModal({
                           : cand.category === 'manga' && cand.chapters
                           ? `${cand.chapters} ch`
                           : null;
-                      const metaPill = [
-                        cand.format || cand.subcategory,
-                        cand.countryOfOrigin || '',
-                        cand.year ? String(cand.year) : '',
-                      ]
-                        .filter(Boolean)
-                        .join(' · ');
+                      const metaPill =
+                        cand.subtitle ||
+                        [
+                          cand.format || cand.subcategory,
+                          cand.countryOfOrigin || '',
+                          cand.year ? String(cand.year) : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ');
 
                       return (
                         <button
@@ -603,7 +625,7 @@ export function EntryModal({
                           type="button"
                           disabled={Boolean(detailLoadingId)}
                           onClick={() => void handleSelectCandidate(cand)}
-                          className="flex w-full items-center gap-3 rounded-[10px] px-2.5 py-2 text-left transition-colors hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer disabled:opacity-60"
+                          className="flex w-full items-center gap-3 rounded-[10px] px-2.5 py-2 text-left transition-colors hover:bg-[#F2F2F7] dark:hover:bg-[#2C2C2E] cursor-pointer disabled:opacity-60"
                         >
                           <div
                             className="h-12 w-9 shrink-0 overflow-hidden rounded-[6px]"

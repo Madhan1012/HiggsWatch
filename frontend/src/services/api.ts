@@ -46,6 +46,7 @@ export interface LookupCandidate {
   chapters?: number | null;
   labels?: string[];
   status?: string;
+  subtitle?: string;
 }
 
 export interface LookupDetailPart {
