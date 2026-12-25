@@ -654,7 +654,7 @@ export function DetailView({
                   value={ytUrlDraft}
                   onChange={(e) => setYtUrlDraft(e.target.value)}
                   placeholder="Paste official playlist URL…"
-                  className="h-9 min-w-[220px] flex-1 rounded-full px-3.5 text-[13px] focus:outline-none"
+                  className="h-9 min-w-[220px] flex-1 rounded-full px-3.5 text-base sm:text-[13px] focus:outline-none"
                   style={sourceInputStyle}
                 />
                 <button
@@ -686,7 +686,7 @@ export function DetailView({
               value={movieYtDraft}
               onChange={(e) => setMovieYtDraft(e.target.value)}
               placeholder="Paste official YouTube video URL or ID…"
-              className="h-9 min-w-[220px] flex-1 rounded-full px-3.5 text-[13px] focus:outline-none"
+              className="h-9 min-w-[220px] flex-1 rounded-full px-3.5 text-base sm:text-[13px] focus:outline-none"
               style={sourceInputStyle}
             />
             <button
@@ -735,7 +735,7 @@ export function DetailView({
                     if (e.key === 'Enter') void handleJellyfinSearch();
                   }}
                   placeholder="Search your local Jellyfin library…"
-                  className="h-9 min-w-[200px] flex-1 rounded-full px-3.5 text-[13px] focus:outline-none"
+                  className="h-9 min-w-[200px] flex-1 rounded-full px-3.5 text-base sm:text-[13px] focus:outline-none"
                   style={sourceInputStyle}
                 />
                 <button

@@ -515,7 +515,7 @@ export function EntryModal({
           {error && (
             <div
               role="alert"
-              className="rounded-[12px] px-4 py-2.5 text-[13px] font-medium"
+              className="rounded-[12px] px-4 py-2.5 text-base sm:text-[13px] font-medium"
               style={{
                 backgroundColor: 'rgba(255, 69, 58, 0.14)',
                 color: 'var(--red)',
@@ -553,7 +553,7 @@ export function EntryModal({
                   }
                 }}
                 placeholder="e.g. Overlord"
-                className="h-11 min-w-0 flex-1 rounded-[12px] px-3.5 text-[15px] font-medium"
+                className="h-11 min-w-0 flex-1 rounded-[12px] px-3.5 text-base font-medium sm:text-[15px]"
                 style={{
                   backgroundColor: 'var(--surface-2)',
                   color: 'var(--label)',
@@ -565,7 +565,7 @@ export function EntryModal({
                 data-testid="autofill-btn"
                 disabled={lookupLoading || Boolean(detailLoadingId)}
                 onClick={() => void handleTriggerLookup()}
-                className="tv-btn-glass inline-flex h-11 shrink-0 items-center gap-1.5 rounded-[12px] px-3.5 text-[13px] font-semibold whitespace-nowrap cursor-pointer disabled:opacity-60"
+                className="tv-btn-glass inline-flex h-11 shrink-0 items-center gap-1.5 rounded-[12px] px-3.5 text-base sm:text-[13px] font-semibold whitespace-nowrap cursor-pointer disabled:opacity-60"
                 style={{ color: 'var(--label)' }}
               >
                 {lookupLoading || detailLoadingId ? (
@@ -620,7 +620,7 @@ export function EntryModal({
             {lookupOpen && (
               <div
                 data-testid="autofill-results"
-                className="absolute right-0 left-0 z-50 mt-1.5 max-h-[300px] overflow-y-auto rounded-[14px] border border-black/15 bg-white p-1.5 shadow-[0_20px_50px_rgba(0,0,0,0.18)] dark:border-white/15 dark:bg-[#1C1C1E] dark:shadow-[0_20px_50px_rgba(0,0,0,0.85)]"
+                className="absolute right-0 left-0 z-50 mt-1.5 max-h-[45dvh] overflow-y-auto overscroll-contain rounded-[14px] border border-black/15 bg-white p-1.5 shadow-[0_20px_50px_rgba(0,0,0,0.18)] sm:max-h-[300px] dark:border-white/15 dark:bg-[#1C1C1E] dark:shadow-[0_20px_50px_rgba(0,0,0,0.85)]"
               >
                 <div className="flex items-center justify-between px-2.5 py-1.5">
                   <span
@@ -642,7 +642,7 @@ export function EntryModal({
 
                 {lookupLoading && (
                   <div
-                    className="flex items-center justify-center gap-2 py-5 text-[13px]"
+                    className="flex items-center justify-center gap-2 py-5 text-base sm:text-[13px]"
                     style={{ color: 'var(--label-2)' }}
                   >
                     <Loader2 className="h-4 w-4 animate-spin" />
@@ -652,7 +652,7 @@ export function EntryModal({
 
                 {!lookupLoading && lookupError && (
                   <div
-                    className="px-3 py-4 text-center text-[13px]"
+                    className="px-3 py-4 text-center text-base sm:text-[13px]"
                     style={{ color: 'var(--label-2)' }}
                   >
                     {lookupError}
@@ -699,7 +699,7 @@ export function EntryModal({
                           type="button"
                           disabled={Boolean(detailLoadingId)}
                           onClick={() => void handleSelectCandidate(cand)}
-                          className="flex w-full items-center gap-3 rounded-[10px] px-2.5 py-2 text-left transition-colors hover:bg-[#F2F2F7] dark:hover:bg-[#2C2C2E] cursor-pointer disabled:opacity-60"
+                          className="flex min-h-[52px] w-full items-center gap-3 rounded-[10px] px-2.5 py-2 text-left transition-colors hover:bg-[#F2F2F7] dark:hover:bg-[#2C2C2E] cursor-pointer disabled:opacity-60 sm:min-h-0"
                         >
                           <div
                             className="h-12 w-9 shrink-0 overflow-hidden rounded-[6px]"
@@ -719,7 +719,7 @@ export function EntryModal({
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5">
                               <p
-                                className="truncate text-[13.5px] font-semibold"
+                                className="truncate text-base sm:text-[13.5px] font-semibold"
                                 style={{ color: 'var(--label)' }}
                               >
                                 {cand.title}
@@ -786,7 +786,7 @@ export function EntryModal({
                     type="button"
                     aria-pressed={selected}
                     onClick={() => setCategory(cat)}
-                    className="h-10 rounded-[11px] text-[13.5px] font-semibold transition-all cursor-pointer"
+                    className="h-10 rounded-[11px] text-base sm:text-[13.5px] font-semibold transition-all cursor-pointer"
                     style={{
                       backgroundColor: selected
                         ? 'var(--cta-primary-bg)'
@@ -980,7 +980,7 @@ export function EntryModal({
                     setCoverBroken(false);
                   }}
                   placeholder="https://… (portrait official poster)"
-                  className="h-10 flex-1 rounded-[11px] px-3 text-[13.5px]"
+                  className="h-10 flex-1 rounded-[11px] px-3 text-base sm:text-[13.5px]"
                   style={{
                     backgroundColor: 'var(--surface-2)',
                     color: 'var(--label)',
@@ -1051,7 +1051,7 @@ export function EntryModal({
                     setBannerSource(e.target.value.trim() ? 'manual' : '');
                   }}
                   placeholder="https://… (widescreen hero banner)"
-                  className="h-10 flex-1 rounded-[11px] px-3 text-[13.5px]"
+                  className="h-10 flex-1 rounded-[11px] px-3 text-base sm:text-[13.5px]"
                   style={{
                     backgroundColor: 'var(--surface-2)',
                     color: 'var(--label)',
@@ -1174,7 +1174,7 @@ export function EntryModal({
                   setChapterCountSource(e.target.value.trim() ? 'manual' : '');
                 }}
                 placeholder="e.g. 248 (shows Ch. 0 / 248+ for ongoing)"
-                className="tabular-nums h-10 w-full rounded-[11px] px-3 text-[13.5px]"
+                className="tabular-nums h-10 w-full rounded-[11px] px-3 text-base sm:text-[13.5px]"
                 style={{
                   backgroundColor: 'var(--surface-2)',
                   color: 'var(--label)',
@@ -1199,7 +1199,7 @@ export function EntryModal({
               value={streamUrl}
               onChange={(e) => setStreamUrl(e.target.value)}
               placeholder="https://…"
-              className="h-10 w-full rounded-[11px] px-3 text-[13.5px]"
+              className="h-10 w-full rounded-[11px] px-3 text-base sm:text-[13.5px]"
               style={{
                 backgroundColor: 'var(--surface-2)',
                 color: 'var(--label)',
@@ -1224,7 +1224,7 @@ export function EntryModal({
                 value={youtubeVideoDraft}
                 onChange={(e) => setYoutubeVideoDraft(e.target.value)}
                 placeholder="https://www.youtube.com/watch?v=… or video ID"
-                className="h-10 w-full rounded-[11px] px-3 text-[13.5px]"
+                className="h-10 w-full rounded-[11px] px-3 text-base sm:text-[13.5px]"
                 style={{
                   backgroundColor: 'var(--surface-2)',
                   color: 'var(--label)',
@@ -1246,7 +1246,7 @@ export function EntryModal({
                 value={jellyfinItemId}
                 onChange={(e) => setJellyfinItemId(e.target.value)}
                 placeholder="Local Series/Movie ID from Jellyfin (link via Detail → Sources)"
-                className="h-10 w-full rounded-[11px] px-3 text-[13.5px]"
+                className="h-10 w-full rounded-[11px] px-3 text-base sm:text-[13.5px]"
                 style={{
                   backgroundColor: 'var(--surface-2)',
                   color: 'var(--label)',
@@ -1278,7 +1278,7 @@ export function EntryModal({
                   }
                 }}
                 placeholder="Dark Fantasy, Isekai, Action…"
-                className="h-10 flex-1 rounded-[11px] px-3 text-[13.5px]"
+                className="h-10 flex-1 rounded-[11px] px-3 text-base sm:text-[13.5px]"
                 style={{
                   backgroundColor: 'var(--surface-2)',
                   color: 'var(--label)',
@@ -1340,7 +1340,7 @@ export function EntryModal({
                   value={partLabel}
                   onChange={(e) => setPartLabel(e.target.value)}
                   placeholder={category === 'anime' ? 'Season 1' : 'Main Story'}
-                  className="h-9 rounded-[10px] px-3 text-[13px]"
+                  className="h-9 rounded-[10px] px-3 text-base sm:text-[13px]"
                   style={{
                     backgroundColor: 'var(--surface)',
                     color: 'var(--label)',
@@ -1355,7 +1355,7 @@ export function EntryModal({
                   value={partCurrent}
                   onChange={(e) => setPartCurrent(e.target.value)}
                   placeholder="Current (0)"
-                  className="tabular-nums h-9 rounded-[10px] px-3 text-[13px]"
+                  className="tabular-nums h-9 rounded-[10px] px-3 text-base sm:text-[13px]"
                   style={{
                     backgroundColor: 'var(--surface)',
                     color: 'var(--label)',
@@ -1370,7 +1370,7 @@ export function EntryModal({
                   value={partTotal}
                   onChange={(e) => setPartTotal(e.target.value)}
                   placeholder="Total (Ongoing)"
-                  className="tabular-nums h-9 rounded-[10px] px-3 text-[13px]"
+                  className="tabular-nums h-9 rounded-[10px] px-3 text-base sm:text-[13px]"
                   style={{
                     backgroundColor: 'var(--surface)',
                     color: 'var(--label)',
@@ -1390,13 +1390,13 @@ export function EntryModal({
           <button
             type="button"
             onClick={onClose}
-            className="tv-btn-glass rounded-full px-4 py-2 text-[13.5px] font-medium cursor-pointer"
+            className="tv-btn-glass rounded-full px-4 py-2 text-base sm:text-[13.5px] font-medium cursor-pointer"
           >
             Cancel
           </button>
           <button
             type="submit"
-            className="tv-btn-primary rounded-full px-6 py-2 text-[13.5px] font-semibold cursor-pointer"
+            className="tv-btn-primary rounded-full px-6 py-2 text-base sm:text-[13.5px] font-semibold cursor-pointer"
           >
             {mode === 'add' ? 'Add Entry' : 'Save Changes'}
           </button>

@@ -72,6 +72,7 @@ export function SpotlightSearchModal({
   const [openPopover, setOpenPopover] = useState<PopoverKey>(null);
   const [labelSearch, setLabelSearch] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
+  const [sheetHeight, setSheetHeight] = useState<number | null>(null);
 
   // Focus input cleanly on open
   useEffect(() => {
@@ -83,6 +84,34 @@ export function SpotlightSearchModal({
       inputRef.current?.focus();
     }, 20);
     return () => window.clearTimeout(id);
+  }, [open]);
+
+  // Lock background scroll while Search is open (mobile sheet).
+  useEffect(() => {
+    if (!open) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [open]);
+
+  // Track visualViewport so the mobile sheet sits above the iOS keyboard.
+  useEffect(() => {
+    if (!open) return;
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const update = () => {
+      setSheetHeight(window.innerWidth < 640 ? Math.round(vv.height) : null);
+    };
+    update();
+    vv.addEventListener('resize', update);
+    vv.addEventListener('scroll', update);
+    return () => {
+      vv.removeEventListener('resize', update);
+      vv.removeEventListener('scroll', update);
+      setSheetHeight(null);
+    };
   }, [open]);
 
   // Close open filter popover when clicking outside filter bar
@@ -271,7 +300,7 @@ export function SpotlightSearchModal({
       role="dialog"
       aria-modal="true"
       aria-label="Spotlight Search"
-      className="fixed inset-0 z-[70] flex items-start justify-center px-4 pt-[8vh] sm:pt-[10vh]"
+      className="fixed inset-0 z-[70] flex flex-col px-0 pt-0 sm:flex-row sm:items-start sm:justify-center sm:px-4 sm:pt-[10vh]"
     >
       {/* Dimmed blurred backdrop */}
       <button
@@ -285,10 +314,11 @@ export function SpotlightSearchModal({
       {/* Centered macOS Spotlight Command Palette */}
       <div
         data-testid="spotlight-panel"
-        className="tv-spotlight-panel animate-tv-modal relative z-10 flex w-full max-w-[740px] flex-col overflow-visible rounded-[20px]"
+        className="tv-spotlight-panel animate-tv-modal relative z-10 flex h-[100dvh] max-h-[100dvh] w-full max-w-none flex-col overflow-hidden rounded-none pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] sm:h-auto sm:max-h-none sm:max-w-[740px] sm:overflow-visible sm:rounded-[20px] sm:pt-0 sm:pb-0"
         style={{
           border: '1px solid var(--hairline-strong)',
           boxShadow: 'var(--shadow-modal)',
+          ...(sheetHeight ? { height: `${sheetHeight}px`, maxHeight: `${sheetHeight}px` } : {}),
         }}
       >
         {/* 1. Top Search Input Row */}
@@ -304,7 +334,13 @@ export function SpotlightSearchModal({
           <input
             ref={inputRef}
             data-testid="spotlight-input"
-            type="text"
+            type="search"
+            inputMode="search"
+            enterKeyHint="search"
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="none"
+            spellCheck={false}
             value={filters.query}
             onChange={(e) => {
               setFilters((prev) => ({ ...prev, query: e.target.value }));
@@ -312,7 +348,7 @@ export function SpotlightSearchModal({
             }}
             placeholder="Search titles, labels, subcategories, ratings…"
             aria-label="Search library"
-            className="h-full min-w-0 flex-1 bg-transparent text-[17px] font-normal focus:outline-none"
+            className="h-full min-w-0 flex-1 bg-transparent text-base font-normal focus:outline-none sm:text-[17px]"
             style={{ color: 'var(--label)' }}
           />
           {filters.query && (
@@ -323,7 +359,7 @@ export function SpotlightSearchModal({
                 inputRef.current?.focus();
               }}
               aria-label="Clear search query"
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full cursor-pointer transition-colors"
+              className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full cursor-pointer transition-colors"
               style={{
                 backgroundColor: 'var(--cta-glass-bg)',
                 color: 'var(--label-2)',
@@ -332,6 +368,15 @@ export function SpotlightSearchModal({
               <X className="h-3.5 w-3.5" />
             </button>
           )}
+          <button
+            type="button"
+            onClick={onClose}
+            data-testid="spotlight-cancel"
+            className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center px-2 text-[15px] font-medium cursor-pointer sm:hidden"
+            style={{ color: 'var(--label)' }}
+          >
+            Cancel
+          </button>
           <button
             type="button"
             onClick={onClose}
@@ -347,11 +392,46 @@ export function SpotlightSearchModal({
           </button>
         </div>
 
+        {/* Mobile quick category pills (<640px) */}
+        <div
+          data-testid="spotlight-mobile-categories"
+          className="flex items-center gap-1.5 overflow-x-auto px-4 py-2 sm:hidden"
+          style={{ borderBottom: '1px solid var(--hairline)' }}
+        >
+          {(
+            [
+              { value: 'all', label: 'All' },
+              { value: 'anime', label: 'Anime' },
+              { value: 'manga', label: 'Manga' },
+              { value: 'movie', label: 'Movies' },
+            ] as const
+          ).map((opt) => (
+            <button
+              key={opt.value}
+              type="button"
+              aria-pressed={filters.category === opt.value}
+              onClick={() => {
+                setFilters((prev) => ({
+                  ...prev,
+                  category: opt.value,
+                  subcategory: 'all',
+                  statusName: 'all',
+                }));
+                setActiveIndex(0);
+              }}
+              className="inline-flex min-h-[44px] shrink-0 items-center rounded-full px-4 text-[13px] font-semibold cursor-pointer"
+              style={pillStyle(filters.category === opt.value)}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+
         {/* 2. Single-Line Compact Dropdown Filter Bar (Zero 16-chip wall) */}
         <div
           ref={popoverBarRef}
           data-testid="spotlight-filter-bar"
-          className="relative flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 sm:px-5"
+          className="relative hidden flex-wrap items-center justify-between gap-2 px-4 py-2.5 sm:flex sm:px-5"
           style={{ borderBottom: '1px solid var(--hairline)' }}
         >
           <div className="flex flex-wrap items-center gap-1.5">
@@ -799,7 +879,9 @@ export function SpotlightSearchModal({
         <div
           ref={listRef}
           data-testid="spotlight-results"
-          className="max-h-[55vh] overflow-y-auto p-2"
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2 sm:max-h-[55vh] sm:flex-none"
+          onTouchStart={() => inputRef.current?.blur()}
+          onTouchMove={() => inputRef.current?.blur()}
         >
           {results.length > 0 ? (
             <div role="listbox" aria-label="Search results" className="space-y-0.5">
@@ -822,7 +904,7 @@ export function SpotlightSearchModal({
                       onClose();
                       onOpenEntry(entry.id);
                     }}
-                    className="flex h-[68px] w-full items-center gap-3.5 rounded-[12px] px-2.5 text-left transition-colors cursor-pointer"
+                    className="flex min-h-[56px] w-full items-center gap-3 rounded-[12px] px-2.5 py-1.5 text-left transition-colors cursor-pointer sm:gap-3.5 sm:py-0"
                     style={{
                       backgroundColor: isSelected
                         ? 'var(--spotlight-row-hover)'
@@ -831,7 +913,7 @@ export function SpotlightSearchModal({
                   >
                     {/* 96x54px rounded-[8px] cover thumbnail */}
                     <div
-                      className="h-[54px] w-[96px] shrink-0 overflow-hidden rounded-[8px]"
+                      className="h-[52px] w-9 shrink-0 overflow-hidden rounded-[8px] sm:h-[54px] sm:w-[96px]"
                       style={{ boxShadow: '0 0 0 1px var(--hairline)' }}
                     >
                       <CoverArt entry={entry} monogramSize="sm" eager />
@@ -868,7 +950,7 @@ export function SpotlightSearchModal({
                     </div>
 
                     {/* Rating Capsule + Right Chevron */}
-                    <div className="flex shrink-0 items-center gap-2">
+                    <div className="hidden shrink-0 items-center gap-2 sm:flex">
                       <span className="tv-capsule rounded-md px-2 py-1">
                         {entry.rating}
                       </span>

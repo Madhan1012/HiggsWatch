@@ -106,7 +106,7 @@ export function TopBar({
             onClick={onOpenSearch}
             aria-label="Quick Search"
             title="Search (⌘K)"
-            className={`${glassBtn} flex h-9 items-center gap-2 rounded-full px-3.5 text-[13px] font-medium cursor-pointer whitespace-nowrap shrink-0`}
+            className={`${glassBtn} flex h-10 min-h-[40px] items-center gap-2 rounded-full px-3 text-[13px] font-medium cursor-pointer whitespace-nowrap shrink-0 sm:h-9 sm:min-h-0 sm:px-3.5`}
           >
             <Search className="h-3.5 w-3.5 shrink-0" />
             <span className="hidden md:inline whitespace-nowrap">Search</span>
