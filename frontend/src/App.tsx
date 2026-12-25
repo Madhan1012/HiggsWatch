@@ -458,6 +458,7 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
             streamUrl: created.streamUrl,
             jellyfinItemId: created.jellyfinItemId,
             youtubeVideoId: created.youtubeVideoId,
+            altTitles: payload.altTitles,
             parts: created.parts,
           })
           .then((saved) => {
@@ -465,6 +466,26 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
               ...prev,
               entries: prev.entries.map((e) => (e.id === newId ? saved : e)),
             }));
+            // Non-blocking Stage 2: run YouTube auto-discovery in the background for new Anime.
+            if (saved.category === 'anime') {
+              void apiClient
+                .discoverYouTube(saved.id)
+                .then((disc) => {
+                  if (disc.linkedParts > 0) {
+                    return apiClient.getMedia(saved.id).then((refreshed) => {
+                      setState((prev) => ({
+                        ...prev,
+                        entries: prev.entries.map((e) =>
+                          e.id === saved.id ? refreshed : e
+                        ),
+                      }));
+                    });
+                  }
+                })
+                .catch(() => {
+                  // Never surface background discovery errors on modal add.
+                });
+            }
           })
           .catch((err) => {
             setState(snapshot);
@@ -553,6 +574,7 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
           streamUrl: payload.streamUrl ?? '',
           jellyfinItemId: payload.jellyfinItemId ?? '',
           youtubeVideoId: payload.youtubeVideoId ?? '',
+          ...(payload.altTitles && payload.altTitles.length > 0 ? { altTitles: payload.altTitles } : {}),
         })
         .then(async (saved) => {
           // If user clicked Refresh Metadata in Edit mode, non-destructively sync season/episode/chapter totals.

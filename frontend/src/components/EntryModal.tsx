@@ -34,6 +34,7 @@ export interface EntryFormPayload {
   streamUrl?: string;
   jellyfinItemId?: string;
   youtubeVideoId?: string;
+  altTitles?: string[];
   clearAniListId?: boolean;
   clearTmdbId?: boolean;
   mangadexId?: string;
@@ -76,6 +77,7 @@ export function EntryModal({
   const [sectionId, setSectionId] = useState('');
   const [rating, setRating] = useState<RatingTier>('Unrated');
   const [labels, setLabels] = useState<string[]>([]);
+  const [altTitles, setAltTitles] = useState<string[]>([]);
   const [labelDraft, setLabelDraft] = useState('');
   const [coverUrl, setCoverUrl] = useState('');
   const [bannerUrl, setBannerUrl] = useState('');
@@ -361,6 +363,7 @@ export function EntryModal({
       streamUrl: streamUrl.trim() || undefined,
       jellyfinItemId: jellyfinItemId.trim() || undefined,
       youtubeVideoId: parsedYouTubeVideoId || undefined,
+      ...(altTitles.length > 0 ? { altTitles } : {}),
       clearAniListId,
       clearTmdbId,
       ...(clearMangaDexId ? { mangadexId: '' } : {}),
@@ -416,6 +419,9 @@ export function EntryModal({
         cand.id
       );
       setTitle(detail.title || cand.title);
+      if (detail.altTitles && detail.altTitles.length > 0) {
+        setAltTitles(detail.altTitles);
+      }
       if (detail.subcategory && catSubcategories.includes(detail.subcategory)) {
         setSubcategory(detail.subcategory);
       }

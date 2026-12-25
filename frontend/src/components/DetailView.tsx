@@ -1,11 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  Check,
   ChevronDown,
   Edit3,
   ExternalLink,
   Home,
   Link2,
+  Loader2,
   Play,
   RefreshCw,
   Plus,
@@ -33,7 +35,7 @@ import {
   type ResolvedTheme,
 } from '../types/media';
 import { CoverArt } from './Artwork';
-import { apiClient, type JellyfinCandidate } from '../services/api';
+import { apiClient, type JellyfinCandidate, type YouTubeCandidate } from '../services/api';
 import {
   clearPendingLaunch,
   formatEpisodeLabel,
@@ -161,6 +163,8 @@ export function DetailView({
   const [sourceMsg, setSourceMsg] = useState<string | null>(null);
   const [jfQuery, setJfQuery] = useState('');
   const [jfResults, setJfResults] = useState<JellyfinCandidate[] | null>(null);
+  const [ytCandidates, setYtCandidates] = useState<YouTubeCandidate[]>([]);
+  const [ytDiscoverMsg, setYtDiscoverMsg] = useState<string | null>(null);
 
   // Related picker modal
   const [relatedModalOpen, setRelatedModalOpen] = useState(false);
@@ -184,7 +188,27 @@ export function DetailView({
     setAddingLabel(false);
     setRelatedModalOpen(false);
     setPartModalMode(null);
+    setYtDiscoverMsg(null);
   }, [entry.id]);
+
+  useEffect(() => {
+    if (entry.category !== 'anime') {
+      setYtCandidates([]);
+      return;
+    }
+    let cancelled = false;
+    void apiClient
+      .youtubeCandidates(entry.id)
+      .then((res) => {
+        if (!cancelled) setYtCandidates(res.candidates ?? []);
+      })
+      .catch(() => {
+        if (!cancelled) setYtCandidates([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [entry.id, entry.category]);
 
   useEffect(() => {
     let cancelled = false;
@@ -518,6 +542,65 @@ export function DetailView({
       setSourceMsg('YouTube playlist unlinked.');
     } catch (err) {
       setSourceMsg(err instanceof Error ? err.message : 'Unlink failed.');
+    } finally {
+      setSourceBusy(null);
+    }
+  };
+
+  const handleYouTubeAutoFind = async () => {
+    setSourceBusy('yt-discover');
+    setYtDiscoverMsg(null);
+    try {
+      const res = await apiClient.discoverYouTube(entry.id);
+      if (res.linkedParts > 0) {
+        const refreshed = await apiClient.getMedia(entry.id);
+        applyUpdatedEntry(refreshed);
+        setYtDiscoverMsg(
+          `Auto-linked ${res.linkedParts} season${res.linkedParts === 1 ? '' : 's'} (${res.linkedEps} eps).`
+        );
+      } else if (res.queuedCount > 0) {
+        const cands = await apiClient.youtubeCandidates(entry.id);
+        setYtCandidates(cands.candidates ?? []);
+        setYtDiscoverMsg(
+          `Found ${res.queuedCount} candidate${res.queuedCount === 1 ? '' : 's'} to review below.`
+        );
+      } else if (res.skipped === 'already_linked') {
+        setYtDiscoverMsg('All seasons are already linked.');
+      } else if (res.skipped === 'empty_catalog') {
+        setYtDiscoverMsg('Channel catalog is empty — refresh it in Settings → Playback Sources.');
+      } else {
+        setYtDiscoverMsg('No verified JP audio + EN sub match found in catalog.');
+      }
+    } catch (err) {
+      setYtDiscoverMsg(err instanceof Error ? err.message : 'Auto-find failed.');
+    } finally {
+      setSourceBusy(null);
+    }
+  };
+
+  const handleApproveDetailCandidate = async (cand: YouTubeCandidate) => {
+    setSourceBusy(`yt-cand-${cand.id}`);
+    setYtDiscoverMsg(null);
+    try {
+      const res = await apiClient.approveYouTubeCandidate(cand.id);
+      const refreshed = await apiClient.getMedia(entry.id);
+      applyUpdatedEntry(refreshed);
+      setYtCandidates((prev) => prev.filter((c) => c.id !== cand.id));
+      setYtDiscoverMsg(`Linked ${res.channel} · ${res.syncedCount} eps synced.`);
+    } catch (err) {
+      setYtDiscoverMsg(err instanceof Error ? err.message : 'Link failed.');
+    } finally {
+      setSourceBusy(null);
+    }
+  };
+
+  const handleDismissDetailCandidate = async (cand: YouTubeCandidate) => {
+    setSourceBusy(`yt-cand-${cand.id}`);
+    try {
+      await apiClient.dismissYouTubeCandidate(cand.id);
+      setYtCandidates((prev) => prev.filter((c) => c.id !== cand.id));
+    } catch (err) {
+      setYtDiscoverMsg(err instanceof Error ? err.message : 'Dismiss failed.');
     } finally {
       setSourceBusy(null);
     }
@@ -1227,16 +1310,32 @@ export function DetailView({
                 })}
 
                 {entry.category === 'anime' && (
-                  <button
-                    type="button"
-                    aria-pressed={sourcesOpen}
-                    onClick={() => setSourcesOpen((v) => !v)}
-                    data-testid="sources-toggle"
-                    className="tv-btn-glass inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-[12.5px] font-medium cursor-pointer whitespace-nowrap"
-                  >
-                    <Link2 className="h-3.5 w-3.5" />
-                    <span>Sources</span>
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      aria-pressed={sourcesOpen}
+                      onClick={() => setSourcesOpen((v) => !v)}
+                      data-testid="sources-toggle"
+                      className="tv-btn-glass inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-[12.5px] font-medium cursor-pointer whitespace-nowrap"
+                    >
+                      <Link2 className="h-3.5 w-3.5" />
+                      <span>Sources</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={sourceBusy !== null}
+                      onClick={() => void handleYouTubeAutoFind()}
+                      data-testid="yt-auto-find-btn"
+                      className="tv-btn-glass inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-[12.5px] font-medium cursor-pointer whitespace-nowrap disabled:opacity-60"
+                    >
+                      {sourceBusy === 'yt-discover' ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Sparkles className="h-3.5 w-3.5" />
+                      )}
+                      <span>Auto-Find</span>
+                    </button>
+                  </>
                 )}
                 <button
                   type="button"
@@ -1505,6 +1604,66 @@ export function DetailView({
               </div>
             )}
             {sourcesPanel}
+            {ytDiscoverMsg && (
+              <p
+                data-testid="yt-discover-toast"
+                className="px-1 text-[12.5px] font-medium"
+                style={{ color: 'var(--label-2)' }}
+              >
+                {ytDiscoverMsg}
+              </p>
+            )}
+            {entry.category === 'anime' && ytCandidates.length > 0 && (
+              <div
+                data-testid="detail-yt-candidates-banner"
+                className="space-y-2 rounded-[14px] p-3.5"
+                style={{
+                  backgroundColor: 'var(--surface)',
+                  boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                }}
+              >
+                <p className="text-[12px] font-semibold uppercase tracking-[0.05em]" style={{ color: 'var(--label-2)' }}>
+                  Suggested Official YouTube Match{ytCandidates.length > 1 ? 'es' : ''}
+                </p>
+                {ytCandidates.map((cand) => (
+                  <div
+                    key={cand.id}
+                    className="flex flex-wrap items-center justify-between gap-2 border-t pt-2 first:border-t-0 first:pt-0"
+                    style={{ borderColor: 'var(--hairline)' }}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-[13px] font-medium" style={{ color: 'var(--label)' }}>
+                        {cand.channelName} · {cand.rawTitle}
+                      </p>
+                      <p className="text-[11.5px]" style={{ color: 'var(--label-3)' }}>
+                        {cand.partLabel ? `${cand.partLabel} · ` : ''}
+                        {Math.round(cand.score * 100)}% match · {cand.videoCount} videos · {cand.reason}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={sourceBusy !== null}
+                        onClick={() => void handleApproveDetailCandidate(cand)}
+                        className="tv-btn-primary inline-flex h-8 items-center gap-1 rounded-full px-3 text-[12px] font-semibold cursor-pointer disabled:opacity-60"
+                      >
+                        <Check className="h-3 w-3" />
+                        <span>Link</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={sourceBusy !== null}
+                        onClick={() => void handleDismissDetailCandidate(cand)}
+                        className="tv-btn-glass inline-flex h-8 items-center gap-1 rounded-full px-3 text-[12px] font-semibold cursor-pointer disabled:opacity-60"
+                      >
+                        <X className="h-3 w-3" />
+                        <span>Dismiss</span>
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </section>
         )}
 

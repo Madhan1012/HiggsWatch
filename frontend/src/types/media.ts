@@ -161,6 +161,7 @@ export interface MediaEntry {
   streamUrl?: string;
   jellyfinItemId?: string;
   youtubeVideoId?: string;
+  altTitles?: string[];
   parts: MediaPart[];
   relatedIds: string[];
   createdAt: string;

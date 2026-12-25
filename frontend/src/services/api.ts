@@ -190,6 +190,48 @@ export interface YouTubeLinkResponse {
   episodes: PartEpisode[];
 }
 
+export interface YouTubeCatalogChannelCount {
+  channelId: string;
+  channelName: string;
+  channelTier: number;
+  count: number;
+}
+
+export interface YouTubeCatalogStatus {
+  enabled: boolean;
+  includeIndiaChannels: boolean;
+  lastSyncAt: string;
+  running: boolean;
+  lastError?: string;
+  channels: YouTubeCatalogChannelCount[];
+}
+
+export interface YouTubeCandidate {
+  id: number;
+  mediaId: string;
+  mediaTitle?: string;
+  partId?: string;
+  partLabel?: string;
+  playlistId: string;
+  channelName: string;
+  rawTitle: string;
+  firstVideoId?: string;
+  videoCount: number;
+  score: number;
+  reason: string;
+  status: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface YouTubeDiscoverResult {
+  mediaId: string;
+  linkedParts: number;
+  linkedEps: number;
+  queuedCount: number;
+  skipped?: string;
+}
+
 export interface JellyfinTestResult {
   ok: boolean;
   serverName: string;
@@ -244,6 +286,10 @@ export const apiClient = {
     return requestJson<BootstrapResponse>('/api/v1/bootstrap');
   },
 
+  getMedia(id: string): Promise<MediaEntry> {
+    return requestJson<MediaEntry>(`/api/v1/media/${encodeURIComponent(id)}`);
+  },
+
   createMedia(input: {
     id?: string;
     title: string;
@@ -263,6 +309,7 @@ export const apiClient = {
     streamUrl?: string;
     jellyfinItemId?: string;
     youtubeVideoId?: string;
+    altTitles?: string[];
     parts?: MediaPart[];
   }): Promise<MediaEntry> {
     return requestJson<MediaEntry>('/api/v1/media', {
@@ -297,6 +344,7 @@ export const apiClient = {
       streamUrl: string;
       jellyfinItemId: string;
       youtubeVideoId: string;
+      altTitles: string[];
     }>
   ): Promise<MediaEntry> {
     return requestJson<MediaEntry>(`/api/v1/media/${encodeURIComponent(id)}`, {
@@ -678,6 +726,50 @@ export const apiClient = {
     return requestJson<YouTubeLinkResponse>(`/api/v1/parts/${encodeURIComponent(partId)}/youtube`, {
       method: 'DELETE',
     });
+  },
+
+  youtubeCatalogStatus(): Promise<YouTubeCatalogStatus> {
+    return requestJson<YouTubeCatalogStatus>('/api/v1/youtube/catalog/status');
+  },
+
+  youtubeCatalogSync(): Promise<YouTubeCatalogStatus> {
+    return requestJson<YouTubeCatalogStatus>('/api/v1/youtube/catalog/sync', {
+      method: 'POST',
+    });
+  },
+
+  updateYouTubeConfig(patch: {
+    enabled?: boolean;
+    includeIndiaChannels?: boolean;
+  }): Promise<YouTubeCatalogStatus> {
+    return requestJson<YouTubeCatalogStatus>('/api/v1/youtube/config', {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+  },
+
+  youtubeCandidates(mediaId?: string): Promise<{ candidates: YouTubeCandidate[] }> {
+    const qs = mediaId ? `?mediaId=${encodeURIComponent(mediaId)}` : '';
+    return requestJson<{ candidates: YouTubeCandidate[] }>(`/api/v1/youtube/candidates${qs}`);
+  },
+
+  approveYouTubeCandidate(id: number): Promise<{ approved: boolean; playlistId: string; channel: string; syncedCount: number }> {
+    return requestJson(`/api/v1/youtube/candidates/${id}/approve`, {
+      method: 'POST',
+    });
+  },
+
+  dismissYouTubeCandidate(id: number): Promise<{ dismissed: boolean }> {
+    return requestJson(`/api/v1/youtube/candidates/${id}`, {
+      method: 'DELETE',
+    });
+  },
+
+  discoverYouTube(mediaId: string): Promise<YouTubeDiscoverResult> {
+    return requestJson<YouTubeDiscoverResult>(
+      `/api/v1/media/${encodeURIComponent(mediaId)}/youtube/discover`,
+      { method: 'POST' }
+    );
   },
 
   scannerStop(): Promise<ScannerStatus> {

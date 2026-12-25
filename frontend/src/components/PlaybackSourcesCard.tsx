@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Loader2, MonitorPlay, RefreshCw } from 'lucide-react';
-import { apiClient, type JellyfinConfig } from '../services/api';
+import { Check, Loader2, MonitorPlay, RefreshCw, Sparkles, X } from 'lucide-react';
+import {
+  apiClient,
+  type JellyfinConfig,
+  type YouTubeCandidate,
+  type YouTubeCatalogStatus,
+} from '../services/api';
 import { getYouTubeMode, setYouTubeMode, type YouTubeMode } from '../utils/playback';
 
 export function PlaybackSourcesCard() {
@@ -10,6 +15,10 @@ export function PlaybackSourcesCard() {
   const [publicUrl, setPublicUrl] = useState('');
   const [apiKeyDraft, setApiKeyDraft] = useState('');
   const [ytMode, setYtMode] = useState<YouTubeMode>(() => getYouTubeMode());
+  const [ytStatus, setYtStatus] = useState<YouTubeCatalogStatus | null>(null);
+  const [ytCandidates, setYtCandidates] = useState<YouTubeCandidate[]>([]);
+  const [ytBusy, setYtBusy] = useState<string | null>(null);
+  const [ytMsg, setYtMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
@@ -25,9 +34,105 @@ export function PlaybackSourcesCard() {
     }
   }, []);
 
+  const loadYouTube = useCallback(async () => {
+    try {
+      const [status, cands] = await Promise.all([
+        apiClient.youtubeCatalogStatus(),
+        apiClient.youtubeCandidates(),
+      ]);
+      setYtStatus(status);
+      setYtCandidates(cands.candidates ?? []);
+    } catch {
+      // Non-fatal if scanner is not ready.
+    }
+  }, []);
+
   useEffect(() => {
     void load();
-  }, [load]);
+    void loadYouTube();
+  }, [load, loadYouTube]);
+
+  // Poll gently while catalog sync is running.
+  useEffect(() => {
+    if (!ytStatus?.running) return;
+    const id = window.setInterval(() => {
+      void loadYouTube();
+    }, 2500);
+    return () => window.clearInterval(id);
+  }, [ytStatus?.running, loadYouTube]);
+
+  const handleToggleYtDiscovery = async () => {
+    if (!ytStatus) return;
+    setYtBusy('toggle');
+    setYtMsg(null);
+    try {
+      const next = await apiClient.updateYouTubeConfig({ enabled: !ytStatus.enabled });
+      setYtStatus(next);
+    } catch (err) {
+      setYtMsg(err instanceof Error ? err.message : 'Update failed.');
+    } finally {
+      setYtBusy(null);
+    }
+  };
+
+  const handleToggleIndia = async () => {
+    if (!ytStatus) return;
+    setYtBusy('india');
+    setYtMsg(null);
+    try {
+      const next = await apiClient.updateYouTubeConfig({
+        includeIndiaChannels: !ytStatus.includeIndiaChannels,
+      });
+      setYtStatus(next);
+    } catch (err) {
+      setYtMsg(err instanceof Error ? err.message : 'Update failed.');
+    } finally {
+      setYtBusy(null);
+    }
+  };
+
+  const handleCatalogSync = async () => {
+    setYtBusy('sync');
+    setYtMsg(null);
+    try {
+      const next = await apiClient.youtubeCatalogSync();
+      setYtStatus(next);
+      setYtMsg('Catalog refresh started.');
+    } catch (err) {
+      setYtMsg(err instanceof Error ? err.message : 'Catalog refresh failed.');
+    } finally {
+      setYtBusy(null);
+    }
+  };
+
+  const handleApproveCandidate = async (cand: YouTubeCandidate) => {
+    setYtBusy(`approve-${cand.id}`);
+    setYtMsg(null);
+    try {
+      const res = await apiClient.approveYouTubeCandidate(cand.id);
+      setYtCandidates((prev) => prev.filter((c) => c.id !== cand.id));
+      setYtMsg(
+        `Linked ${cand.mediaTitle || 'entry'} · ${res.channel} (${res.syncedCount} eps)`
+      );
+    } catch (err) {
+      setYtMsg(err instanceof Error ? err.message : 'Link failed.');
+    } finally {
+      setYtBusy(null);
+    }
+  };
+
+  const handleDismissCandidate = async (cand: YouTubeCandidate) => {
+    setYtBusy(`dismiss-${cand.id}`);
+    setYtMsg(null);
+    try {
+      await apiClient.dismissYouTubeCandidate(cand.id);
+      setYtCandidates((prev) => prev.filter((c) => c.id !== cand.id));
+    } catch (err) {
+      setYtMsg(err instanceof Error ? err.message : 'Dismiss failed.');
+    } finally {
+      setYtBusy(null);
+    }
+  };
 
   const handleSave = async () => {
     setBusy('save');
@@ -94,12 +199,16 @@ export function PlaybackSourcesCard() {
   };
 
   const inputClass =
-    'h-10 w-full rounded-[11px] px-3 text-[13.5px] focus:outline-none';
+    'h-10 w-full rounded-[11px] px-3 text-[16px] sm:text-[13.5px] focus:outline-none';
   const inputStyle = {
     backgroundColor: 'var(--surface-2)',
     color: 'var(--label)',
     boxShadow: 'inset 0 0 0 1px var(--hairline)',
   } as React.CSSProperties;
+
+  const visibleChannels = (ytStatus?.channels ?? []).filter(
+    (ch) => ch.channelTier <= 2 || ytStatus?.includeIndiaChannels || ch.count > 0
+  );
 
   return (
     <section data-testid="playback-sources-card" aria-label="Playback sources" className="space-y-2.5">
@@ -161,6 +270,166 @@ export function PlaybackSourcesCard() {
             Open in YouTube launches the native app on iPhone/iPad so YouTube Premium stays ad-free.
             Inline Theater plays directly inside HiggsWatch on desktop.
           </p>
+        </div>
+
+        {/* YouTube Auto-Discovery (Official Catalog Index) */}
+        <div
+          data-testid="yt-auto-discovery-section"
+          className="space-y-3 border-t pt-4"
+          style={{ borderColor: 'var(--hairline)' }}
+        >
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <p className="flex items-center gap-2 text-[13.5px] font-semibold" style={{ color: 'var(--label)' }}>
+                <Sparkles className="h-4 w-4" />
+                <span>YouTube Auto-Discovery</span>
+              </p>
+              <p className="mt-0.5 text-[12px]" style={{ color: 'var(--label-3)' }}>
+                Matches Anime against cached Muse Asia &amp; Ani-One Asia catalogs (JP audio + EN sub).
+              </p>
+            </div>
+            <button
+              type="button"
+              data-testid="yt-discovery-toggle"
+              disabled={!ytStatus || ytBusy !== null}
+              aria-pressed={ytStatus?.enabled ?? false}
+              onClick={() => void handleToggleYtDiscovery()}
+              className="h-8 shrink-0 rounded-full px-4 text-[12.5px] font-semibold cursor-pointer transition-colors disabled:opacity-60"
+              style={{
+                backgroundColor: ytStatus?.enabled ? 'var(--cta-primary-bg)' : 'var(--surface-2)',
+                color: ytStatus?.enabled ? 'var(--cta-primary-fg)' : 'var(--label-2)',
+                boxShadow: ytStatus?.enabled ? undefined : 'inset 0 0 0 1px var(--hairline)',
+              }}
+            >
+              {ytStatus?.enabled ? 'On' : 'Off'}
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <p className="text-[13px] font-medium" style={{ color: 'var(--label)' }}>
+                Include Muse India &amp; Ani-One India (EN Sub fallback)
+              </p>
+              <p className="text-[12px]" style={{ color: 'var(--label-3)' }}>
+                Optional fallback when Asia channels lack a title; Hindi/Tamil/Telugu/English dubs are automatically filtered out.
+              </p>
+            </div>
+            <button
+              type="button"
+              data-testid="yt-india-toggle"
+              disabled={!ytStatus || ytBusy !== null}
+              aria-pressed={ytStatus?.includeIndiaChannels ?? false}
+              onClick={() => void handleToggleIndia()}
+              className="h-8 shrink-0 rounded-full px-4 text-[12.5px] font-semibold cursor-pointer transition-colors disabled:opacity-60"
+              style={{
+                backgroundColor: ytStatus?.includeIndiaChannels ? 'var(--cta-primary-bg)' : 'var(--surface-2)',
+                color: ytStatus?.includeIndiaChannels ? 'var(--cta-primary-fg)' : 'var(--label-2)',
+                boxShadow: ytStatus?.includeIndiaChannels ? undefined : 'inset 0 0 0 1px var(--hairline)',
+              }}
+            >
+              {ytStatus?.includeIndiaChannels ? 'On' : 'Off'}
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <div className="space-y-0.5 text-[12px]" style={{ color: 'var(--label-2)' }}>
+              <p>
+                {visibleChannels.length > 0
+                  ? visibleChannels.map((ch) => `${ch.channelName}: ${ch.count}`).join(' · ')
+                  : 'No cached playlists yet'}
+              </p>
+              <p className="text-[11.5px]" style={{ color: 'var(--label-3)' }}>
+                {ytStatus?.running
+                  ? 'Refreshing official channel catalogs…'
+                  : ytStatus?.lastSyncAt
+                  ? `Last catalog sync: ${new Date(ytStatus.lastSyncAt).toLocaleString()}`
+                  : 'Catalog has not been synced yet'}
+              </p>
+            </div>
+            <button
+              type="button"
+              data-testid="yt-catalog-sync-btn"
+              disabled={ytBusy !== null || ytStatus?.running}
+              onClick={() => void handleCatalogSync()}
+              className="tv-btn-glass inline-flex h-9 items-center gap-2 rounded-full px-4 text-[13px] font-semibold cursor-pointer disabled:opacity-60"
+            >
+              {ytBusy === 'sync' || ytStatus?.running ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="h-3.5 w-3.5" />
+              )}
+              <span>Refresh Channel Catalog</span>
+            </button>
+          </div>
+
+          {(ytMsg || ytStatus?.lastError) && (
+            <p className="text-[12.5px] font-medium" style={{ color: 'var(--label-2)' }}>
+              {ytMsg || ytStatus?.lastError}
+            </p>
+          )}
+
+          {ytCandidates.length > 0 && (
+            <div
+              data-testid="yt-candidates-review"
+              className="space-y-2 rounded-[12px] p-3"
+              style={{
+                backgroundColor: 'var(--surface-2)',
+                boxShadow: 'inset 0 0 0 1px var(--hairline)',
+              }}
+            >
+              <div className="flex items-center justify-between">
+                <p className="text-[12.5px] font-semibold" style={{ color: 'var(--label)' }}>
+                  YouTube Matches to Review ({ytCandidates.length})
+                </p>
+              </div>
+              <div className="space-y-2">
+                {ytCandidates.map((cand) => (
+                  <div
+                    key={cand.id}
+                    className="flex flex-wrap items-center justify-between gap-2 border-t pt-2 first:border-t-0 first:pt-0"
+                    style={{ borderColor: 'var(--hairline)' }}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-[12.5px] font-semibold" style={{ color: 'var(--label)' }}>
+                        {cand.mediaTitle}
+                        {cand.partLabel ? ` · ${cand.partLabel}` : ''}
+                      </p>
+                      <p className="truncate text-[12px]" style={{ color: 'var(--label-2)' }}>
+                        {cand.channelName} · {cand.rawTitle}
+                      </p>
+                      <p className="text-[11px]" style={{ color: 'var(--label-3)' }}>
+                        {Math.round(cand.score * 100)}% match · {cand.videoCount} videos · {cand.reason}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={ytBusy !== null}
+                        onClick={() => void handleApproveCandidate(cand)}
+                        className="tv-btn-primary inline-flex h-8 items-center gap-1 rounded-full px-3 text-[12px] font-semibold cursor-pointer disabled:opacity-60"
+                      >
+                        {ytBusy === `approve-${cand.id}` ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <Check className="h-3 w-3" />
+                        )}
+                        <span>Link</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={ytBusy !== null}
+                        onClick={() => void handleDismissCandidate(cand)}
+                        className="tv-btn-glass inline-flex h-8 items-center gap-1 rounded-full px-3 text-[12px] font-semibold cursor-pointer disabled:opacity-60"
+                      >
+                        <X className="h-3 w-3" />
+                        <span>Dismiss</span>
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Local Jellyfin */}
