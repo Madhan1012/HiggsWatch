@@ -15,6 +15,7 @@ import (
 	"higgswatch/internal/lookup"
 	"higgswatch/internal/models"
 	"higgswatch/internal/service"
+	"higgswatch/internal/youtube"
 )
 
 // ErrAlreadyRunning is returned when POST /api/v1/scanner/run is called while a scan is active.
@@ -128,6 +129,7 @@ type Options struct {
 	OverrideForce bool
 	OverridePrio  string
 	TickInterval  time.Duration
+	YouTubeClient *youtube.Client
 }
 
 // Scanner runs single-flight routine metadata scans with low RAM overhead.
@@ -135,6 +137,7 @@ type Scanner struct {
 	db     *sql.DB
 	svc    *service.Service
 	lookup *lookup.Client
+	yt     *youtube.Client
 
 	disablePacing bool
 	overrideForce bool
@@ -157,10 +160,15 @@ type Scanner struct {
 
 // New constructs a Scanner backed by db, svc, and lookupClient.
 func New(conn *sql.DB, svc *service.Service, lookupClient *lookup.Client, opts Options) *Scanner {
+	ytClient := opts.YouTubeClient
+	if ytClient == nil {
+		ytClient = youtube.NewClient(youtube.Options{})
+	}
 	s := &Scanner{
 		db:            conn,
 		svc:           svc,
 		lookup:        lookupClient,
+		yt:            ytClient,
 		disablePacing: opts.DisablePacing,
 		overrideForce: opts.OverrideForce,
 		overridePrio:  strings.TrimSpace(opts.OverridePrio),
@@ -806,6 +814,66 @@ func (s *Scanner) runScan(ctx context.Context, req RunRequest) {
 		}
 		s.bumpProcessed()
 		s.paceForProvider(ctx, detail.Provider)
+	}
+
+	// Scheduled (smart) scans politely re-sync linked YouTube playlists for
+	// active sections whose mapped episode count trails the known total.
+	if strings.EqualFold(req.Mode, "smart_routine") || req.SmartActiveOnly {
+		s.resyncYouTubePlaylists(ctx)
+	}
+}
+
+// resyncYouTubePlaylists refreshes linked playlists needing more episodes.
+func (s *Scanner) resyncYouTubePlaylists(ctx context.Context) {
+	if s.yt == nil || s.svc == nil {
+		return
+	}
+	boot, err := s.svc.Bootstrap()
+	if err != nil {
+		return
+	}
+	for _, e := range boot.Entries {
+		if e.Category != models.CategoryAnime || !isActiveSectionForSmartScan(e.SectionID, e.IsRewatch) {
+			continue
+		}
+		for _, part := range e.Parts {
+			if strings.TrimSpace(part.YouTubePlaylistID) == "" {
+				continue
+			}
+			mapped := 0
+			for _, ep := range part.Episodes {
+				if ep.YouTubeVideoID != "" {
+					mapped++
+				}
+			}
+			if part.Total != nil && mapped >= *part.Total {
+				continue
+			}
+			if ctx.Err() != nil {
+				return
+			}
+			res, err := s.yt.ResolvePlaylist(ctx, part.YouTubePlaylistID)
+			if err != nil || len(res.Episodes) == 0 {
+				continue
+			}
+			eps := make([]models.PartEpisode, 0, len(res.Episodes))
+			for _, yep := range res.Episodes {
+				eps = append(eps, models.PartEpisode{EpisodeNum: yep.EpisodeNum, Title: yep.Title, YouTubeVideoID: yep.VideoID, DurationSec: yep.DurationSec})
+			}
+			if _, err := s.svc.UpsertYouTubeEpisodes(part.ID, part.YouTubePlaylistID, res.Channel, eps); err != nil {
+				continue
+			}
+			s.addChangeLog(fmt.Sprintf("%s: YouTube %s synced %d eps", e.Title, part.Label, len(eps)))
+			if !s.disablePacing {
+				timer := time.NewTimer(1500 * time.Millisecond)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return
+				case <-timer.C:
+				}
+			}
+		}
 	}
 }
 

@@ -20,6 +20,7 @@ import (
 	"higgswatch/internal/scanner"
 	"higgswatch/internal/service"
 	"higgswatch/internal/web"
+	"higgswatch/internal/youtube"
 )
 
 func main() {
@@ -64,12 +65,14 @@ func main() {
 		TMDBToken: cfg.TMDBToken,
 		FanartKey: cfg.FanartKey,
 	})
+	ytClient := youtube.NewClient(youtube.Options{})
 	sc := scanner.New(conn, svc, lookupClient, scanner.Options{
 		OverrideForce: cfg.ForceOverwriteManual,
 		OverridePrio:  cfg.CoverSourcePriority,
+		YouTubeClient: ytClient,
 	})
 	bk := backup.New(conn, cfg.DBPath)
-	api.New(svc, api.WithLookupClient(lookupClient), api.WithScanner(sc), api.WithBackupManager(bk)).Register(mux)
+	api.New(svc, api.WithLookupClient(lookupClient), api.WithScanner(sc), api.WithBackupManager(bk), api.WithYouTubeClient(ytClient)).Register(mux)
 
 	spa, err := web.Handler()
 	if err != nil {

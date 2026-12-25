@@ -12,6 +12,7 @@ import (
 	"higgswatch/internal/models"
 	"higgswatch/internal/scanner"
 	"higgswatch/internal/service"
+	"higgswatch/internal/youtube"
 )
 
 const maxJSONBodyBytes = 10 << 20 // 10 MiB limit for import backups
@@ -22,6 +23,7 @@ type Handler struct {
 	lookup  *lookup.Client
 	scanner *scanner.Scanner
 	backups *backup.Manager
+	yt      *youtube.Client
 }
 
 // New constructs a Handler backed by svc.
@@ -48,6 +50,15 @@ func WithLookupClient(c *lookup.Client) Option {
 	}
 }
 
+// WithYouTubeClient injects the keyless YouTube resolver.
+func WithYouTubeClient(c *youtube.Client) Option {
+	return func(h *Handler) {
+		if c != nil {
+			h.yt = c
+		}
+	}
+}
+
 // WithScanner injects the routine metadata scanner service.
 func WithScanner(s *scanner.Scanner) Option {
 	return func(h *Handler) {
@@ -65,6 +76,7 @@ func WithBackupManager(b *backup.Manager) Option {
 // Register mounts all API routes and /healthz onto mux.
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /healthz", h.handleHealthz)
+	h.registerYouTubeRoutes(mux)
 
 	mux.HandleFunc("GET /api/v1/bootstrap", h.handleBootstrap)
 

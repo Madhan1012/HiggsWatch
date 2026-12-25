@@ -1,0 +1,520 @@
+// Package youtube resolves official YouTube playlist episodes without API keys,
+// yt-dlp, or external binaries. Primary source is ytInitialData embedded in the
+// playlist page HTML; fallback is YouTube's official keyless Atom feed.
+package youtube
+
+import (
+	"context"
+	"encoding/json"
+	"encoding/xml"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	defaultBaseURL = "https://www.youtube.com"
+	maxBodyBytes   = 4 << 20 // 4 MiB hard cap per HTML response (spec Phase 2)
+	maxFeedBytes   = 1 << 20
+	userAgent      = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+)
+
+var (
+	videoIDRe    = regexp.MustCompile(`^[A-Za-z0-9_-]{11}$`)
+	playlistIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{12,64}$`)
+	clipRe       = regexp.MustCompile(`(?i)\b(PV|Trailer|Teaser|Preview|OP|ED|Opening|Ending|Recap|CM|Promo)\b`)
+)
+
+// Episode is one resolved playlist entry mapped to an episode number.
+type Episode struct {
+	EpisodeNum  int
+	VideoID     string
+	Title       string
+	DurationSec *int
+}
+
+// PlaylistResult is the outcome of resolving a playlist.
+type PlaylistResult struct {
+	PlaylistID string
+	Channel    string
+	Episodes   []Episode
+}
+
+// Options customizes a Client (used by tests to point at httptest servers).
+type Options struct {
+	HTTPClient *http.Client
+	BaseURL    string
+}
+
+// Client fetches playlist pages with a bounded HTTP client.
+type Client struct {
+	http *http.Client
+	base string
+}
+
+// NewClient constructs a Client with a 12s timeout by default.
+func NewClient(opts Options) *Client {
+	h := opts.HTTPClient
+	if h == nil {
+		h = &http.Client{Timeout: 12 * time.Second}
+	}
+	base := strings.TrimRight(opts.BaseURL, "/")
+	if base == "" {
+		base = defaultBaseURL
+	}
+	return &Client{http: h, base: base}
+}
+
+func validVideoID(s string) bool    { return videoIDRe.MatchString(s) }
+func validPlaylistID(s string) bool { return playlistIDRe.MatchString(s) }
+
+// ParsePlaylistID accepts playlist/watch URLs (incl. m.youtube.com), raw IDs.
+func ParsePlaylistID(input string) (string, error) {
+	s := strings.TrimSpace(input)
+	if s == "" {
+		return "", fmt.Errorf("empty playlist URL or ID")
+	}
+	if validPlaylistID(s) {
+		return s, nil
+	}
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "", fmt.Errorf("invalid playlist URL %q", input)
+	}
+	if lst := u.Query().Get("list"); lst != "" {
+		if !validPlaylistID(lst) {
+			return "", fmt.Errorf("invalid playlist ID %q", lst)
+		}
+		return lst, nil
+	}
+	return "", fmt.Errorf("no list= parameter in URL %q", input)
+}
+
+// ParseVideoID accepts watch/youtu.be/shorts URLs or a raw 11-char ID.
+func ParseVideoID(input string) (string, error) {
+	s := strings.TrimSpace(input)
+	if s == "" {
+		return "", fmt.Errorf("empty video URL or ID")
+	}
+	if validVideoID(s) {
+		return s, nil
+	}
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "", fmt.Errorf("invalid video URL %q", input)
+	}
+	switch {
+	case u.Query().Get("v") != "":
+		v := u.Query().Get("v")
+		if !validVideoID(v) {
+			return "", fmt.Errorf("invalid video ID %q", v)
+		}
+		return v, nil
+	case strings.Contains(strings.ToLower(u.Host), "youtu.be"):
+		v := strings.Trim(strings.TrimPrefix(u.Path, "/"), "/")
+		if !validVideoID(v) {
+			return "", fmt.Errorf("invalid video ID %q", v)
+		}
+		return v, nil
+	case strings.HasPrefix(u.Path, "/shorts/"):
+		v := strings.Trim(strings.TrimPrefix(u.Path, "/shorts/"), "/")
+		if !validVideoID(v) {
+			return "", fmt.Errorf("invalid video ID %q", v)
+		}
+		return v, nil
+	}
+	return "", fmt.Errorf("no video ID in URL %q", input)
+}
+
+func (c *Client) fetch(ctx context.Context, url string, limit int64, consent bool) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", userAgent)
+	req.Header.Set("Accept-Language", "en-US,en;q=0.9")
+	if consent {
+		req.Header.Set("Cookie", "CONSENT=YES+cb")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		return nil, fmt.Errorf("youtube fetch %s: HTTP %d", url, resp.StatusCode)
+	}
+	return io.ReadAll(io.LimitReader(resp.Body, limit))
+}
+
+// ResolvePlaylist fetches a playlist by ID, trying ytInitialData then Atom RSS.
+func (c *Client) ResolvePlaylist(ctx context.Context, playlistID string) (PlaylistResult, error) {
+	if !validPlaylistID(playlistID) {
+		return PlaylistResult{}, fmt.Errorf("invalid playlist ID %q", playlistID)
+	}
+	pageURL := c.base + "/playlist?list=" + url.QueryEscape(playlistID)
+	if body, err := c.fetch(ctx, pageURL, maxBodyBytes, true); err == nil {
+		r, perr := ParseYtInitialData(body)
+		if perr == nil && len(r.Episodes) > 0 {
+			r.PlaylistID = playlistID
+			return r, nil
+		}
+	}
+	// Atom RSS fallback (official, keyless; up to 15 entries).
+	feedURL := c.base + "/feeds/videos.xml?playlist_id=" + url.QueryEscape(playlistID)
+	body, err := c.fetch(ctx, feedURL, maxFeedBytes, false)
+	if err != nil {
+		return PlaylistResult{}, fmt.Errorf("playlist resolve failed (ytInitialData and Atom RSS): %w", err)
+	}
+	r, err := ParseAtomFeed(body)
+	if err != nil {
+		return PlaylistResult{}, err
+	}
+	r.PlaylistID = playlistID
+	return r, nil
+}
+
+// --- ytInitialData parsing -------------------------------------------------
+
+type rawVideo struct {
+	VideoID       string
+	Title         string
+	DurationSec   *int
+	Channel       string
+	IsShorts      bool `json:"-"`
+	order         int
+	episodeNum    int
+	hasEpisodeNum bool
+}
+
+// ExtractYtInitialJSON returns the balanced JSON object after ytInitialData =.
+func ExtractYtInitialJSON(html []byte) ([]byte, error) {
+	idx := strings.Index(string(html), "var ytInitialData =")
+	if idx < 0 {
+		idx = strings.Index(string(html), "ytInitialData =")
+	}
+	if idx < 0 {
+		return nil, fmt.Errorf("ytInitialData not found")
+	}
+	start := strings.Index(string(html[idx:]), "{")
+	if start < 0 {
+		return nil, fmt.Errorf("ytInitialData object not found")
+	}
+	start += idx
+	depth := 0
+	inStr := false
+	esc := false
+	for i := start; i < len(html); i++ {
+		ch := html[i]
+		if inStr {
+			if esc {
+				esc = false
+			} else if ch == '\\' {
+				esc = true
+			} else if ch == '"' {
+				inStr = false
+			}
+			continue
+		}
+		switch ch {
+		case '"':
+			inStr = true
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return html[start : i+1], nil
+			}
+		}
+	}
+	return nil, fmt.Errorf("unterminated ytInitialData object")
+}
+
+func runsText(v any) string {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return ""
+	}
+	if s, ok := m["simpleText"].(string); ok {
+		return s
+	}
+	var b strings.Builder
+	if runs, ok := m["runs"].([]any); ok {
+		for _, r := range runs {
+			if rm, ok := r.(map[string]any); ok {
+				if t, ok := rm["text"].(string); ok {
+					b.WriteString(t)
+				}
+			}
+		}
+	}
+	return b.String()
+}
+
+func walkPlaylistVideos(node any, out *[]rawVideo) {
+	switch n := node.(type) {
+	case map[string]any:
+		for key, val := range n {
+			if key == "playlistVideoListRenderer" {
+				if rm, ok := val.(map[string]any); ok {
+					if contents, ok := rm["contents"].([]any); ok {
+						for _, item := range contents {
+							im, ok := item.(map[string]any)
+							if !ok {
+								continue
+							}
+							rend, ok := im["playlistVideoRenderer"].(map[string]any)
+							if !ok {
+								continue
+							}
+							rv := rawVideo{order: len(*out)}
+							if s, ok := rend["videoId"].(string); ok {
+								rv.VideoID = s
+							}
+							rv.Title = runsText(rend["title"])
+							if ls, ok := rend["lengthSeconds"]; ok {
+								var secs int64
+								switch v := ls.(type) {
+								case float64:
+									secs = int64(v)
+								case string:
+									secs, _ = strconv.ParseInt(v, 10, 64)
+								}
+								if secs > 0 {
+									iv := int(secs)
+									rv.DurationSec = &iv
+								}
+							}
+							if bl, ok := rend["shortBylineText"]; ok {
+								rv.Channel = runsText(bl)
+							}
+							if _, isShort := im["reelWatchEndpoint"]; isShort {
+								rv.IsShorts = true
+							}
+							if _, isShort := rend["reelWatchEndpoint"]; isShort {
+								rv.IsShorts = true
+							}
+							for k := range rend {
+								if strings.Contains(k, "reel") {
+									rv.IsShorts = true
+								}
+							}
+							*out = append(*out, rv)
+						}
+					}
+				}
+				continue
+			}
+			walkPlaylistVideos(val, out)
+		}
+	case []any:
+		for _, v := range n {
+			walkPlaylistVideos(v, out)
+		}
+	}
+}
+
+// ParseYtInitialData extracts and maps episodes from a playlist page body.
+func ParseYtInitialData(body []byte) (PlaylistResult, error) {
+	js, err := ExtractYtInitialJSON(body)
+	if err != nil {
+		return PlaylistResult{}, err
+	}
+	var root any
+	if err := json.Unmarshal(js, &root); err != nil {
+		return PlaylistResult{}, fmt.Errorf("ytInitialData JSON: %w", err)
+	}
+	var raws []rawVideo
+	walkPlaylistVideos(root, &raws)
+	return PlaylistResult{Episodes: MapEpisodes(rawsToInternal(raws)), Channel: firstChannel(raws)}, nil
+}
+
+type internalVideo struct {
+	VideoID       string
+	Title         string
+	DurationSec   *int
+	Channel       string
+	IsShorts      bool
+	order         int
+	episodeNum    int
+	hasEpisodeNum bool
+}
+
+func rawsToInternal(in []rawVideo) []internalVideo {
+	out := make([]internalVideo, 0, len(in))
+	for _, r := range in {
+		out = append(out, internalVideo{VideoID: r.VideoID, Title: r.Title, DurationSec: r.DurationSec, Channel: r.Channel, IsShorts: r.IsShorts, order: r.order})
+	}
+	return out
+}
+
+func firstChannel(in []rawVideo) string {
+	for _, r := range in {
+		if strings.TrimSpace(r.Channel) != "" {
+			return strings.TrimSpace(r.Channel)
+		}
+	}
+	return ""
+}
+
+// MapEpisodes assigns episode numbers: explicit numbers win; sequential order otherwise.
+func MapEpisodes(in []internalVideo) []Episode {
+	var kept []internalVideo
+	anyNumbered := false
+	for _, v := range in {
+		if !validVideoID(v.VideoID) || v.IsShorts {
+			continue
+		}
+		title := strings.TrimSpace(v.Title)
+		if title == "[Private video]" || title == "[Deleted video]" || title == "" {
+			continue
+		}
+		v.Title = title
+		if n, ok := ExtractEpisodeNum(title); ok {
+			v.episodeNum, v.hasEpisodeNum, anyNumbered = n, true, true
+		}
+		kept = append(kept, v)
+	}
+	var final []internalVideo
+	if anyNumbered {
+		for _, v := range kept {
+			if !v.hasEpisodeNum {
+				continue // unnumbered clips (PV/OP/extras) dropped when numbered exist
+			}
+			if IsNonEpisodeClip(v.Title) && !v.hasEpisodeNum {
+				continue
+			}
+			final = append(final, v)
+		}
+	} else {
+		for _, v := range kept {
+			if IsNonEpisodeClip(v.Title) {
+				continue
+			}
+			final = append(final, v)
+		}
+		if len(final) == 0 {
+			final = kept // last resort: sequential order for everything playable
+		}
+	}
+	seen := map[int]bool{}
+	var eps []Episode
+	for i, v := range final {
+		num := v.episodeNum
+		if !v.hasEpisodeNum {
+			num = i + 1
+		}
+		if num <= 0 || seen[num] {
+			continue
+		}
+		seen[num] = true
+		eps = append(eps, Episode{EpisodeNum: num, VideoID: v.VideoID, Title: v.Title, DurationSec: v.DurationSec})
+	}
+	// Stable sort by episode number.
+	for i := 1; i < len(eps); i++ {
+		for j := i; j > 0 && eps[j].EpisodeNum < eps[j-1].EpisodeNum; j-- {
+			eps[j], eps[j-1] = eps[j-1], eps[j]
+		}
+	}
+	return eps
+}
+
+// IsNonEpisodeClip reports PV/Trailer/OP-style titles.
+func IsNonEpisodeClip(title string) bool { return clipRe.MatchString(title) }
+
+// --- Atom RSS fallback -----------------------------------------------------
+
+type atomFeed struct {
+	XMLName xml.Name `xml:"feed"`
+	Entries []struct {
+		ID     string `xml:"id"`
+		Title  string `xml:"title"`
+		Author struct {
+			Name string `xml:"name"`
+		} `xml:"author"`
+	} `xml:"entry"`
+}
+
+// ParseAtomFeed parses YouTube's official keyless playlist Atom feed.
+func ParseAtomFeed(body []byte) (PlaylistResult, error) {
+	var feed atomFeed
+	if err := xml.Unmarshal(body, &feed); err != nil {
+		return PlaylistResult{}, fmt.Errorf("atom feed: %w", err)
+	}
+	var raws []rawVideo
+	channel := ""
+	for i, e := range feed.Entries {
+		vid, err := ParseVideoID(strings.TrimSpace(e.ID))
+		if err != nil {
+			// id is a watch URL; also try trailing v= parsing best-effort.
+			continue
+		}
+		if channel == "" {
+			channel = strings.TrimSpace(e.Author.Name)
+		}
+		raws = append(raws, rawVideo{VideoID: vid, Title: strings.TrimSpace(e.Title), Channel: channel, order: i})
+	}
+	return PlaylistResult{Channel: channel, Episodes: MapEpisodes(rawsToInternal(raws))}, nil
+}
+
+// --- Episode number extraction ---------------------------------------------
+
+var (
+	reSeasonEpisode = regexp.MustCompile(`(?i)\bS(?:eason)?\s*\d{1,2}\s*E(\d{1,4})\b`)
+	reEpisodeWord   = regexp.MustCompile(`(?i)\b(?:episode|ep\.?)\s*\.?\s*#?\s*(\d{1,4})\b`)
+	reHash          = regexp.MustCompile(`#(\d{1,4})\b`)
+	reBracket       = regexp.MustCompile(`\[\s*(\d{1,4})\s*\]`)
+	reDashNum       = regexp.MustCompile(`\s-\s(\d{1,4})\b`)
+	reTrailingNum   = regexp.MustCompile(`(\d{1,4})\s*(?:\[|\()]?\s*$`)
+	reExplicitE     = regexp.MustCompile(`(?i)(?:^|[\s\-\[])E(\d{1,4})\b`)
+)
+
+func plausibleEpisode(n int, token string) (int, bool) {
+	if n <= 0 {
+		return 0, false
+	}
+	// Reject years and common resolutions masquerading as episode numbers.
+	switch n {
+	case 480, 720, 1080, 2160, 4320:
+		return 0, false
+	}
+	if len(token) == 4 && (strings.HasPrefix(token, "19") || strings.HasPrefix(token, "20")) && n >= 1900 && n <= 2100 {
+		return 0, false
+	}
+	return n, true
+}
+
+// ExtractEpisodeNum extracts an episode number from a Muse/Ani-One style title.
+func ExtractEpisodeNum(title string) (int, bool) {
+	// Reject pure resolution/year tokens early for the loose patterns, but
+	// strong patterns (Episode N / S2E03) may still legitimately match.
+	patterns := []*regexp.Regexp{reSeasonEpisode, reEpisodeWord, reHash, reBracket, reDashNum, reExplicitE, reTrailingNum}
+	for idx, re := range patterns {
+		m := re.FindStringSubmatch(title)
+		if m == nil {
+			continue
+		}
+		n, err := strconv.Atoi(m[1])
+		if err != nil {
+			continue
+		}
+		// For loose patterns, skip if the captured token is part of "1080p" etc.
+		if idx >= 2 {
+			loc := re.FindStringSubmatchIndex(title)
+			if loc != nil && loc[3] < len(title) && (title[loc[3]] == 'p' || title[loc[3]] == 'P') {
+				continue
+			}
+		}
+		if v, ok := plausibleEpisode(n, m[1]); ok {
+			return v, true
+		}
+	}
+	return 0, false
+}
