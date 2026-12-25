@@ -120,6 +120,41 @@ func DistributeEpisodes(in []Episode, parts []PartInfo) []PlaylistGroup {
 		g.Episodes = append(g.Episodes, out)
 	}
 
+	// Detect genuinely cumulative numbering across parts (e.g. mega-playlists
+	// spanning multiple cours/seasons like Ep 1..50 with S2E01/S3E01 tags).
+	// Guard against standalone single-season playlists that restart at Ep 01
+	// (where overall == seasonEp, e.g. "Episode 01 (S2E01)..Episode 12 (S2E12)").
+	isCumulative := false
+	if sorted[0].Total != nil && *sorted[0].Total > 0 {
+		p1Total := *sorted[0].Total
+		for _, ep := range in {
+			if !validVideoID(ep.VideoID) {
+				continue
+			}
+			title := strings.TrimSpace(ep.Title)
+			if title == "" || title == "[Private video]" || title == "[Deleted video]" ||
+				extraNumberedRe.MatchString(title) || isSpinOffTitle(title) || IsNonEpisodeClip(title) {
+				continue
+			}
+			overall := ep.OverallNum
+			if overall == 0 {
+				if n, ok := ExtractEpisodeNum(title); ok {
+					overall = n
+				}
+			}
+			seasonTag, seasonEp := ep.SeasonNum, ep.SeasonEpNum
+			if seasonTag == 0 {
+				if s, e, ok := ExtractSeasonTag(title); ok {
+					seasonTag, seasonEp = s, e
+				}
+			}
+			if overall > p1Total && (seasonTag == 0 || overall > seasonEp) {
+				isCumulative = true
+				break
+			}
+		}
+	}
+
 	for _, ep := range in {
 		if !validVideoID(ep.VideoID) {
 			continue
@@ -147,6 +182,15 @@ func DistributeEpisodes(in []Episode, parts []PartInfo) []PlaylistGroup {
 		if seasonTag == 0 {
 			if s, e, ok := ExtractSeasonTag(title); ok {
 				seasonTag, seasonEp = s, e
+			}
+		}
+		// When numbering is genuinely cumulative across parts (multi-cour/mega
+		// playlist), prefer cumulative overall ranges over S#E# tags so cour
+		// splits labeled Season 1..4 map cleanly without dropping seasons.
+		if isCumulative && overall > 0 {
+			if idx, local, ok := rangePart(overall); ok {
+				add(idx, local, ep)
+				continue
 			}
 		}
 		if seasonTag > 0 {
