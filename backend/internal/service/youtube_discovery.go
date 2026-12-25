@@ -230,7 +230,12 @@ func (s *Service) ListYouTubeCandidates(mediaID string) ([]YouTubeCandidate, err
 		query += ` AND c.media_id = ?`
 		args = append(args, strings.TrimSpace(mediaID))
 	}
-	query += ` ORDER BY c.score DESC, c.created_at DESC`
+	query += ` ORDER BY CASE c.channel_name
+		WHEN 'Muse Asia' THEN 1
+		WHEN 'Ani-One Asia' THEN 2
+		WHEN 'Muse India' THEN 3
+		WHEN 'Ani-One India' THEN 4
+		ELSE 5 END ASC, c.score DESC, c.created_at DESC`
 
 	rows, err := s.db.Query(query, args...)
 	if err != nil {
@@ -290,4 +295,25 @@ func (s *Service) MarkYouTubeCandidateStatus(id int64, status string) error {
 // ApproveYouTubeCandidateByPlaylist marks any pending candidate for (mediaID, playlistID) approved.
 func (s *Service) ApproveYouTubeCandidateByPlaylist(mediaID, playlistID string) {
 	_, _ = s.db.Exec(`UPDATE youtube_candidates SET status = 'approved', updated_at = ? WHERE media_id = ? AND playlist_id = ? AND status = 'pending'`, models.NowISO(), mediaID, playlistID)
+}
+
+// DismissPendingLowerTierCandidates dismisses redundant pending non-Muse-Asia
+// candidates for a part (or whole entry) once Muse Asia is attached.
+func (s *Service) DismissPendingLowerTierCandidates(mediaID, partID string) {
+	now := models.NowISO()
+	if strings.TrimSpace(partID) != "" {
+		_, _ = s.db.Exec(`
+			UPDATE youtube_candidates
+			SET status = 'dismissed', updated_at = ?
+			WHERE media_id = ? AND (part_id = ? OR part_id IS NULL) AND channel_name != 'Muse Asia' AND status = 'pending'`,
+			now, mediaID, partID,
+		)
+		return
+	}
+	_, _ = s.db.Exec(`
+		UPDATE youtube_candidates
+		SET status = 'dismissed', updated_at = ?
+		WHERE media_id = ? AND channel_name != 'Muse Asia' AND status = 'pending'`,
+		now, mediaID,
+	)
 }

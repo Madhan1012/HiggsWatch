@@ -4,9 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
-	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -16,12 +13,9 @@ import (
 )
 
 const (
-	ytAutoAttachThreshold = 0.90
-	ytCandidateThreshold  = 0.75
-	ytCatalogStaleAfter   = 7 * 24 * time.Hour
+	ytCandidateThreshold = 0.75
+	ytCatalogStaleAfter  = 7 * 24 * time.Hour
 )
-
-var rePartSeasonNum = regexp.MustCompile(`(?i)\bseason\s*(\d{1,2})\b`)
 
 // YouTubeCatalogStatusPayload is returned by GET /api/v1/youtube/catalog/status.
 type YouTubeCatalogStatusPayload struct {
@@ -202,15 +196,6 @@ func (s *Scanner) catalogIsStale() bool {
 	return time.Since(ts) > ytCatalogStaleAfter
 }
 
-func partSeasonNum(label string) int {
-	if m := rePartSeasonNum.FindStringSubmatch(label); m != nil {
-		if n, err := strconv.Atoi(m[1]); err == nil && n > 0 {
-			return n
-		}
-	}
-	return 1
-}
-
 func catalogMatchScore(queryTitles []string, item youtube.CatalogPlaylist) float64 {
 	targets := []string{item.CleanTitle}
 	if item.AltTitle != "" {
@@ -229,17 +214,8 @@ func catalogMatchScore(queryTitles []string, item youtube.CatalogPlaylist) float
 	return best
 }
 
-type scoredCatalogMatch struct {
-	item         youtube.CatalogPlaylist
-	score        float64
-	verdict      youtube.VerifyVerdict
-	verifyReason string
-	targetPartID string // "" when targeting multi-part mega-playlist or ambiguous
-	ambiguous    bool
-}
-
-// DiscoverYouTubeForMedia executes Stage 2 local catalog matching + Ep 1
-// verification + two-tier auto-attach / Review Queue routing for one Anime.
+// DiscoverYouTubeForMedia executes Stage 2 local catalog matching + strict
+// Tier 1 (Muse Asia) -> Tier 2 (Ani-One Asia) waterfall verification & routing.
 func (s *Scanner) DiscoverYouTubeForMedia(ctx context.Context, mediaID string) (DiscoverMediaResult, error) {
 	res := DiscoverMediaResult{MediaID: mediaID}
 	if s.yt == nil || s.svc == nil {
@@ -259,13 +235,22 @@ func (s *Scanner) DiscoverYouTubeForMedia(ctx context.Context, mediaID string) (
 		return res, nil
 	}
 
-	unlinkedParts := make([]models.MediaPart, 0, len(entry.Parts))
+	wfParts := make([]youtube.WaterfallPart, 0, len(entry.Parts))
+	hasEligible := false
 	for _, p := range entry.Parts {
-		if strings.TrimSpace(p.YouTubePlaylistID) == "" {
-			unlinkedParts = append(unlinkedParts, p)
+		wfParts = append(wfParts, youtube.WaterfallPart{
+			ID:                p.ID,
+			Label:             p.Label,
+			Order:             p.Order,
+			Total:             p.Total,
+			YouTubePlaylistID: p.YouTubePlaylistID,
+			YouTubeChannel:    p.YouTubeChannel,
+		})
+		if strings.TrimSpace(p.YouTubePlaylistID) == "" || strings.EqualFold(strings.TrimSpace(p.YouTubeChannel), "Ani-One Asia") {
+			hasEligible = true
 		}
 	}
-	if len(unlinkedParts) == 0 {
+	if !hasEligible {
 		res.Skipped = "already_linked"
 		return res, nil
 	}
@@ -289,239 +274,79 @@ func (s *Scanner) DiscoverYouTubeForMedia(ctx context.Context, mediaID string) (
 	queryTitles = append(queryTitles, entry.AltTitles...)
 
 	// 1. Local in-memory similarity match (< 50 ms, zero network).
-	var matches []scoredCatalogMatch
+	var matches []youtube.ScoredCandidate
 	for _, item := range catalog {
 		if dismissed[item.PlaylistID] {
 			continue
 		}
 		sc := catalogMatchScore(queryTitles, item)
 		if sc >= ytCandidateThreshold {
-			matches = append(matches, scoredCatalogMatch{item: item, score: sc})
+			matches = append(matches, youtube.ScoredCandidate{Item: item, Score: sc})
 		}
 	}
 	if len(matches) == 0 {
 		return res, nil
 	}
 
-	// Sort by channel priority tier ASC, then score DESC, then video count DESC.
-	sort.SliceStable(matches, func(i, j int) bool {
-		if matches[i].item.ChannelTier != matches[j].item.ChannelTier {
-			return matches[i].item.ChannelTier < matches[j].item.ChannelTier
-		}
-		if matches[i].score != matches[j].score {
-			return matches[i].score > matches[j].score
-		}
-		return matches[i].item.VideoCount > matches[j].item.VideoCount
+	// 2. Run strict Tier 1 (Muse Asia) -> Tier 2 (Ani-One Asia) waterfall.
+	outcome, err := youtube.RunWaterfall(ctx, wfParts, matches, youtube.WaterfallHooks{
+		Pace:            s.paceYouTube,
+		VerifyEpisode1:  s.yt.VerifyFirstEpisode,
+		ResolvePlaylist: s.yt.ResolvePlaylist,
 	})
-	// Cap watch-page verifications per anime to keep latency & outbound calls bounded.
-	if len(matches) > 8 {
-		matches = matches[:8]
+	if err != nil {
+		return res, err
 	}
 
-	// 2. Verify Episode 1 for each matched candidate (paced 1.5s).
-	var viable []scoredCatalogMatch
-	for idx, m := range matches {
-		if ctx.Err() != nil {
-			return res, ctx.Err()
+	convertEps := func(eps []youtube.Episode) []models.PartEpisode {
+		out := make([]models.PartEpisode, 0, len(eps))
+		for _, ep := range eps {
+			out = append(out, models.PartEpisode{
+				EpisodeNum:     ep.EpisodeNum,
+				Title:          ep.Title,
+				YouTubeVideoID: ep.VideoID,
+				DurationSec:    ep.DurationSec,
+			})
 		}
-		if strings.TrimSpace(m.item.FirstVideoID) == "" {
-			continue
-		}
-		if idx > 0 {
-			s.paceYouTube(ctx)
-		}
-		vr, err := s.yt.VerifyFirstEpisode(ctx, m.item.FirstVideoID, m.item.HasEnTag)
-		if err != nil {
-			if errors.Is(err, youtube.ErrRateLimited) {
-				return res, err
+		return out
+	}
+
+	// 3. Persist auto-attached parts (preserving current_ep and jellyfin_episode_id).
+	for _, att := range outcome.Attachments {
+		linkedAny := false
+		for _, g := range att.Groups {
+			if len(g.Episodes) == 0 {
+				continue
 			}
-			continue
-		}
-		if vr.Verdict == youtube.VerdictRejected {
-			continue
-		}
-		m.verdict = vr.Verdict
-		m.verifyReason = vr.Reason
-		viable = append(viable, m)
-	}
-	if len(viable) == 0 {
-		return res, nil
-	}
-
-	// Build season -> unlinked parts map for target assignment.
-	unlinkedBySeason := map[int][]models.MediaPart{}
-	for _, p := range unlinkedParts {
-		sn := partSeasonNum(p.Label)
-		unlinkedBySeason[sn] = append(unlinkedBySeason[sn], p)
-	}
-
-	for i := range viable {
-		m := &viable[i]
-		switch {
-		case m.item.IsMega:
-			m.targetPartID = "" // mega-playlist spans entry parts
-		case m.item.SeasonHint != nil:
-			cands := unlinkedBySeason[*m.item.SeasonHint]
-			if len(cands) == 1 {
-				m.targetPartID = cands[0].ID
-			} else {
-				m.ambiguous = true
+			if _, err := s.svc.UpsertYouTubeEpisodes(g.PartID, att.PlaylistID, att.ChannelName, convertEps(g.Episodes)); err != nil {
+				continue
 			}
-		case len(entry.Parts) == 1:
-			m.targetPartID = entry.Parts[0].ID
-		default:
-			// Multi-part anime without explicit SeasonHint or Full Series tag:
-			// could be Season 1 or a mega-playlist.
-			if cands := unlinkedBySeason[1]; len(cands) == 1 {
-				m.targetPartID = cands[0].ID
-			} else {
-				m.ambiguous = true
+			res.LinkedParts++
+			res.LinkedEps += len(g.Episodes)
+			linkedAny = true
+			if att.ChannelTier == 1 {
+				s.svc.DismissPendingLowerTierCandidates(entry.ID, g.PartID)
 			}
 		}
-	}
-
-	// Detect competing verified playlists in the SAME channel_tier for the same target.
-	type tierTarget struct {
-		tier   int
-		target string
-	}
-	verifiedCount := map[tierTarget]int{}
-	for _, m := range viable {
-		if m.verdict == youtube.VerdictVerified && m.score >= ytAutoAttachThreshold && !m.ambiguous {
-			verifiedCount[tierTarget{tier: m.item.ChannelTier, target: m.targetPartID}]++
+		if linkedAny {
+			s.svc.ApproveYouTubeCandidateByPlaylist(entry.ID, att.PlaylistID)
 		}
 	}
 
-	infos := make([]youtube.PartInfo, 0, len(entry.Parts))
-	partByID := map[string]models.MediaPart{}
-	for _, p := range entry.Parts {
-		infos = append(infos, youtube.PartInfo{ID: p.ID, Label: p.Label, Order: p.Order, Total: p.Total})
-		partByID[p.ID] = p
-	}
-	attachedParts := map[string]bool{}
-	for _, p := range entry.Parts {
-		if strings.TrimSpace(p.YouTubePlaylistID) != "" {
-			attachedParts[p.ID] = true
-		}
-	}
-
-	queueCandidate := func(m scoredCatalogMatch, reason string) {
+	// 4. Persist Review Queue candidates.
+	for _, q := range outcome.Queued {
 		_ = s.svc.UpsertYouTubeCandidate(service.YouTubeCandidate{
 			MediaID:      entry.ID,
-			PartID:       m.targetPartID,
-			PlaylistID:   m.item.PlaylistID,
-			ChannelName:  m.item.ChannelName,
-			RawTitle:     m.item.RawTitle,
-			FirstVideoID: m.item.FirstVideoID,
-			VideoCount:   m.item.VideoCount,
-			Score:        m.score,
-			Reason:       reason,
+			PartID:       q.PartID,
+			PlaylistID:   q.PlaylistID,
+			ChannelName:  q.ChannelName,
+			RawTitle:     q.RawTitle,
+			FirstVideoID: q.FirstVideoID,
+			VideoCount:   q.VideoCount,
+			Score:        q.Score,
+			Reason:       q.Reason,
 		})
 		res.QueuedCount++
-	}
-
-	// 3. Two-tier routing: Auto-Attach vs Review Queue.
-	for _, m := range viable {
-		if ctx.Err() != nil {
-			return res, ctx.Err()
-		}
-		if m.targetPartID != "" && attachedParts[m.targetPartID] {
-			continue
-		}
-		if m.verdict == youtube.VerdictASRPending {
-			queueCandidate(m, "asr_pending")
-			continue
-		}
-		if m.score < ytAutoAttachThreshold {
-			queueCandidate(m, "ambiguous_score")
-			continue
-		}
-		if m.ambiguous {
-			queueCandidate(m, "ambiguous_season_mapping")
-			continue
-		}
-		if verifiedCount[tierTarget{tier: m.item.ChannelTier, target: m.targetPartID}] > 1 {
-			queueCandidate(m, "competing_playlists")
-			continue
-		}
-
-		// High-confidence, verified, unambiguous -> resolve full playlist & attach.
-		s.paceYouTube(ctx)
-		plRes, err := s.yt.ResolvePlaylist(ctx, m.item.PlaylistID)
-		if err != nil || len(plRes.Episodes) == 0 {
-			continue
-		}
-		channelName := plRes.Channel
-		if strings.TrimSpace(channelName) == "" {
-			channelName = m.item.ChannelName
-		}
-
-		convertEps := func(eps []youtube.Episode) []models.PartEpisode {
-			out := make([]models.PartEpisode, 0, len(eps))
-			for _, ep := range eps {
-				out = append(out, models.PartEpisode{
-					EpisodeNum:     ep.EpisodeNum,
-					Title:          ep.Title,
-					YouTubeVideoID: ep.VideoID,
-					DurationSec:    ep.DurationSec,
-				})
-			}
-			return out
-		}
-
-		if m.item.IsMega || (len(entry.Parts) > 1 && youtube.IsMegaPlaylist(plRes.Episodes, infos)) {
-			groups := youtube.DistributeEpisodes(plRes.Episodes, infos)
-			if len(groups) == 0 {
-				queueCandidate(m, "ambiguous_season_mapping")
-				continue
-			}
-			linkedAny := false
-			for _, g := range groups {
-				if attachedParts[g.PartID] || len(g.Episodes) == 0 {
-					continue
-				}
-				if _, err := s.svc.UpsertYouTubeEpisodes(g.PartID, m.item.PlaylistID, channelName, convertEps(g.Episodes)); err != nil {
-					continue
-				}
-				attachedParts[g.PartID] = true
-				res.LinkedParts++
-				res.LinkedEps += len(g.Episodes)
-				linkedAny = true
-			}
-			if linkedAny {
-				s.svc.ApproveYouTubeCandidateByPlaylist(entry.ID, m.item.PlaylistID)
-			}
-			continue
-		}
-
-		// Single-part or single-season match.
-		part, ok := partByID[m.targetPartID]
-		if !ok {
-			queueCandidate(m, "ambiguous_season_mapping")
-			continue
-		}
-		// Guard against season numbering mismatch (e.g., "Episode 26 (S2E01)" into a 12-ep part).
-		eps := convertEps(plRes.Episodes)
-		if part.Total != nil && *part.Total > 0 {
-			filtered := make([]models.PartEpisode, 0, len(eps))
-			for _, ep := range eps {
-				if ep.EpisodeNum <= *part.Total {
-					filtered = append(filtered, ep)
-				}
-			}
-			if len(filtered) == 0 {
-				queueCandidate(m, "ambiguous_season_mapping")
-				continue
-			}
-			eps = filtered
-		}
-		if _, err := s.svc.UpsertYouTubeEpisodes(part.ID, m.item.PlaylistID, channelName, eps); err != nil {
-			continue
-		}
-		attachedParts[part.ID] = true
-		res.LinkedParts++
-		res.LinkedEps += len(eps)
-		s.svc.ApproveYouTubeCandidateByPlaylist(entry.ID, m.item.PlaylistID)
 	}
 
 	return res, nil
@@ -550,14 +375,14 @@ func (s *Scanner) runYouTubeDiscoveryStage2(ctx context.Context) {
 		if e.Category != models.CategoryAnime || !isActiveSectionForSmartScan(e.SectionID, e.IsRewatch) {
 			continue
 		}
-		hasUnlinked := false
+		hasEligible := false
 		for _, p := range e.Parts {
-			if strings.TrimSpace(p.YouTubePlaylistID) == "" {
-				hasUnlinked = true
+			if strings.TrimSpace(p.YouTubePlaylistID) == "" || strings.EqualFold(strings.TrimSpace(p.YouTubeChannel), "Ani-One Asia") {
+				hasEligible = true
 				break
 			}
 		}
-		if !hasUnlinked {
+		if !hasEligible {
 			continue
 		}
 		r, err := s.DiscoverYouTubeForMedia(ctx, e.ID)
