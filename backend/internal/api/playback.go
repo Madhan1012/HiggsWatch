@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"strconv"
 
 	"higgswatch/internal/models"
 	"higgswatch/internal/youtube"
@@ -12,6 +13,13 @@ func (h *Handler) registerYouTubeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/parts/{partId}/youtube/sync", h.handleSyncYouTube)
 	mux.HandleFunc("DELETE /api/v1/parts/{partId}/youtube", h.handleUnlinkYouTube)
 	mux.HandleFunc("POST /api/v1/media/{id}/youtube", h.handleLinkYouTubeForMedia)
+	mux.HandleFunc("POST /api/v1/media/{id}/youtube/discover", h.handleDiscoverYouTubeForMedia)
+	mux.HandleFunc("GET /api/v1/youtube/catalog/status", h.handleYouTubeCatalogStatus)
+	mux.HandleFunc("POST /api/v1/youtube/catalog/sync", h.handleYouTubeCatalogSync)
+	mux.HandleFunc("PATCH /api/v1/youtube/config", h.handleYouTubeConfigUpdate)
+	mux.HandleFunc("GET /api/v1/youtube/candidates", h.handleListYouTubeCandidates)
+	mux.HandleFunc("POST /api/v1/youtube/candidates/{id}/approve", h.handleApproveYouTubeCandidate)
+	mux.HandleFunc("DELETE /api/v1/youtube/candidates/{id}", h.handleDismissYouTubeCandidate)
 }
 
 func partInfos(entry models.MediaEntry) []youtube.PartInfo {
@@ -243,4 +251,178 @@ func (h *Handler) handleUnlinkYouTube(w http.ResponseWriter, r *http.Request) {
 		eps = []models.PartEpisode{}
 	}
 	writeJSON(w, http.StatusOK, youTubeLinkResponse{PlaylistID: "", Channel: "", SyncedCount: 0, Episodes: eps})
+}
+
+func (h *Handler) handleYouTubeCatalogStatus(w http.ResponseWriter, _ *http.Request) {
+	if h.scanner == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "scanner unavailable"})
+		return
+	}
+	status, err := h.scanner.YouTubeCatalogStatus()
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, status)
+}
+
+func (h *Handler) handleYouTubeCatalogSync(w http.ResponseWriter, _ *http.Request) {
+	if h.scanner == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "scanner unavailable"})
+		return
+	}
+	started, err := h.scanner.StartYouTubeCatalogSync()
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	status, err := h.scanner.YouTubeCatalogStatus()
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	code := http.StatusAccepted
+	if !started {
+		code = http.StatusOK
+	}
+	writeJSON(w, code, status)
+}
+
+func (h *Handler) handleYouTubeConfigUpdate(w http.ResponseWriter, r *http.Request) {
+	if h.scanner == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "scanner unavailable"})
+		return
+	}
+	var body struct {
+		Enabled              *bool `json:"enabled"`
+		IncludeIndiaChannels *bool `json:"includeIndiaChannels"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	status, err := h.scanner.UpdateYouTubeConfig(body.Enabled, body.IncludeIndiaChannels)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, status)
+}
+
+func (h *Handler) handleListYouTubeCandidates(w http.ResponseWriter, r *http.Request) {
+	mediaID := r.URL.Query().Get("mediaId")
+	list, err := h.svc.ListYouTubeCandidates(mediaID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"candidates": list})
+}
+
+func (h *Handler) handleApproveYouTubeCandidate(w http.ResponseWriter, r *http.Request) {
+	candID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || candID <= 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid candidate id"})
+		return
+	}
+	cand, err := h.svc.GetYouTubeCandidate(candID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	entry, err := h.svc.GetMedia(cand.MediaID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	res, err := h.ytClient().ResolvePlaylist(r.Context(), cand.PlaylistID)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	if len(res.Episodes) == 0 {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "no playable episodes found in playlist"})
+		return
+	}
+	channel := res.Channel
+	if channel == "" {
+		channel = cand.ChannelName
+	}
+
+	infos := partInfos(entry)
+	syncedCount := 0
+	if youtube.IsMegaPlaylist(res.Episodes, infos) {
+		groups := youtube.DistributeEpisodes(res.Episodes, infos)
+		for _, g := range groups {
+			if _, err := h.svc.UpsertYouTubeEpisodes(g.PartID, cand.PlaylistID, channel, toPartEpisodes(g.Episodes)); err != nil {
+				writeError(w, err)
+				return
+			}
+			syncedCount += len(g.Episodes)
+		}
+	} else {
+		targetPartID := cand.PartID
+		var targetTotal *int
+		for _, p := range entry.Parts {
+			if p.ID == targetPartID {
+				targetTotal = p.Total
+				break
+			}
+		}
+		if targetPartID == "" && len(entry.Parts) > 0 {
+			targetPartID = entry.Parts[0].ID
+			targetTotal = entry.Parts[0].Total
+		}
+		if targetPartID == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "entry has no parts to link"})
+			return
+		}
+		eps := filterByTotal(res.Episodes, targetTotal)
+		if len(eps) == 0 {
+			eps = res.Episodes // user explicitly approved; fall back to full episode list
+		}
+		if _, err := h.svc.UpsertYouTubeEpisodes(targetPartID, cand.PlaylistID, channel, toPartEpisodes(eps)); err != nil {
+			writeError(w, err)
+			return
+		}
+		syncedCount = len(eps)
+	}
+
+	if err := h.svc.MarkYouTubeCandidateStatus(candID, "approved"); err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"approved":    true,
+		"playlistId":  cand.PlaylistID,
+		"channel":     channel,
+		"syncedCount": syncedCount,
+	})
+}
+
+func (h *Handler) handleDismissYouTubeCandidate(w http.ResponseWriter, r *http.Request) {
+	candID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || candID <= 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid candidate id"})
+		return
+	}
+	if err := h.svc.MarkYouTubeCandidateStatus(candID, "dismissed"); err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"dismissed": true})
+}
+
+func (h *Handler) handleDiscoverYouTubeForMedia(w http.ResponseWriter, r *http.Request) {
+	if h.scanner == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "scanner unavailable"})
+		return
+	}
+	mediaID := r.PathValue("id")
+	res, err := h.scanner.DiscoverYouTubeForMedia(r.Context(), mediaID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }

@@ -156,6 +156,10 @@ type Scanner struct {
 	changeLog    []string
 	cancelFn     context.CancelFunc
 	stopCh       chan struct{}
+
+	ytMu          sync.Mutex
+	ytSyncRunning bool
+	ytSyncLastErr string
 }
 
 // New constructs a Scanner backed by db, svc, and lookupClient.
@@ -816,9 +820,10 @@ func (s *Scanner) runScan(ctx context.Context, req RunRequest) {
 		s.paceForProvider(ctx, detail.Provider)
 	}
 
-	// Scheduled (smart) scans politely re-sync linked YouTube playlists for
-	// active sections whose mapped episode count trails the known total.
+	// Stage 2: run local YouTube catalog discovery on unlinked active Anime,
+	// then politely re-sync already-linked YouTube playlists for airing shows.
 	if strings.EqualFold(req.Mode, "smart_routine") || req.SmartActiveOnly {
+		s.runYouTubeDiscoveryStage2(ctx)
 		s.resyncYouTubePlaylists(ctx)
 	}
 }
