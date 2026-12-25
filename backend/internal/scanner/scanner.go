@@ -1020,6 +1020,11 @@ func (s *Scanner) applyDetailToEntry(
 		}
 	}
 
+	if len(detail.AltTitles) > 0 {
+		alts := detail.AltTitles
+		patch.AltTitles = &alts
+	}
+
 	flags := models.ComputeArtworkFlags(nextCover, nextBanner)
 	patch.ArtworkFlags = &flags
 

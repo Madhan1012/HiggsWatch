@@ -145,7 +145,7 @@ func (c *Client) fetch(ctx context.Context, url string, limit int64, consent boo
 	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Accept-Language", "en-US,en;q=0.9")
 	if consent {
-		req.Header.Set("Cookie", "CONSENT=YES+cb")
+		req.Header.Set("Cookie", "CONSENT=YES+cb; SOCS=CAI")
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {

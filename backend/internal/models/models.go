@@ -159,6 +159,7 @@ type MediaEntry struct {
 	StreamURL          string       `json:"streamUrl,omitempty"`
 	JellyfinItemID     string       `json:"jellyfinItemId,omitempty"`
 	YouTubeVideoID     string       `json:"youtubeVideoId,omitempty"`
+	AltTitles          []string     `json:"altTitles,omitempty"`
 	Parts              []MediaPart  `json:"parts"`
 	RelatedIDs         []string     `json:"relatedIds"`
 	CreatedAt          string       `json:"createdAt"`
