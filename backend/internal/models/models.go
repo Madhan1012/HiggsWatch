@@ -104,49 +104,65 @@ type SubcategoryRecord struct {
 	Order    int          `json:"order"`
 }
 
+// PartEpisode is one cached episode -> source ID mapping for a part.
+// Populated only when episode rows exist, keeping bootstrap payloads lean.
+type PartEpisode struct {
+	EpisodeNum        int    `json:"episodeNum"`
+	Title             string `json:"title,omitempty"`
+	YouTubeVideoID    string `json:"youtubeVideoId,omitempty"`
+	JellyfinEpisodeID string `json:"jellyfinEpisodeId,omitempty"`
+	DurationSec       *int   `json:"durationSec,omitempty"`
+}
+
 // MediaPart matches frontend MediaPart JSON shape.
 type MediaPart struct {
-	ID        string   `json:"id"`
-	Label     string   `json:"label"`
-	Current   float64  `json:"current"`
-	Total     *int     `json:"total"`
-	StreamURL string   `json:"streamUrl,omitempty"`
-	Order     int      `json:"order"`
+	ID                string        `json:"id"`
+	Label             string        `json:"label"`
+	Current           float64       `json:"current"`
+	Total             *int          `json:"total"`
+	StreamURL         string        `json:"streamUrl,omitempty"`
+	Order             int           `json:"order"`
+	YouTubePlaylistID string        `json:"youtubePlaylistId,omitempty"`
+	YouTubeChannel    string        `json:"youtubeChannel,omitempty"`
+	JellyfinSeasonID  string        `json:"jellyfinSeasonId,omitempty"`
+	Episodes          []PartEpisode `json:"episodes,omitempty"`
 }
 
 // MediaEntry matches frontend MediaEntry JSON shape.
 type MediaEntry struct {
-	ID               string       `json:"id"`
-	Title            string       `json:"title"`
-	Category         MainCategory `json:"category"`
-	Subcategory      string       `json:"subcategory"`
-	SectionID        string       `json:"sectionId"`
-	IsHome           bool         `json:"isHome"`
-	IsBanner         bool         `json:"isBanner"`
-	IsRewatch        bool         `json:"isRewatch"`
-	Labels           []string     `json:"labels"`
-	Rating           string       `json:"rating"`
-	CoverURL         string       `json:"coverUrl,omitempty"`
-	BannerURL        string       `json:"bannerUrl,omitempty"`
-	CoverSource      string       `json:"coverSource,omitempty"`
-	BannerSource     string       `json:"bannerSource,omitempty"`
-	ArtworkFlags     []string     `json:"artworkFlags,omitempty"`
-	LastScannedAt    string       `json:"lastScannedAt,omitempty"`
-	Position         int          `json:"position"`
-	AniListID        *int         `json:"anilistId,omitempty"`
-	MangaDexID       string       `json:"mangadexId,omitempty"`
-	TMDBID           *int         `json:"tmdbId,omitempty"`
-	NextAiringEp       *int     `json:"nextAiringEp,omitempty"`
-	NextAiringAt       *int64   `json:"nextAiringAt,omitempty"`
-	LatestChapter      *float64 `json:"latestChapter,omitempty"`
-	MangaUpdatesID     *int     `json:"mangaupdatesId,omitempty"`
-	ChapterCountSource string   `json:"chapterCountSource,omitempty"`
-	FallbackCoverURL   string   `json:"fallbackCoverUrl,omitempty"`
-	StreamURL        string       `json:"streamUrl,omitempty"`
-	Parts            []MediaPart  `json:"parts"`
-	RelatedIDs       []string     `json:"relatedIds"`
-	CreatedAt        string       `json:"createdAt"`
-	UpdatedAt        string       `json:"updatedAt"`
+	ID                 string       `json:"id"`
+	Title              string       `json:"title"`
+	Category           MainCategory `json:"category"`
+	Subcategory        string       `json:"subcategory"`
+	SectionID          string       `json:"sectionId"`
+	IsHome             bool         `json:"isHome"`
+	IsBanner           bool         `json:"isBanner"`
+	IsRewatch          bool         `json:"isRewatch"`
+	Labels             []string     `json:"labels"`
+	Rating             string       `json:"rating"`
+	CoverURL           string       `json:"coverUrl,omitempty"`
+	BannerURL          string       `json:"bannerUrl,omitempty"`
+	CoverSource        string       `json:"coverSource,omitempty"`
+	BannerSource       string       `json:"bannerSource,omitempty"`
+	ArtworkFlags       []string     `json:"artworkFlags,omitempty"`
+	LastScannedAt      string       `json:"lastScannedAt,omitempty"`
+	Position           int          `json:"position"`
+	AniListID          *int         `json:"anilistId,omitempty"`
+	MangaDexID         string       `json:"mangadexId,omitempty"`
+	TMDBID             *int         `json:"tmdbId,omitempty"`
+	NextAiringEp       *int         `json:"nextAiringEp,omitempty"`
+	NextAiringAt       *int64       `json:"nextAiringAt,omitempty"`
+	LatestChapter      *float64     `json:"latestChapter,omitempty"`
+	MangaUpdatesID     *int         `json:"mangaupdatesId,omitempty"`
+	ChapterCountSource string       `json:"chapterCountSource,omitempty"`
+	FallbackCoverURL   string       `json:"fallbackCoverUrl,omitempty"`
+	StreamURL          string       `json:"streamUrl,omitempty"`
+	JellyfinItemID     string       `json:"jellyfinItemId,omitempty"`
+	YouTubeVideoID     string       `json:"youtubeVideoId,omitempty"`
+	Parts              []MediaPart  `json:"parts"`
+	RelatedIDs         []string     `json:"relatedIds"`
+	CreatedAt          string       `json:"createdAt"`
+	UpdatedAt          string       `json:"updatedAt"`
 }
 
 // Preferences matches the synced client preferences stored in SQLite.
@@ -226,4 +242,55 @@ func ValidateOptionalURL(raw string) (string, error) {
 		return "", fmt.Errorf("URL must use http:// or https:// scheme with a valid host")
 	}
 	return u.String(), nil
+}
+
+// ValidateYouTubeVideoID checks an optional 11-char YouTube video ID.
+func ValidateYouTubeVideoID(raw string) (string, error) {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return "", nil
+	}
+	if len(v) != 11 {
+		return "", fmt.Errorf("invalid YouTube video ID %q", v)
+	}
+	for _, r := range v {
+		if !(r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_' || r == '-') {
+			return "", fmt.Errorf("invalid YouTube video ID %q", v)
+		}
+	}
+	return v, nil
+}
+
+// ValidateYouTubePlaylistID checks an optional playlist ID (12-64 chars).
+func ValidateYouTubePlaylistID(raw string) (string, error) {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return "", nil
+	}
+	if len(v) < 12 || len(v) > 64 {
+		return "", fmt.Errorf("invalid YouTube playlist ID %q", v)
+	}
+	for _, r := range v {
+		if !(r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_' || r == '-') {
+			return "", fmt.Errorf("invalid YouTube playlist ID %q", v)
+		}
+	}
+	return v, nil
+}
+
+// ValidateJellyfinID checks an optional Jellyfin item/season/episode ID.
+func ValidateJellyfinID(raw string) (string, error) {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return "", nil
+	}
+	if len(v) > 64 {
+		return "", fmt.Errorf("invalid Jellyfin ID %q", v)
+	}
+	for _, r := range v {
+		if !(r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_' || r == '-') {
+			return "", fmt.Errorf("invalid Jellyfin ID %q", v)
+		}
+	}
+	return v, nil
 }

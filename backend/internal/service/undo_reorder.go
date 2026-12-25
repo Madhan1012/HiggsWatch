@@ -187,9 +187,9 @@ func (s *Service) UndoDelete(token string) (models.MediaEntry, error) {
 			position, anilist_id, mangadex_id, tmdb_id,
 			next_airing_ep, next_airing_at,
 			latest_chapter, mangaupdates_id, chapter_count_source,
-			fallback_cover_url, stream_url,
+			fallback_cover_url, stream_url, jellyfin_item_id, youtube_video_id,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`,
 		entry.ID, entry.Title, string(entry.Category), subID, entry.SectionID,
 		boolToInt(entry.IsHome), boolToInt(entry.IsBanner), boolToInt(entry.IsRewatch), entry.Rating,
@@ -198,7 +198,7 @@ func (s *Service) UndoDelete(token string) (models.MediaEntry, error) {
 		entry.Position, aniID, entry.MangaDexID, tmdbID,
 		nextEp, nextAt,
 		latestCh, muID, entry.ChapterCountSource,
-		entry.FallbackCoverURL, entry.StreamURL,
+		entry.FallbackCoverURL, entry.StreamURL, entry.JellyfinItemID, entry.YouTubeVideoID,
 		entry.CreatedAt, entry.UpdatedAt,
 	); err != nil {
 		return models.MediaEntry{}, err
@@ -213,10 +213,22 @@ func (s *Service) UndoDelete(token string) (models.MediaEntry, error) {
 			tot = sql.NullInt64{Int64: int64(*p.Total), Valid: true}
 		}
 		if _, err := tx.Exec(`
-			INSERT INTO parts (id, media_id, label, current_ep, total_eps, stream_url, sort_order)
-			VALUES (?, ?, ?, ?, ?, ?, ?)
-		`, p.ID, entry.ID, p.Label, p.Current, tot, p.StreamURL, p.Order); err != nil {
+			INSERT INTO parts (id, media_id, label, current_ep, total_eps, stream_url, sort_order, youtube_playlist_id, youtube_channel, jellyfin_season_id)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, p.ID, entry.ID, p.Label, p.Current, tot, p.StreamURL, p.Order, p.YouTubePlaylistID, p.YouTubeChannel, p.JellyfinSeasonID); err != nil {
 			return models.MediaEntry{}, err
+		}
+		for _, ep := range p.Episodes {
+			if ep.EpisodeNum <= 0 {
+				continue
+			}
+			var dur sql.NullInt64
+			if ep.DurationSec != nil {
+				dur = sql.NullInt64{Int64: int64(*ep.DurationSec), Valid: true}
+			}
+			if _, err := tx.Exec(`INSERT INTO part_episodes (part_id, episode_num, title, youtube_video_id, jellyfin_episode_id, duration_sec, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`, p.ID, ep.EpisodeNum, ep.Title, ep.YouTubeVideoID, ep.JellyfinEpisodeID, dur, models.NowISO()); err != nil {
+				return models.MediaEntry{}, err
+			}
 		}
 	}
 	for _, rid := range entry.RelatedIDs {
