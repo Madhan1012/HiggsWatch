@@ -25,6 +25,8 @@ bin/higgswatch
 
 # Logs and editor scratch files
 tmp/
+playwright-report/
+test-results/
 *.log
 .DS_Store
 .vscode/
