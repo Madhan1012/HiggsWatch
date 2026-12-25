@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"higgswatch/internal/backup"
+	"higgswatch/internal/jellyfin"
 	"higgswatch/internal/lookup"
 	"higgswatch/internal/models"
 	"higgswatch/internal/scanner"
@@ -24,6 +25,7 @@ type Handler struct {
 	scanner *scanner.Scanner
 	backups *backup.Manager
 	yt      *youtube.Client
+	jelly   *jellyfin.Client
 }
 
 // New constructs a Handler backed by svc.
@@ -59,6 +61,15 @@ func WithYouTubeClient(c *youtube.Client) Option {
 	}
 }
 
+// WithJellyfinClient injects the read-only Jellyfin client.
+func WithJellyfinClient(c *jellyfin.Client) Option {
+	return func(h *Handler) {
+		if c != nil {
+			h.jelly = c
+		}
+	}
+}
+
 // WithScanner injects the routine metadata scanner service.
 func WithScanner(s *scanner.Scanner) Option {
 	return func(h *Handler) {
@@ -77,6 +88,7 @@ func WithBackupManager(b *backup.Manager) Option {
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /healthz", h.handleHealthz)
 	h.registerYouTubeRoutes(mux)
+	h.registerJellyfinRoutes(mux)
 
 	mux.HandleFunc("GET /api/v1/bootstrap", h.handleBootstrap)
 
