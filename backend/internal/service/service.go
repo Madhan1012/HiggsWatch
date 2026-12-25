@@ -616,15 +616,15 @@ func (s *Service) CreateMedia(in CreateMediaInput) (models.MediaEntry, error) {
 	if !models.ValidRatings[rating] {
 		return models.MediaEntry{}, badRequest("invalid rating %q", rating)
 	}
-	coverURL, err := models.ValidateOptionalURL(in.CoverURL)
+	coverURL, err := models.ValidateCoverURL(in.CoverURL)
 	if err != nil {
 		return models.MediaEntry{}, badRequest("invalid coverUrl: %s", err.Error())
 	}
-	bannerURL, err := models.ValidateOptionalURL(in.BannerURL)
+	bannerURL, err := models.ValidateCoverURL(in.BannerURL)
 	if err != nil {
 		return models.MediaEntry{}, badRequest("invalid bannerUrl: %s", err.Error())
 	}
-	fallbackCoverURL, err := models.ValidateOptionalURL(in.FallbackCoverURL)
+	fallbackCoverURL, err := models.ValidateCoverURL(in.FallbackCoverURL)
 	if err != nil {
 		return models.MediaEntry{}, badRequest("invalid fallbackCoverUrl: %s", err.Error())
 	}
@@ -948,7 +948,7 @@ func (s *Service) UpdateMedia(id string, in UpdateMediaInput) (models.MediaEntry
 	coverURL := existing.CoverURL
 	coverSource := existing.CoverSource
 	if in.CoverURL != nil {
-		coverURL, err = models.ValidateOptionalURL(*in.CoverURL)
+		coverURL, err = models.ValidateCoverURL(*in.CoverURL)
 		if err != nil {
 			return models.MediaEntry{}, badRequest("invalid coverUrl: %s", err.Error())
 		}
@@ -966,7 +966,7 @@ func (s *Service) UpdateMedia(id string, in UpdateMediaInput) (models.MediaEntry
 	bannerURL := existing.BannerURL
 	bannerSource := existing.BannerSource
 	if in.BannerURL != nil {
-		bannerURL, err = models.ValidateOptionalURL(*in.BannerURL)
+		bannerURL, err = models.ValidateCoverURL(*in.BannerURL)
 		if err != nil {
 			return models.MediaEntry{}, badRequest("invalid bannerUrl: %s", err.Error())
 		}
@@ -994,7 +994,7 @@ func (s *Service) UpdateMedia(id string, in UpdateMediaInput) (models.MediaEntry
 
 	fallbackCoverURL := existing.FallbackCoverURL
 	if in.FallbackCoverURL != nil {
-		fallbackCoverURL, err = models.ValidateOptionalURL(*in.FallbackCoverURL)
+		fallbackCoverURL, err = models.ValidateCoverURL(*in.FallbackCoverURL)
 		if err != nil {
 			return models.MediaEntry{}, badRequest("invalid fallbackCoverUrl: %s", err.Error())
 		}
@@ -2186,10 +2186,10 @@ func (s *Service) ImportJSON(payload models.ExportPayload) (models.BootstrapPayl
 		if e.Rating != "" && !models.ValidRatings[e.Rating] {
 			return models.BootstrapPayload{}, badRequest("invalid rating %q on %q", e.Rating, e.Title)
 		}
-		if _, err := models.ValidateOptionalURL(e.CoverURL); err != nil {
+		if _, err := models.ValidateCoverURL(e.CoverURL); err != nil {
 			return models.BootstrapPayload{}, badRequest("invalid coverUrl on %q: %s", e.Title, err.Error())
 		}
-		if _, err := models.ValidateOptionalURL(e.FallbackCoverURL); err != nil {
+		if _, err := models.ValidateCoverURL(e.FallbackCoverURL); err != nil {
 			return models.BootstrapPayload{}, badRequest("invalid fallbackCoverUrl on %q: %s", e.Title, err.Error())
 		}
 		if _, err := models.ValidateOptionalURL(e.StreamURL); err != nil {

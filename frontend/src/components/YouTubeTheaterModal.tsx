@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, ExternalLink, X } from 'lucide-react';
 import type { PartEpisode } from '../types/media';
 import {
+  completionPromptDue,
+  embedErrorMessage,
   formatEpisodeLabel,
   recordExternalLaunch,
   youtubeWatchUrl,
@@ -89,6 +91,15 @@ export function YouTubeTheaterModal({
   const [currentVideoId, setCurrentVideoId] = useState(videoId);
   const [currentEpisodeNum, setCurrentEpisodeNum] = useState<number | null>(episodeNum);
   const promptedRef = useRef(false);
+  const episodeNumRef = useRef<number | null>(episodeNum);
+  const progressRef = useRef(currentProgress);
+
+  useEffect(() => {
+    episodeNumRef.current = currentEpisodeNum;
+  }, [currentEpisodeNum]);
+  useEffect(() => {
+    progressRef.current = currentProgress;
+  }, [currentProgress]);
 
   // Reset whenever a new episode is opened from outside.
   useEffect(() => {
@@ -131,7 +142,14 @@ export function YouTubeTheaterModal({
         const dur = player.getDuration();
         if (!dur || dur <= 0) return;
         const ratio = player.getCurrentTime() / dur;
-        if (ratio >= 0.9 && !promptedRef.current) {
+        if (
+          completionPromptDue({
+            ratio,
+            episodeNum: episodeNumRef.current,
+            currentProgress: progressRef.current,
+          }) &&
+          !promptedRef.current
+        ) {
           promptedRef.current = true;
           setShowCompletePrompt(true);
         }
@@ -153,7 +171,14 @@ export function YouTubeTheaterModal({
               intervalRef.current = window.setInterval(checkProgress, 5000);
             } else if (window.YT && e.data === window.YT.PlayerState.ENDED) {
               clearTimer();
-              if (!promptedRef.current) {
+              if (
+                completionPromptDue({
+                  ended: true,
+                  episodeNum: episodeNumRef.current,
+                  currentProgress: progressRef.current,
+                }) &&
+                !promptedRef.current
+              ) {
                 promptedRef.current = true;
                 setShowCompletePrompt(true);
               }
@@ -161,9 +186,10 @@ export function YouTubeTheaterModal({
           },
           onError: (e: { data?: number }) => {
             // 100 unavailable, 101/150 embed-disabled by owner.
-            const code = e.data ?? 0;
-            if (code === 100 || code === 101 || code === 150 || code !== 0) {
-              setError('This channel disabled embedded playback for this episode.');
+            const msg = embedErrorMessage(e.data) ||
+              (e.data ? 'This channel disabled embedded playback for this episode.' : '');
+            if (msg) {
+              setError(msg);
             }
           },
         },

@@ -38,6 +38,7 @@ import {
   clearPendingLaunch,
   formatEpisodeLabel,
   getYouTubeMode,
+  isReturnPromptDue,
   readPendingLaunch,
   recordExternalLaunch,
   resolvePlayback,
@@ -206,7 +207,7 @@ export function DetailView({
       if (document.visibilityState !== 'visible') return;
       const pending = readPendingLaunch();
       if (!pending || pending.mediaId !== entry.id) return;
-      if (Date.now() - pending.launchedAt < 5000) return;
+      if (!isReturnPromptDue(pending.launchedAt, Date.now())) return;
       setReturnToast(pending);
     };
     document.addEventListener('visibilitychange', onVisibility);

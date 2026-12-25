@@ -126,3 +126,15 @@ func TestValidatorRemoteRangeHeaderProbe(t *testing.T) {
 		t.Errorf("expected 1280x720 valid banner, got %dx%d err=%v", w, h, err)
 	}
 }
+
+func TestValidateURLRejectsYouTubeThumbnailHosts(t *testing.T) {
+	for _, u := range []string{
+		"https://i.ytimg.com/vi/abcdefghijk/maxresdefault.jpg",
+		"https://yt3.ggpht.com/ytc/AIdro_example=s68-c-k-c0x00ffffff-no-rj",
+		"https://yt4.ggpht.com/ytc/example=s176-c-k-c0x00ffffff-no-rj",
+	} {
+		if _, err := ValidateURL(u, nil); err == nil {
+			t.Errorf("expected rejection for YouTube thumbnail %s", u)
+		}
+	}
+}

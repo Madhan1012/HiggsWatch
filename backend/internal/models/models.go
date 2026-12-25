@@ -294,3 +294,31 @@ func ValidateJellyfinID(raw string) (string, error) {
 	}
 	return v, nil
 }
+
+// thumbnailHosts are YouTube/Jellyfin image hosts that must never be stored
+// as cover/banner artwork (the official artwork pipeline only ever emits the
+// strict 4-domain CDN allow-list; manual pastes of video thumbnails are rejected).
+var thumbnailHosts = map[string]bool{
+	"i.ytimg.com":     true,
+	"img.youtube.com": true,
+	"yt3.ggpht.com":   true,
+	"yt4.ggpht.com":   true,
+}
+
+// ValidateCoverURL validates an optional artwork URL and additionally rejects
+// known video-thumbnail hosts (YouTube/Jellyfin thumbnails are never artwork).
+func ValidateCoverURL(raw string) (string, error) {
+	v, err := ValidateOptionalURL(raw)
+	if err != nil || v == "" {
+		return v, err
+	}
+	u, err := url.Parse(v)
+	if err != nil {
+		return "", err
+	}
+	host := strings.ToLower(u.Hostname())
+	if thumbnailHosts[host] || strings.HasSuffix(host, ".ytimg.com") || strings.HasSuffix(host, ".ggpht.com") {
+		return "", fmt.Errorf("video thumbnail URLs cannot be used as cover/banner artwork")
+	}
+	return v, nil
+}

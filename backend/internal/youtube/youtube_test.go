@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -237,5 +238,96 @@ func TestParseLockupMissingNestedMetadataNoPanic(t *testing.T) {
 	}
 	if len(res.Episodes) != 1 {
 		t.Fatalf("eps=%+v want 1", res.Episodes)
+	}
+}
+
+func TestParsePlaylistIDFormats(t *testing.T) {
+	long := "PL1234567890abcdefghijklmnopqrstuv" // 34 chars
+	cases := map[string]string{
+		"https://youtube.com/playlist?list=PLTvwl-EW8KqM&si=vmLDsU3-PfXwUCyM": "PLTvwl-EW8KqM",
+		"https://www.youtube.com/playlist?list=" + long:                       long,
+		"https://m.youtube.com/playlist?list=" + long:                         long,
+		"https://music.youtube.com/playlist?list=" + long:                     long,
+		"https://www.youtube.com/watch?v=abcdefghijk&list=" + long:            long,
+		"  https://www.youtube.com/playlist?list=" + long + "  ":              long,
+		long:            long,
+		"PLTvwl-EW8KqM": "PLTvwl-EW8KqM",
+	}
+	for in, want := range cases {
+		got, err := ParsePlaylistID(in)
+		if err != nil || got != want {
+			t.Errorf("ParsePlaylistID(%q)=%q,%v want %q", in, got, err, want)
+		}
+	}
+	// Single-video forms.
+	for _, in := range []string{
+		"https://youtu.be/abcdefghijk?si=xyz",
+		"https://www.youtube.com/watch?v=abcdefghijk",
+		"https://music.youtube.com/watch?v=abcdefghijk",
+		"abcdefghijk",
+	} {
+		got, err := ParseVideoID(in)
+		if err != nil || got != "abcdefghijk" {
+			t.Errorf("ParseVideoID(%q)=%q,%v", in, got, err)
+		}
+	}
+}
+
+func TestParsePlaylistIDRejectsInvalid(t *testing.T) {
+	bad := []string{
+		"",
+		"   ",
+		"https://www.youtube.com/playlist?list=PL1234567890abc%22;DROP",
+		"https://www.youtube.com/playlist?list=<script>alert(1)</script>",
+		"https://www.youtube.com/watch?v=abcdefghijk",
+		"javascript:alert(1)",
+		"https://www.youtube.com/playlist?list=short",
+		"https://www.youtube.com/playlist?list=PL1234567890abc def",
+		"PL1234567890abc\" onclick=\"x",
+	}
+	for _, in := range bad {
+		if got, err := ParsePlaylistID(in); err == nil {
+			t.Errorf("ParsePlaylistID(%q)=%q expected error", in, got)
+		}
+	}
+}
+
+const fixturePanelPage = `<html><script>var ytInitialData = {"contents":{"playlistPanelVideoRenderer":{"contents":[
+{"playlistPanelVideoWrapperRenderer":{"primarySlot":{"primarySlotRenderer":{"primaryPlaylistPanelVideoRenderer":{"videoId":"aaaaaaaaaaa","title":{"runs":[{"text":"Show Episode 01"}]},"lengthText":{"simpleText":"23:41"}}}}}},
+{"playlistPanelVideoWrapperRenderer":{"primarySlot":{"primarySlotRenderer":{"primaryPlaylistPanelVideoRenderer":{"videoId":"bbbbbbbbbbb","title":{"runs":[{"text":"Show Episode 02"}]},"lengthText":{"simpleText":"23:42"}}}}}}
+]}}};</script></html>`
+
+func TestParsePanelRendererPlaylist(t *testing.T) {
+	res, err := ParseYtInitialData([]byte(fixturePanelPage))
+	if err != nil {
+		t.Fatalf("panel parse: %v", err)
+	}
+	if len(res.Episodes) != 2 || res.Episodes[1].EpisodeNum != 2 {
+		t.Fatalf("panel eps=%+v want 2", res.Episodes)
+	}
+	if res.Episodes[0].DurationSec == nil || *res.Episodes[0].DurationSec != 1421 {
+		t.Errorf("panel duration=%v want 1421", res.Episodes[0].DurationSec)
+	}
+}
+
+func TestResolvePlaylistFeedFallbackWhenHTMLHuge(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/feeds/videos.xml" {
+			w.Write([]byte(fixtureAtom))
+			return
+		}
+		// >4MiB of junk first: the valid page beyond the cap must not be read,
+		// and resolution must fall back to Atom instead of failing/hanging.
+		w.Write([]byte(strings.Repeat("x", (4<<20)+1024)))
+		w.Write([]byte(fixturePage))
+	}))
+	defer srv.Close()
+	client := NewClient(Options{BaseURL: srv.URL})
+	res, err := client.ResolvePlaylist(context.Background(), "PL1234567890abc")
+	if err != nil {
+		t.Fatalf("resolve over-cap: %v", err)
+	}
+	if len(res.Episodes) != 2 {
+		t.Fatalf("fallback eps=%+v want 2 from Atom", res.Episodes)
 	}
 }

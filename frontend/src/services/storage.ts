@@ -56,6 +56,18 @@ export function sanitizeUrl(raw: string | undefined, allowLocalAssets = false): 
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      // Artwork contexts (allowLocalAssets=true): never accept video thumbnails.
+      if (
+        allowLocalAssets &&
+        (parsed.hostname.endsWith('.ytimg.com') ||
+          parsed.hostname.endsWith('.ggpht.com') ||
+          parsed.hostname === 'i.ytimg.com' ||
+          parsed.hostname === 'img.youtube.com' ||
+          parsed.hostname === 'yt3.ggpht.com' ||
+          parsed.hostname === 'yt4.ggpht.com')
+      ) {
+        return '';
+      }
       return parsed.toString();
     }
     return '';

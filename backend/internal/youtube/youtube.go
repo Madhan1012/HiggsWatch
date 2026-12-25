@@ -266,10 +266,47 @@ func runsText(v any) string {
 	return b.String()
 }
 
+// walkPanelVideos extracts primaryPlaylistPanelVideoRenderer entries found in
+// watch-page playlist panels (alternate renderer layout).
+func walkPanelVideos(node any, out *[]rawVideo) {
+	switch n := node.(type) {
+	case map[string]any:
+		for key, val := range n {
+			if key == "primaryPlaylistPanelVideoRenderer" {
+				m := asMap(val)
+				vid, _ := m["videoId"].(string)
+				title := runsText(m["title"])
+				if validVideoID(vid) && strings.TrimSpace(title) != "" {
+					rv := rawVideo{VideoID: vid, Title: strings.TrimSpace(title), order: len(*out)}
+					if lt := contentString(asMap(m["lengthText"])); lt != "" {
+						if d := parseDurationBadge(lt); d != nil {
+							rv.DurationSec = d
+						}
+					}
+					if rv.DurationSec == nil {
+						rv.DurationSec = findDurationBadge(m)
+					}
+					*out = append(*out, rv)
+				}
+				continue
+			}
+			walkPanelVideos(val, out)
+		}
+	case []any:
+		for _, v := range n {
+			walkPanelVideos(v, out)
+		}
+	}
+}
+
 func walkPlaylistVideos(node any, out *[]rawVideo) {
 	switch n := node.(type) {
 	case map[string]any:
 		for key, val := range n {
+			if key == "playlistPanelVideoRenderer" {
+				walkPanelVideos(val, out)
+				continue
+			}
 			if key == "playlistVideoListRenderer" {
 				if rm, ok := val.(map[string]any); ok {
 					if contents, ok := rm["contents"].([]any); ok {

@@ -203,3 +203,31 @@ export function formatEpisodeLabel(seasonNum: number | null, episodeNum: number 
   }
   return '';
 }
+
+
+export interface CompletionInput {
+  ratio?: number;
+  ended?: boolean;
+  episodeNum: number | null;
+  currentProgress: number;
+}
+
+/** True when an episode should prompt "mark watched" (>=90% watched or ENDED, beyond current progress). */
+export function completionPromptDue(input: CompletionInput): boolean {
+  if (input.episodeNum === null) return false;
+  if (input.episodeNum <= input.currentProgress) return false;
+  return input.ended === true || (input.ratio ?? 0) >= 0.9;
+}
+
+/** Monochrome fallback copy for YouTube embed errors 100/101/150 ("" for non-fallback codes). */
+export function embedErrorMessage(code: number | undefined): string {
+  if (code === 100 || code === 101 || code === 150) {
+    return 'This channel disabled embedded playback for this episode.';
+  }
+  return '';
+}
+
+/** True when returning from an external launch is old enough to prompt (>=5s by default). */
+export function isReturnPromptDue(launchedAt: number, now: number, minMs = 5000): boolean {
+  return launchedAt > 0 && now - launchedAt >= minMs;
+}
