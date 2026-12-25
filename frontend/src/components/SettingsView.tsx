@@ -45,6 +45,7 @@ import {
   VisualIconPicker,
 } from './AppleIcons';
 import { AutomatedBackupsCard } from './AutomatedBackupsCard';
+import { PlaybackSourcesCard } from './PlaybackSourcesCard';
 import { ConfirmDialog } from './ConfirmDialog';
 import { MetadataScannerCard } from './MetadataScannerCard';
 import { SegmentedControl } from './SegmentedControl';
@@ -1548,6 +1549,9 @@ export function SettingsView({
 
               {/* 4. Automated Rotating Backups */}
               <AutomatedBackupsCard />
+
+              {/* 4b. Unified Playback Sources (YouTube theater + local Jellyfin) */}
+              <PlaybackSourcesCard />
 
               {/* 5. Danger Zone Card */}
               <div

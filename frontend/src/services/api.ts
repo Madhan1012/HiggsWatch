@@ -198,6 +198,15 @@ export interface JellyfinTestResult {
   error?: string;
 }
 
+export interface JellyfinCandidate {
+  id: string;
+  name: string;
+  year?: number;
+  type: string;
+  tmdbId?: string;
+  anilistId?: string;
+}
+
 export interface JellyfinSyncResult {
   matchedEntries: number;
   matchedEpisodes: number;
@@ -628,9 +637,9 @@ export const apiClient = {
     });
   },
 
-  searchJellyfin(q: string, category?: string): Promise<{ results: LookupCandidate[] }> {
+  searchJellyfin(q: string, category?: string): Promise<{ results: JellyfinCandidate[] }> {
     const qs = category ? `&category=${encodeURIComponent(category)}` : '';
-    return requestJson<{ results: LookupCandidate[] }>(
+    return requestJson<{ results: JellyfinCandidate[] }>(
       `/api/v1/jellyfin/search?q=${encodeURIComponent(q)}${qs}`
     );
   },

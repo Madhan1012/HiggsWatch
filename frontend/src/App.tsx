@@ -1438,6 +1438,12 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
               onDeletePart={handleDeletePart}
               onToggleRelated={handleToggleRelated}
               onOpenRelatedEntry={(relId) => openEntryDetail(relId)}
+              onEntryUpdated={(updated) =>
+                setState((prev) => ({
+                  ...prev,
+                  entries: prev.entries.map((e) => (e.id === updated.id ? updated : e)),
+                }))
+              }
             />
           )}
 

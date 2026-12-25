@@ -7,6 +7,7 @@ import {
   Home,
   Link2,
   Play,
+  RefreshCw,
   Plus,
   Repeat,
   Search,
@@ -32,7 +33,7 @@ import {
   type ResolvedTheme,
 } from '../types/media';
 import { CoverArt } from './Artwork';
-import { apiClient } from '../services/api';
+import { apiClient, type JellyfinCandidate } from '../services/api';
 import {
   clearPendingLaunch,
   formatEpisodeLabel,
@@ -99,6 +100,7 @@ interface DetailViewProps {
     bidirectional: boolean
   ) => void;
   onOpenRelatedEntry: (entryId: string) => void;
+  onEntryUpdated?: (entry: MediaEntry) => void;
 }
 
 export function DetailView({
@@ -116,6 +118,7 @@ export function DetailView({
   onDeletePart,
   onToggleRelated,
   onOpenRelatedEntry,
+  onEntryUpdated,
 }: DetailViewProps) {
   const orderedParts = useMemo(
     () => [...entry.parts].sort((a, b) => a.order - b.order),
@@ -150,6 +153,13 @@ export function DetailView({
     seasonNum: number | null;
   } | null>(null);
   const [returnToast, setReturnToast] = useState<PendingLaunch | null>(null);
+  const [sourcesOpen, setSourcesOpen] = useState(false);
+  const [ytUrlDraft, setYtUrlDraft] = useState('');
+  const [movieYtDraft, setMovieYtDraft] = useState('');
+  const [sourceBusy, setSourceBusy] = useState<string | null>(null);
+  const [sourceMsg, setSourceMsg] = useState<string | null>(null);
+  const [jfQuery, setJfQuery] = useState('');
+  const [jfResults, setJfResults] = useState<JellyfinCandidate[] | null>(null);
 
   // Related picker modal
   const [relatedModalOpen, setRelatedModalOpen] = useState(false);
@@ -211,6 +221,16 @@ export function DetailView({
     }, 10000);
     return () => window.clearTimeout(timer);
   }, [returnToast]);
+
+  useEffect(() => {
+    setYtUrlDraft('');
+    setSourceMsg(null);
+    setJfResults(null);
+  }, [selectedPartId]);
+
+  useEffect(() => {
+    setMovieYtDraft(entry.youtubeVideoId ?? '');
+  }, [entry.id, entry.youtubeVideoId]);
 
   useEffect(() => {
     if (
@@ -400,6 +420,367 @@ export function DetailView({
     }
     setPartModalMode(null);
   };
+
+
+  const ytEpisodesCount =
+    activePart?.episodes?.filter((e) => e.youtubeVideoId).length ?? 0;
+  const jellyfinEpisodesCount =
+    activePart?.episodes?.filter((e) => e.jellyfinEpisodeId).length ?? 0;
+  const findOnMuseUrl = `https://www.youtube.com/results?search_query=Muse+India+OR+Muse+Asia+OR+Ani-One+${entry.title
+    .trim()
+    .split(/\s+/)
+    .join('+')}+${(activePart?.label ?? 'Season 1').trim().split(/\s+/).join('+')}&sp=EgIQAw%3D%3D`;
+
+  const applyUpdatedEntry = (updated: MediaEntry) => {
+    onEntryUpdated?.(updated);
+  };
+
+  const handleYouTubeLink = async () => {
+    if (!activePart || !ytUrlDraft.trim()) return;
+    setSourceBusy('yt-sync');
+    setSourceMsg(null);
+    try {
+      const res = await apiClient.linkYouTube(activePart.id, ytUrlDraft.trim());
+      const updated: MediaEntry = {
+        ...entry,
+        parts: entry.parts.map((part) =>
+          part.id === activePart.id
+            ? {
+                ...part,
+                youtubePlaylistId: res.playlistId,
+                youtubeChannel: res.channel || part.youtubeChannel,
+                episodes: res.episodes,
+              }
+            : part
+        ),
+      };
+      applyUpdatedEntry(updated);
+      setYtUrlDraft('');
+      setSourceMsg(
+        `Linked ${res.channel || 'YouTube playlist'} · ${res.syncedCount} eps synced`
+      );
+    } catch (err) {
+      setSourceMsg(err instanceof Error ? err.message : 'YouTube sync failed.');
+    } finally {
+      setSourceBusy(null);
+    }
+  };
+
+  const handleYouTubeRefresh = async () => {
+    if (!activePart) return;
+    setSourceBusy('yt-sync');
+    setSourceMsg(null);
+    try {
+      const res = await apiClient.syncYouTube(activePart.id);
+      const updated: MediaEntry = {
+        ...entry,
+        parts: entry.parts.map((part) =>
+          part.id === activePart.id
+            ? {
+                ...part,
+                youtubePlaylistId: res.playlistId,
+                youtubeChannel: res.channel || part.youtubeChannel,
+                episodes: res.episodes,
+              }
+            : part
+        ),
+      };
+      applyUpdatedEntry(updated);
+      setSourceMsg(`Refreshed · ${res.syncedCount} eps synced`);
+    } catch (err) {
+      setSourceMsg(err instanceof Error ? err.message : 'YouTube refresh failed.');
+    } finally {
+      setSourceBusy(null);
+    }
+  };
+
+  const handleYouTubeUnlink = async () => {
+    if (!activePart) return;
+    setSourceBusy('yt-unlink');
+    setSourceMsg(null);
+    try {
+      const res = await apiClient.unlinkYouTube(activePart.id);
+      const updated: MediaEntry = {
+        ...entry,
+        parts: entry.parts.map((part) =>
+          part.id === activePart.id
+            ? {
+                ...part,
+                youtubePlaylistId: '',
+                youtubeChannel: '',
+                episodes: res.episodes,
+              }
+            : part
+        ),
+      };
+      applyUpdatedEntry(updated);
+      setSourceMsg('YouTube playlist unlinked.');
+    } catch (err) {
+      setSourceMsg(err instanceof Error ? err.message : 'Unlink failed.');
+    } finally {
+      setSourceBusy(null);
+    }
+  };
+
+  const handleMovieYouTubeSave = async () => {
+    const raw = movieYtDraft.trim();
+    let videoId = raw;
+    const watchMatch = raw.match(/[?&]v=([A-Za-z0-9_-]{11})/);
+    const shortMatch = raw.match(/youtu\.be\/([A-Za-z0-9_-]{11})/);
+    const shortsMatch = raw.match(/\/shorts\/([A-Za-z0-9_-]{11})/);
+    if (watchMatch) videoId = watchMatch[1];
+    else if (shortMatch) videoId = shortMatch[1];
+    else if (shortsMatch) videoId = shortsMatch[1];
+    if (videoId && !/^[A-Za-z0-9_-]{11}$/.test(videoId)) {
+      setSourceMsg('Enter a valid 11-character YouTube video ID or URL.');
+      return;
+    }
+    setSourceBusy('yt-movie');
+    setSourceMsg(null);
+    try {
+      const saved = await apiClient.updateMedia(entry.id, { youtubeVideoId: videoId });
+      applyUpdatedEntry(saved);
+      setSourceMsg(videoId ? 'YouTube video linked.' : 'YouTube video cleared.');
+    } catch (err) {
+      setSourceMsg(err instanceof Error ? err.message : 'Save failed.');
+    } finally {
+      setSourceBusy(null);
+    }
+  };
+
+  const handleJellyfinSearch = async () => {
+    if (!jfQuery.trim()) return;
+    setSourceBusy('jf-search');
+    setSourceMsg(null);
+    try {
+      const res = await apiClient.searchJellyfin(
+        jfQuery.trim(),
+        entry.category === 'movie' ? 'movie' : 'anime'
+      );
+      setJfResults(res.results ?? []);
+      if (!res.results?.length) setSourceMsg('No local Jellyfin matches.');
+    } catch (err) {
+      setSourceMsg(err instanceof Error ? err.message : 'Jellyfin search failed.');
+    } finally {
+      setSourceBusy(null);
+    }
+  };
+
+  const handleJellyfinLink = async (itemId: string) => {
+    setSourceBusy('jf-link');
+    setSourceMsg(null);
+    try {
+      const res = await apiClient.linkJellyfin(entry.id, itemId);
+      applyUpdatedEntry(res.entry);
+      setSourceMsg(`Jellyfin linked · ${res.matchedEpisodes} episodes matched`);
+    } catch (err) {
+      setSourceMsg(err instanceof Error ? err.message : 'Jellyfin link failed.');
+    } finally {
+      setSourceBusy(null);
+    }
+  };
+
+  const handleJellyfinUnlink = async () => {
+    setSourceBusy('jf-unlink');
+    setSourceMsg(null);
+    try {
+      const saved = await apiClient.unlinkJellyfin(entry.id);
+      applyUpdatedEntry(saved);
+      setSourceMsg('Jellyfin unlinked.');
+    } catch (err) {
+      setSourceMsg(err instanceof Error ? err.message : 'Jellyfin unlink failed.');
+    } finally {
+      setSourceBusy(null);
+    }
+  };
+
+  const sourceInputStyle = {
+    backgroundColor: 'var(--surface-2)',
+    color: 'var(--label)',
+    boxShadow: 'inset 0 0 0 1px var(--hairline)',
+  } as React.CSSProperties;
+
+  const sourcesPanel = sourcesOpen && (
+    <div
+      data-testid="sources-panel"
+      className="space-y-4 rounded-[16px] px-5 py-4"
+      style={{
+        backgroundColor: 'var(--surface)',
+        border: '1px solid var(--hairline)',
+      }}
+    >
+      {sourceMsg && (
+        <p className="text-[13px] font-medium" style={{ color: 'var(--label-2)' }}>
+          {sourceMsg}
+        </p>
+      )}
+
+      {/* YouTube source */}
+      <div className="space-y-2.5">
+        <p className="text-[13px] font-bold" style={{ color: 'var(--label)' }}>
+          YouTube — Muse India / Muse Asia / Ani-One Asia
+        </p>
+        {entry.category === 'anime' && activePart ? (
+          activePart.youtubePlaylistId ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[13px]" style={{ color: 'var(--label-2)' }}>
+                {activePart.youtubeChannel || 'YouTube playlist'} · {ytEpisodesCount} eps
+              </span>
+              <button
+                type="button"
+                disabled={sourceBusy !== null}
+                onClick={() => void handleYouTubeRefresh()}
+                className="tv-btn-glass inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-[12.5px] font-semibold cursor-pointer disabled:opacity-60"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>Refresh</span>
+              </button>
+              <button
+                type="button"
+                disabled={sourceBusy !== null}
+                onClick={() => void handleYouTubeUnlink()}
+                className="tv-btn-glass inline-flex h-8 items-center rounded-full px-3.5 text-[12.5px] font-semibold cursor-pointer disabled:opacity-60"
+                style={{ color: 'var(--label-2)' }}
+              >
+                Unlink
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="url"
+                  aria-label="YouTube playlist URL"
+                  value={ytUrlDraft}
+                  onChange={(e) => setYtUrlDraft(e.target.value)}
+                  placeholder="Paste official playlist URL…"
+                  className="h-9 min-w-[220px] flex-1 rounded-full px-3.5 text-[13px] focus:outline-none"
+                  style={sourceInputStyle}
+                />
+                <button
+                  type="button"
+                  disabled={sourceBusy !== null || !ytUrlDraft.trim()}
+                  onClick={() => void handleYouTubeLink()}
+                  className="tv-btn-primary h-9 rounded-full px-4 text-[13px] font-semibold cursor-pointer disabled:opacity-60"
+                >
+                  Sync
+                </button>
+              </div>
+              <a
+                href={findOnMuseUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-[12.5px] font-medium hover:underline"
+                style={{ color: 'var(--label-2)' }}
+              >
+                <span>Find on Muse / Ani-One</span>
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            </div>
+          )
+        ) : entry.category === 'movie' ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              aria-label="YouTube video URL or ID"
+              value={movieYtDraft}
+              onChange={(e) => setMovieYtDraft(e.target.value)}
+              placeholder="Paste official YouTube video URL or ID…"
+              className="h-9 min-w-[220px] flex-1 rounded-full px-3.5 text-[13px] focus:outline-none"
+              style={sourceInputStyle}
+            />
+            <button
+              type="button"
+              disabled={sourceBusy !== null}
+              onClick={() => void handleMovieYouTubeSave()}
+              className="tv-btn-primary h-9 rounded-full px-4 text-[13px] font-semibold cursor-pointer disabled:opacity-60"
+            >
+              {entry.youtubeVideoId ? 'Update' : 'Link'}
+            </button>
+          </div>
+        ) : null}
+      </div>
+
+      {/* Jellyfin source (only when enabled in Settings) */}
+      {jellyfinConfig?.enabled && (
+        <div className="space-y-2.5 border-t pt-3.5" style={{ borderColor: 'var(--hairline)' }}>
+          <p className="text-[13px] font-bold" style={{ color: 'var(--label)' }}>
+            Jellyfin (local library)
+          </p>
+          {entry.jellyfinItemId ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[13px]" style={{ color: 'var(--label-2)' }}>
+                Jellyfin linked
+                {jellyfinEpisodesCount > 0 ? ` · ${jellyfinEpisodesCount} eps matched` : ''}
+              </span>
+              <button
+                type="button"
+                disabled={sourceBusy !== null}
+                onClick={() => void handleJellyfinUnlink()}
+                className="tv-btn-glass inline-flex h-8 items-center rounded-full px-3.5 text-[12.5px] font-semibold cursor-pointer disabled:opacity-60"
+                style={{ color: 'var(--label-2)' }}
+              >
+                Unlink
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  aria-label="Search local Jellyfin"
+                  value={jfQuery}
+                  onChange={(e) => setJfQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') void handleJellyfinSearch();
+                  }}
+                  placeholder="Search your local Jellyfin library…"
+                  className="h-9 min-w-[200px] flex-1 rounded-full px-3.5 text-[13px] focus:outline-none"
+                  style={sourceInputStyle}
+                />
+                <button
+                  type="button"
+                  disabled={sourceBusy !== null || !jfQuery.trim()}
+                  onClick={() => void handleJellyfinSearch()}
+                  className="tv-btn-primary h-9 rounded-full px-4 text-[13px] font-semibold cursor-pointer disabled:opacity-60"
+                >
+                  Search
+                </button>
+              </div>
+              {jfResults && jfResults.length > 0 && (
+                <div className="space-y-1.5">
+                  {jfResults.map((cand) => (
+                    <div
+                      key={cand.id}
+                      className="flex items-center justify-between gap-3 rounded-[12px] px-3 py-2"
+                      style={{
+                        backgroundColor: 'var(--surface-2)',
+                        boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                      }}
+                    >
+                      <span className="min-w-0 truncate text-[13px] font-medium" style={{ color: 'var(--label)' }}>
+                        {cand.name}
+                        {cand.year ? <span style={{ color: 'var(--label-3)' }}> · {cand.year}</span> : null}
+                        {cand.type ? <span style={{ color: 'var(--label-3)' }}> · {cand.type}</span> : null}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={sourceBusy !== null}
+                        onClick={() => void handleJellyfinLink(cand.id)}
+                        className="tv-btn-primary h-8 shrink-0 rounded-full px-3.5 text-[12.5px] font-semibold cursor-pointer disabled:opacity-60"
+                      >
+                        Link
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
 
   const isCompletedManga =
     entry.category === 'manga' && isEntryInCompletedSection(entry, state.sections);
@@ -844,6 +1225,18 @@ export function DetailView({
                   );
                 })}
 
+                {entry.category === 'anime' && (
+                  <button
+                    type="button"
+                    aria-pressed={sourcesOpen}
+                    onClick={() => setSourcesOpen((v) => !v)}
+                    data-testid="sources-toggle"
+                    className="tv-btn-glass inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-[12.5px] font-medium cursor-pointer whitespace-nowrap"
+                  >
+                    <Link2 className="h-3.5 w-3.5" />
+                    <span>Sources</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={openAddPartModal}
@@ -1110,6 +1503,24 @@ export function DetailView({
                 </button>
               </div>
             )}
+            {sourcesPanel}
+          </section>
+        )}
+
+        {/* Movie Sources (single-video YouTube + Jellyfin) */}
+        {entry.category === 'movie' && (
+          <section aria-label="Playback sources" className="space-y-3">
+            <button
+              type="button"
+              aria-pressed={sourcesOpen}
+              onClick={() => setSourcesOpen((v) => !v)}
+              data-testid="sources-toggle-movie"
+              className="tv-btn-glass inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-[12.5px] font-semibold cursor-pointer"
+            >
+              <Link2 className="h-3.5 w-3.5" />
+              <span>Sources</span>
+            </button>
+            {sourcesPanel}
           </section>
         )}
 

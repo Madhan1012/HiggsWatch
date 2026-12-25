@@ -89,6 +89,8 @@ export function EntryModal({
   const [chapterCountSource, setChapterCountSource] = useState('');
   const [coverBroken, setCoverBroken] = useState(false);
   const [streamUrl, setStreamUrl] = useState('');
+  const [jellyfinItemId, setJellyfinItemId] = useState('');
+  const [youtubeVideoDraft, setYoutubeVideoDraft] = useState('');
   const [isHome, setIsHome] = useState(false);
   const [isBanner, setIsBanner] = useState(false);
   const [isRewatch, setIsRewatch] = useState(false);
@@ -153,6 +155,8 @@ export function EntryModal({
       );
       setChapterCountSource(editingEntry.chapterCountSource ?? '');
       setStreamUrl(editingEntry.streamUrl ?? '');
+      setJellyfinItemId(editingEntry.jellyfinItemId ?? '');
+      setYoutubeVideoDraft(editingEntry.youtubeVideoId ?? '');
       setIsHome(editingEntry.isHome);
       setIsBanner(editingEntry.isBanner);
       setIsRewatch(editingEntry.isRewatch);
@@ -178,6 +182,8 @@ export function EntryModal({
       setLatestChapterDraft('');
       setChapterCountSource('');
       setStreamUrl('');
+      setJellyfinItemId('');
+      setYoutubeVideoDraft('');
       setIsHome(true);
       setIsBanner(false);
       setIsRewatch(false);
@@ -277,6 +283,25 @@ export function EntryModal({
       setError('Streaming/Site URL must be a valid http(s) URL.');
       return;
     }
+    if (jellyfinItemId.trim() && !/^[A-Za-z0-9_-]{1,64}$/.test(jellyfinItemId.trim())) {
+      setError('Jellyfin Item ID must contain only letters, numbers, "-" or "_".');
+      return;
+    }
+    const parsedYouTubeVideoId = (() => {
+      const raw = youtubeVideoDraft.trim();
+      if (!raw) return '';
+      const watch = raw.match(/[?&]v=([A-Za-z0-9_-]{11})/);
+      if (watch) return watch[1];
+      const short = raw.match(/youtu\.be\/([A-Za-z0-9_-]{11})/);
+      if (short) return short[1];
+      const shorts = raw.match(/\/shorts\/([A-Za-z0-9_-]{11})/);
+      if (shorts) return shorts[1];
+      return raw;
+    })();
+    if (parsedYouTubeVideoId && !/^[A-Za-z0-9_-]{11}$/.test(parsedYouTubeVideoId)) {
+      setError('YouTube video must be a valid 11-character video ID or URL.');
+      return;
+    }
 
     // Merge any pending label text
     const pendingLabels = labelDraft
@@ -334,6 +359,8 @@ export function EntryModal({
       coverSource: coverUrl.trim() ? coverSource || 'manual' : '',
       bannerSource: bannerUrl.trim() ? bannerSource || 'manual' : '',
       streamUrl: streamUrl.trim() || undefined,
+      jellyfinItemId: jellyfinItemId.trim() || undefined,
+      youtubeVideoId: parsedYouTubeVideoId || undefined,
       clearAniListId,
       clearTmdbId,
       ...(clearMangaDexId ? { mangadexId: '' } : {}),
@@ -1179,6 +1206,54 @@ export function EntryModal({
                 boxShadow: 'inset 0 0 0 1px var(--hairline)',
               }}
             />
+          </div>
+
+          {/* Optional Playback Sources: Jellyfin item + standalone YouTube video */}
+          <div className="space-y-3">
+            <div className="space-y-1.5">
+              <label
+                htmlFor="entry-youtube-video"
+                className="block text-[12.5px] font-semibold"
+                style={{ color: 'var(--label-2)' }}
+              >
+                Official YouTube Video (Movies / OVAs, optional)
+              </label>
+              <input
+                id="entry-youtube-video"
+                type="text"
+                value={youtubeVideoDraft}
+                onChange={(e) => setYoutubeVideoDraft(e.target.value)}
+                placeholder="https://www.youtube.com/watch?v=… or video ID"
+                className="h-10 w-full rounded-[11px] px-3 text-[13.5px]"
+                style={{
+                  backgroundColor: 'var(--surface-2)',
+                  color: 'var(--label)',
+                  boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                }}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label
+                htmlFor="entry-jellyfin-item"
+                className="block text-[12.5px] font-semibold"
+                style={{ color: 'var(--label-2)' }}
+              >
+                Jellyfin Item ID (optional)
+              </label>
+              <input
+                id="entry-jellyfin-item"
+                type="text"
+                value={jellyfinItemId}
+                onChange={(e) => setJellyfinItemId(e.target.value)}
+                placeholder="Local Series/Movie ID from Jellyfin (link via Detail → Sources)"
+                className="h-10 w-full rounded-[11px] px-3 text-[13.5px]"
+                style={{
+                  backgroundColor: 'var(--surface-2)',
+                  color: 'var(--label)',
+                  boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                }}
+              />
+            </div>
           </div>
 
           {/* Optional Labels (Genre / Custom Chips) */}
