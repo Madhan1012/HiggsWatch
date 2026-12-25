@@ -4,6 +4,7 @@
 package youtube
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"encoding/xml"
@@ -53,14 +54,19 @@ type PlaylistResult struct {
 
 // Options customizes a Client (used by tests to point at httptest servers).
 type Options struct {
-	HTTPClient *http.Client
-	BaseURL    string
+	HTTPClient      *http.Client
+	BaseURL         string
+	CatalogPace     time.Duration
+	CatalogMaxPages int
+	DisablePacing   bool
 }
 
 // Client fetches playlist pages with a bounded HTTP client.
 type Client struct {
-	http *http.Client
-	base string
+	http            *http.Client
+	base            string
+	catalogPace     time.Duration
+	catalogMaxPages int
 }
 
 // NewClient constructs a Client with a 12s timeout by default.
@@ -73,7 +79,15 @@ func NewClient(opts Options) *Client {
 	if base == "" {
 		base = defaultBaseURL
 	}
-	return &Client{http: h, base: base}
+	pace := opts.CatalogPace
+	if pace == 0 && !opts.DisablePacing {
+		pace = defaultCatalogPace
+	}
+	maxPages := opts.CatalogMaxPages
+	if maxPages <= 0 {
+		maxPages = defaultCatalogMaxPages
+	}
+	return &Client{http: h, base: base, catalogPace: pace, catalogMaxPages: maxPages}
 }
 
 func validVideoID(s string) bool    { return videoIDRe.MatchString(s) }
@@ -203,16 +217,23 @@ type rawVideo struct {
 
 // ExtractYtInitialJSON returns the balanced JSON object after ytInitialData =.
 func ExtractYtInitialJSON(html []byte) ([]byte, error) {
-	idx := strings.Index(string(html), "var ytInitialData =")
-	if idx < 0 {
-		idx = strings.Index(string(html), "ytInitialData =")
+	return extractBalancedJSON(html, []byte("var ytInitialData ="), []byte("ytInitialData ="))
+}
+
+func extractBalancedJSON(html []byte, markers ...[]byte) ([]byte, error) {
+	idx := -1
+	for _, m := range markers {
+		if pos := bytes.Index(html, m); pos >= 0 {
+			idx = pos
+			break
+		}
 	}
 	if idx < 0 {
-		return nil, fmt.Errorf("ytInitialData not found")
+		return nil, fmt.Errorf("%s not found", string(markers[0]))
 	}
-	start := strings.Index(string(html[idx:]), "{")
+	start := bytes.IndexByte(html[idx:], '{')
 	if start < 0 {
-		return nil, fmt.Errorf("ytInitialData object not found")
+		return nil, fmt.Errorf("JSON object not found")
 	}
 	start += idx
 	depth := 0
@@ -242,7 +263,7 @@ func ExtractYtInitialJSON(html []byte) ([]byte, error) {
 			}
 		}
 	}
-	return nil, fmt.Errorf("unterminated ytInitialData object")
+	return nil, fmt.Errorf("unterminated JSON object")
 }
 
 func runsText(v any) string {
