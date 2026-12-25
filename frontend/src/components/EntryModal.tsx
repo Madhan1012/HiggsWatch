@@ -32,6 +32,8 @@ export interface EntryFormPayload {
   coverSource?: string;
   bannerSource?: string;
   streamUrl?: string;
+  jellyfinItemId?: string;
+  youtubeVideoId?: string;
   clearAniListId?: boolean;
   clearTmdbId?: boolean;
   mangadexId?: string;

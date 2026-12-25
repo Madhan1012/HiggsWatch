@@ -1,0 +1,205 @@
+import type {
+  JellyfinConfigLike,
+  MediaEntry,
+  MediaPart,
+  PartEpisode,
+} from '../types/media';
+
+export type PlaybackSourceKind = 'jellyfin' | 'youtube' | 'custom';
+
+export interface PlaybackSource {
+  kind: PlaybackSourceKind;
+  label: string;
+  url: string;
+  videoId?: string;
+  playlistId?: string;
+  jellyfinItemId?: string;
+}
+
+export interface ResolvedPlayback {
+  targetEpisode: number | null;
+  seasonNum: number | null;
+  part: MediaPart | null;
+  episode: PartEpisode | undefined;
+  sources: PlaybackSource[];
+  primary: PlaybackSource | null;
+}
+
+export type YouTubeMode = 'inline' | 'external';
+
+const YT_MODE_KEY = 'higgswatch_yt_mode';
+const PENDING_LAUNCH_KEY = 'higgswatch_pending_launch';
+
+export interface PendingLaunch {
+  mediaId: string;
+  partId?: string;
+  episodeNum?: number | null;
+  seasonNum?: number | null;
+  label: string;
+  launchedAt: number;
+}
+
+export function isIOSLike(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  const standalone = (navigator as unknown as { standalone?: boolean }).standalone === true;
+  return (
+    standalone ||
+    /iPad|iPhone|iPod/.test(ua) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+  );
+}
+
+export function getYouTubeMode(): YouTubeMode {
+  try {
+    const v = localStorage.getItem(YT_MODE_KEY);
+    if (v === 'inline' || v === 'external') return v;
+  } catch {
+    // ignore storage errors
+  }
+  return isIOSLike() ? 'external' : 'inline';
+}
+
+export function setYouTubeMode(mode: YouTubeMode): void {
+  try {
+    localStorage.setItem(YT_MODE_KEY, mode);
+  } catch {
+    // ignore
+  }
+}
+
+export function recordExternalLaunch(payload: Omit<PendingLaunch, 'launchedAt'>): void {
+  try {
+    const entry: PendingLaunch = { ...payload, launchedAt: Date.now() };
+    sessionStorage.setItem(PENDING_LAUNCH_KEY, JSON.stringify(entry));
+  } catch {
+    // ignore
+  }
+}
+
+export function readPendingLaunch(): PendingLaunch | null {
+  try {
+    const raw = sessionStorage.getItem(PENDING_LAUNCH_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PendingLaunch;
+    if (!parsed || typeof parsed.mediaId !== 'string') return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function clearPendingLaunch(): void {
+  try {
+    sessionStorage.removeItem(PENDING_LAUNCH_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+function jellyfinBase(config: JellyfinConfigLike | null | undefined): string {
+  const raw = (config?.publicUrl || config?.internalUrl || 'http://127.0.0.1:8096').replace(/\/$/, '');
+  return raw;
+}
+
+export function jellyfinDeepLink(
+  config: JellyfinConfigLike | null | undefined,
+  itemId: string
+): string {
+  const base = jellyfinBase(config);
+  const serverId = config?.serverId ? `&serverId=${encodeURIComponent(config.serverId)}` : '';
+  return `${base}/web/#/details?id=${encodeURIComponent(itemId)}${serverId}`;
+}
+
+export function youtubeWatchUrl(videoId: string, playlistId?: string): string {
+  return `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}${
+    playlistId ? `&list=${encodeURIComponent(playlistId)}` : ''
+  }`;
+}
+
+export function targetEpisodeFor(entry: MediaEntry, part: MediaPart | null): number | null {
+  if (entry.category === 'movie') return null;
+  if (!part) return 1;
+  const current = Math.floor(part.current || 0);
+  let target = current + 1;
+  if (part.total && part.total > 0 && current >= part.total) {
+    target = part.total;
+  }
+  return Math.max(1, target);
+}
+
+export function resolvePlaybackForEpisode(
+  entry: MediaEntry,
+  part: MediaPart | null,
+  episodeNum: number | null,
+  config: JellyfinConfigLike | null | undefined
+): ResolvedPlayback {
+  const seasonNum = part ? (part.order ?? 0) + 1 : null;
+  const episode =
+    part && episodeNum !== null
+      ? part.episodes?.find((e) => e.episodeNum === episodeNum)
+      : undefined;
+  const sources: PlaybackSource[] = [];
+
+  // 1) Local Jellyfin (playable episode ID wins, then season, then series/movie).
+  const jellyfinTargetId =
+    episode?.jellyfinEpisodeId || part?.jellyfinSeasonId || entry.jellyfinItemId || '';
+  if (config?.enabled && jellyfinTargetId) {
+    sources.push({
+      kind: 'jellyfin',
+      label: 'Jellyfin',
+      url: jellyfinDeepLink(config, jellyfinTargetId),
+      jellyfinItemId: jellyfinTargetId,
+    });
+  }
+
+  // 2) Linked official YouTube episode (or playlist / standalone movie video).
+  const videoId = episode?.youtubeVideoId || entry.youtubeVideoId || '';
+  const playlistId = part?.youtubePlaylistId || '';
+  if (videoId) {
+    sources.push({
+      kind: 'youtube',
+      label: 'YouTube',
+      url: youtubeWatchUrl(videoId, playlistId || undefined),
+      videoId,
+      playlistId: playlistId || undefined,
+    });
+  } else if (playlistId) {
+    sources.push({
+      kind: 'youtube',
+      label: 'YouTube',
+      url: `https://www.youtube.com/playlist?list=${encodeURIComponent(playlistId)}`,
+      playlistId,
+    });
+  }
+
+  // 3) Custom stream URL fallback (part URL takes precedence over entry URL).
+  const customUrl = part?.streamUrl || entry.streamUrl || '';
+  if (customUrl) {
+    sources.push({ kind: 'custom', label: 'Stream', url: customUrl });
+  }
+
+  return {
+    targetEpisode: episodeNum,
+    seasonNum,
+    part,
+    episode,
+    sources,
+    primary: sources[0] ?? null,
+  };
+}
+
+export function resolvePlayback(
+  entry: MediaEntry,
+  part: MediaPart | null,
+  config: JellyfinConfigLike | null | undefined
+): ResolvedPlayback {
+  return resolvePlaybackForEpisode(entry, part, targetEpisodeFor(entry, part), config);
+}
+
+export function formatEpisodeLabel(seasonNum: number | null, episodeNum: number | null): string {
+  if (seasonNum !== null && episodeNum !== null) {
+    return `S${seasonNum} E${String(episodeNum).padStart(2, '0')}`;
+  }
+  return '';
+}

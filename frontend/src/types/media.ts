@@ -107,6 +107,14 @@ export interface CategorySection {
   quickSlot?: QuickStatusSlot;
 }
 
+export interface PartEpisode {
+  episodeNum: number;
+  title?: string;
+  youtubeVideoId?: string;
+  jellyfinEpisodeId?: string;
+  durationSec?: number;
+}
+
 export interface MediaPart {
   id: string;
   label: string;
@@ -114,6 +122,10 @@ export interface MediaPart {
   total: number | null;
   streamUrl?: string;
   order: number;
+  youtubePlaylistId?: string;
+  youtubeChannel?: string;
+  jellyfinSeasonId?: string;
+  episodes?: PartEpisode[];
 }
 
 export type ArtworkSource = 'anilist' | 'mangadex' | 'tmdb' | 'fanart' | 'manual' | '';
@@ -147,10 +159,22 @@ export interface MediaEntry {
   chapterCountSource?: string;
   fallbackCoverUrl?: string;
   streamUrl?: string;
+  jellyfinItemId?: string;
+  youtubeVideoId?: string;
   parts: MediaPart[];
   relatedIds: string[];
   createdAt: string;
   updatedAt: string;
+}
+
+export interface JellyfinConfigLike {
+  enabled: boolean;
+  internalUrl: string;
+  publicUrl?: string;
+  serverId?: string;
+  hasApiKey?: boolean;
+  apiKeyHint?: string;
+  lastSyncAt?: string;
 }
 
 export interface HiggsWatchState {

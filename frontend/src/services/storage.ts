@@ -8,6 +8,7 @@ import {
   type MainCategory,
   type MediaEntry,
   type MediaPart,
+  type PartEpisode,
   type QuickStatusSlot,
   type RatingTier,
   type SortMode,
@@ -470,6 +471,37 @@ export function sortEntries(entries: MediaEntry[], mode: SortMode): MediaEntry[]
   });
 }
 
+const YT_VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
+const YT_PLAYLIST_ID_RE = /^[A-Za-z0-9_-]{12,64}$/;
+const JELLYFIN_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+function sanitizeId(raw: unknown, re: RegExp): string | undefined {
+  const v = typeof raw === 'string' ? raw.trim() : '';
+  return v && re.test(v) ? v : undefined;
+}
+
+function sanitizeEpisodes(raw: unknown): PartEpisode[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: PartEpisode[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'object' || item === null) continue;
+    const ep = item as Record<string, unknown>;
+    const n = Number(ep.episodeNum);
+    if (!Number.isFinite(n) || n <= 0) continue;
+    const entry: PartEpisode = { episodeNum: Math.round(n) };
+    if (typeof ep.title === 'string' && ep.title.trim()) entry.title = ep.title.trim();
+    const yv = sanitizeId(ep.youtubeVideoId, YT_VIDEO_ID_RE);
+    if (yv) entry.youtubeVideoId = yv;
+    const jf = sanitizeId(ep.jellyfinEpisodeId, JELLYFIN_ID_RE);
+    if (jf) entry.jellyfinEpisodeId = jf;
+    const d = Number(ep.durationSec);
+    if (Number.isFinite(d) && d > 0) entry.durationSec = Math.round(d);
+    if (entry.youtubeVideoId || entry.jellyfinEpisodeId) out.push(entry);
+  }
+  out.sort((a, b) => a.episodeNum - b.episodeNum);
+  return out.length ? out : undefined;
+}
+
 export function validateImportedState(raw: unknown): HiggsWatchState {
   if (typeof raw !== 'object' || raw === null) {
     throw new Error('Backup file must be a JSON object.');
@@ -575,6 +607,10 @@ export function validateImportedState(raw: unknown): HiggsWatchState {
                   : null,
               streamUrl: sanitizeUrl(typeof p.streamUrl === 'string' ? p.streamUrl : '', false) || undefined,
               order: Number.isFinite(Number(p.order)) ? Number(p.order) : idx,
+              youtubePlaylistId: sanitizeId(p.youtubePlaylistId, YT_PLAYLIST_ID_RE),
+              youtubeChannel: typeof p.youtubeChannel === 'string' && p.youtubeChannel.trim() ? p.youtubeChannel.trim().slice(0, 80) : undefined,
+              jellyfinSeasonId: sanitizeId(p.jellyfinSeasonId, JELLYFIN_ID_RE),
+              episodes: sanitizeEpisodes(p.episodes),
             }))
         : [];
 
@@ -593,6 +629,8 @@ export function validateImportedState(raw: unknown): HiggsWatchState {
       fallbackCoverUrl:
         sanitizeUrl(typeof item.fallbackCoverUrl === 'string' ? item.fallbackCoverUrl : '', true) || undefined,
       streamUrl: sanitizeUrl(typeof item.streamUrl === 'string' ? item.streamUrl : '', false) || undefined,
+      jellyfinItemId: sanitizeId(item.jellyfinItemId, JELLYFIN_ID_RE),
+      youtubeVideoId: sanitizeId(item.youtubeVideoId, YT_VIDEO_ID_RE),
       parts,
       relatedIds: Array.isArray(item.relatedIds)
         ? item.relatedIds.map((rid) => String(rid)).filter(Boolean)

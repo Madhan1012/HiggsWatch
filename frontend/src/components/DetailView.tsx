@@ -26,11 +26,25 @@ import {
   RATING_TIERS,
   type HiggsWatchState,
   type MediaEntry,
+  type JellyfinConfigLike,
   type MediaPart,
   type RatingTier,
   type ResolvedTheme,
 } from '../types/media';
 import { CoverArt } from './Artwork';
+import { apiClient } from '../services/api';
+import {
+  clearPendingLaunch,
+  formatEpisodeLabel,
+  getYouTubeMode,
+  readPendingLaunch,
+  recordExternalLaunch,
+  resolvePlayback,
+  resolvePlaybackForEpisode,
+  type PendingLaunch,
+  type PlaybackSource,
+} from '../utils/playback';
+import { YouTubeTheaterModal } from './YouTubeTheaterModal';
 import { MonochromeSelect } from './MonochromeSelect';
 import { ConfirmDialog } from './ConfirmDialog';
 import { MediaCard } from './MediaCard';
@@ -57,12 +71,26 @@ interface DetailViewProps {
   ) => void;
   onAddPart: (
     entryId: string,
-    input: { label: string; total: number | null; streamUrl?: string }
+    input: {
+      label: string;
+      total: number | null;
+      streamUrl?: string;
+      youtubePlaylistId?: string;
+      youtubeChannel?: string;
+      jellyfinSeasonId?: string;
+    }
   ) => void;
   onEditPart: (
     entryId: string,
     partId: string,
-    patch: { label: string; total: number | null; streamUrl?: string }
+    patch: {
+      label: string;
+      total: number | null;
+      streamUrl?: string;
+      youtubePlaylistId?: string;
+      youtubeChannel?: string;
+      jellyfinSeasonId?: string;
+    }
   ) => void;
   onDeletePart: (entryId: string, partId: string) => void;
   onToggleRelated: (
@@ -113,6 +141,16 @@ export function DetailView({
   const [partUrlDraft, setPartUrlDraft] = useState('');
   const [partError, setPartError] = useState<string | null>(null);
 
+  // Unified playback (Phase 4): Jellyfin config + YouTube theater + return toast.
+  const [jellyfinConfig, setJellyfinConfig] = useState<JellyfinConfigLike | null>(null);
+  const [theater, setTheater] = useState<{
+    videoId: string;
+    playlistId?: string;
+    episodeNum: number | null;
+    seasonNum: number | null;
+  } | null>(null);
+  const [returnToast, setReturnToast] = useState<PendingLaunch | null>(null);
+
   // Related picker modal
   const [relatedModalOpen, setRelatedModalOpen] = useState(false);
   const [relatedQuery, setRelatedQuery] = useState('');
@@ -138,6 +176,43 @@ export function DetailView({
   }, [entry.id]);
 
   useEffect(() => {
+    let cancelled = false;
+    void apiClient
+      .jellyfinConfig()
+      .then((cfg) => {
+        if (!cancelled) setJellyfinConfig(cfg);
+      })
+      .catch(() => {
+        if (!cancelled) setJellyfinConfig(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [entry.id]);
+
+  // External-launch return prompt (Jellyfin deep link / Open in YouTube).
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState !== 'visible') return;
+      const pending = readPendingLaunch();
+      if (!pending || pending.mediaId !== entry.id) return;
+      if (Date.now() - pending.launchedAt < 5000) return;
+      setReturnToast(pending);
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [entry.id]);
+
+  useEffect(() => {
+    if (!returnToast) return;
+    const timer = window.setTimeout(() => {
+      setReturnToast(null);
+      clearPendingLaunch();
+    }, 10000);
+    return () => window.clearTimeout(timer);
+  }, [returnToast]);
+
+  useEffect(() => {
     if (
       orderedParts.length > 0 &&
       !orderedParts.some((p) => p.id === selectedPartId)
@@ -157,6 +232,58 @@ export function DetailView({
 
   const safeStreamUrl = sanitizeUrl(entry.streamUrl, false);
   const safePartUrl = activePart ? sanitizeUrl(activePart.streamUrl, false) : '';
+  const resolvedPlayback = resolvePlayback(entry, activePart, jellyfinConfig);
+  const watchPrimary = resolvedPlayback.primary;
+  const watchLabel =
+    entry.category === 'movie'
+      ? 'Watch Movie'
+      : `Watch ${formatEpisodeLabel(resolvedPlayback.seasonNum, resolvedPlayback.targetEpisode)}`;
+  const watchBadge =
+    watchPrimary?.kind === 'jellyfin'
+      ? 'Jellyfin'
+      : watchPrimary?.kind === 'youtube'
+      ? 'YouTube'
+      : null;
+
+  const launchSource = (source: PlaybackSource, episodeNum?: number | null) => {
+    const epNum = episodeNum ?? resolvedPlayback.targetEpisode;
+    const seasonNum = resolvedPlayback.seasonNum;
+    if (source.kind === 'youtube' && source.videoId) {
+      if (getYouTubeMode() === 'inline') {
+        setTheater({
+          videoId: source.videoId,
+          playlistId: source.playlistId,
+          episodeNum: epNum,
+          seasonNum,
+        });
+        return;
+      }
+      recordExternalLaunch({
+        mediaId: entry.id,
+        partId: activePart?.id,
+        episodeNum: epNum,
+        seasonNum,
+        label: formatEpisodeLabel(seasonNum, epNum) || entry.title,
+      });
+      window.open(source.url, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    if (entry.category === 'anime') {
+      recordExternalLaunch({
+        mediaId: entry.id,
+        partId: activePart?.id,
+        episodeNum: epNum,
+        seasonNum,
+        label: formatEpisodeLabel(seasonNum, epNum) || entry.title,
+      });
+    }
+    window.open(source.url, '_blank', 'noopener,noreferrer');
+  };
+
+  const launchEpisode = (episodeNum: number) => {
+    const resolved = resolvePlaybackForEpisode(entry, activePart, episodeNum, jellyfinConfig);
+    if (resolved.primary) launchSource(resolved.primary, episodeNum);
+  };
 
   const relatedEntries = useMemo(
     () =>
@@ -455,18 +582,35 @@ export function DetailView({
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5 pt-0.5">
-              {safeStreamUrl && (
-                <a
-                  href={safeStreamUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  data-testid="detail-open-site-cta"
-                  className="tv-hero-btn-primary inline-flex h-10 items-center gap-2 rounded-full px-5 text-[14px] font-semibold whitespace-nowrap shrink-0"
-                >
-                  <Play className="h-3.5 w-3.5 fill-current" />
-                  <span>Open Site</span>
-                  <ExternalLink className="h-3.5 w-3.5 opacity-75" />
-                </a>
+              {watchPrimary && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => launchSource(watchPrimary)}
+                    data-testid="detail-watch-cta"
+                    className="tv-hero-btn-primary inline-flex h-10 items-center gap-2 rounded-full px-5 text-[14px] font-semibold whitespace-nowrap shrink-0"
+                  >
+                    <Play className="h-3.5 w-3.5 fill-current" />
+                    <span>{watchLabel}</span>
+                    {watchBadge && (
+                      <span className="rounded-full bg-black/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide">
+                        {watchBadge}
+                      </span>
+                    )}
+                  </button>
+                  {resolvedPlayback.sources.slice(1).map((source) => (
+                    <button
+                      key={source.kind}
+                      type="button"
+                      onClick={() => launchSource(source)}
+                      data-testid={`detail-watch-alt-${source.kind}`}
+                      className="tv-hero-btn-glass inline-flex h-10 items-center gap-1.5 rounded-full px-4 text-[13px] font-semibold whitespace-nowrap shrink-0"
+                    >
+                      <span>{source.label}</span>
+                      <ExternalLink className="h-3.5 w-3.5 opacity-75" />
+                    </button>
+                  ))}
+                </>
               )}
 
               {/* Translucent Apple Blue tinted glass toggles (never solid white competing with Open Site) */}
@@ -797,6 +941,27 @@ export function DetailView({
                   </div>
                 )}
 
+                {/* Mapped episode play pills (YouTube/Jellyfin) */}
+                {activePart.episodes && activePart.episodes.length > 0 && entry.category === 'anime' && (
+                  <div className="flex flex-wrap items-center gap-1.5" data-testid="episode-play-pills">
+                    {[...activePart.episodes]
+                      .sort((a, b) => a.episodeNum - b.episodeNum)
+                      .map((ep) => (
+                        <button
+                          key={ep.episodeNum}
+                          type="button"
+                          onClick={() => launchEpisode(ep.episodeNum)}
+                          aria-label={`Play episode ${ep.episodeNum}`}
+                          title={ep.title || `Episode ${ep.episodeNum}`}
+                          className="tv-stepper-pill tabular-nums inline-flex h-8 min-w-9 items-center justify-center gap-1 rounded-full px-2.5 text-[12.5px] font-semibold cursor-pointer"
+                        >
+                          <Play className="h-3 w-3 fill-current" />
+                          <span>{ep.episodeNum}</span>
+                        </button>
+                      ))}
+                  </div>
+                )}
+
                 {/* Unified Horizontal Binge Control Bar — 4 Uniform Stepper Pills (+1, +5, +12, +24) */}
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-0.5">
                   <div
@@ -993,6 +1158,64 @@ export function DetailView({
           )}
         </section>
       </div>
+
+      {/* YouTube Theater (inline playback, monochrome) */}
+      {theater && (
+        <YouTubeTheaterModal
+          open={Boolean(theater)}
+          title={entry.title}
+          mediaId={entry.id}
+          partId={activePart?.id}
+          seasonNum={theater.seasonNum}
+          episodeNum={theater.episodeNum}
+          episodeTitle={resolvedPlayback.episode?.title}
+          videoId={theater.videoId}
+          playlistId={theater.playlistId}
+          episodes={activePart?.episodes ?? []}
+          currentProgress={activePart?.current ?? 0}
+          onClose={() => setTheater(null)}
+          onMarkWatched={(episodeNum) => {
+            if (activePart) {
+              onUpdatePartCounter(entry.id, activePart.id, 'set', episodeNum);
+            }
+          }}
+        />
+      )}
+
+      {/* External-launch return prompt */}
+      {returnToast && (
+        <div
+          data-testid="return-launch-toast"
+          className="fixed bottom-6 left-1/2 z-[70] flex -translate-x-1/2 items-center gap-3 rounded-full border border-white/20 bg-black/90 px-4 py-2.5 text-white shadow-2xl backdrop-blur-md"
+        >
+          <p className="text-[13px] font-semibold">Finished {returnToast.label}?</p>
+          <button
+            type="button"
+            onClick={() => {
+              if (returnToast.partId && returnToast.episodeNum) {
+                onUpdatePartCounter(entry.id, returnToast.partId, 'set', returnToast.episodeNum);
+              } else if (activePart && returnToast.episodeNum) {
+                onUpdatePartCounter(entry.id, activePart.id, 'set', returnToast.episodeNum);
+              }
+              setReturnToast(null);
+              clearPendingLaunch();
+            }}
+            className="h-8 rounded-full bg-white px-3.5 text-[12.5px] font-semibold text-black hover:opacity-85"
+          >
+            Mark Watched
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setReturnToast(null);
+              clearPendingLaunch();
+            }}
+            className="h-8 rounded-full bg-white/15 px-3.5 text-[12.5px] font-semibold text-white hover:bg-white/25"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* Add / Edit Part Modal */}
       {partModalMode && (

@@ -424,6 +424,8 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
           coverSource: (payload.coverSource as MediaEntry['coverSource']) || undefined,
           bannerSource: (payload.bannerSource as MediaEntry['bannerSource']) || undefined,
           streamUrl: payload.streamUrl,
+          jellyfinItemId: payload.jellyfinItemId,
+          youtubeVideoId: payload.youtubeVideoId,
           parts,
           relatedIds: [],
           createdAt: nowIso,
@@ -454,6 +456,8 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
             coverSource: created.coverSource,
             bannerSource: created.bannerSource,
             streamUrl: created.streamUrl,
+            jellyfinItemId: created.jellyfinItemId,
+            youtubeVideoId: created.youtubeVideoId,
             parts: created.parts,
           })
           .then((saved) => {
@@ -511,6 +515,8 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
             bannerSource: payload.bannerSource as MediaEntry['bannerSource'],
             fallbackCoverUrl: coverChanged ? undefined : e.fallbackCoverUrl,
             streamUrl: payload.streamUrl,
+            jellyfinItemId: payload.jellyfinItemId || undefined,
+            youtubeVideoId: payload.youtubeVideoId || undefined,
             parts: nextParts,
             updatedAt: nowIso,
           };
@@ -545,6 +551,8 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
           chapterCountSource: payload.chapterCountSource ?? '',
           ...(coverChanged ? { fallbackCoverUrl: '' } : {}),
           streamUrl: payload.streamUrl ?? '',
+          jellyfinItemId: payload.jellyfinItemId ?? '',
+          youtubeVideoId: payload.youtubeVideoId ?? '',
         })
         .then(async (saved) => {
           // If user clicked Refresh Metadata in Edit mode, non-destructively sync season/episode/chapter totals.
@@ -807,7 +815,14 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
   const handleAddPart = useCallback(
     (
       entryId: string,
-      input: { label: string; total: number | null; streamUrl?: string }
+      input: {
+        label: string;
+        total: number | null;
+        streamUrl?: string;
+        youtubePlaylistId?: string;
+        youtubeChannel?: string;
+        jellyfinSeasonId?: string;
+      }
     ) => {
       const snapshot = stateRef.current;
       const nowIso = new Date().toISOString();
@@ -832,6 +847,9 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
                 current: 0,
                 total: input.total,
                 streamUrl: input.streamUrl,
+                youtubePlaylistId: input.youtubePlaylistId,
+                youtubeChannel: input.youtubeChannel,
+                jellyfinSeasonId: input.jellyfinSeasonId,
                 order: nextOrder,
               },
             ],
@@ -849,6 +867,9 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
           total: input.total,
           streamUrl: input.streamUrl,
           order: nextOrder,
+          youtubePlaylistId: input.youtubePlaylistId,
+          youtubeChannel: input.youtubeChannel,
+          jellyfinSeasonId: input.jellyfinSeasonId,
         })
         .catch((err) => {
           setState(snapshot);
@@ -864,7 +885,14 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
     (
       entryId: string,
       partId: string,
-      patch: { label: string; total: number | null; streamUrl?: string }
+      patch: {
+        label: string;
+        total: number | null;
+        streamUrl?: string;
+        youtubePlaylistId?: string;
+        youtubeChannel?: string;
+        jellyfinSeasonId?: string;
+      }
     ) => {
       const snapshot = stateRef.current;
       const nowIso = new Date().toISOString();
@@ -886,6 +914,9 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
                 total: patch.total,
                 current: nextCurrent,
                 streamUrl: patch.streamUrl,
+                youtubePlaylistId: patch.youtubePlaylistId ?? p.youtubePlaylistId,
+                youtubeChannel: patch.youtubeChannel ?? p.youtubeChannel,
+                jellyfinSeasonId: patch.jellyfinSeasonId ?? p.jellyfinSeasonId,
               };
             }),
             updatedAt: nowIso,
@@ -900,6 +931,9 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
           total: patch.total,
           clearTotal: patch.total === null,
           streamUrl: patch.streamUrl ?? '',
+          ...(patch.youtubePlaylistId !== undefined ? { youtubePlaylistId: patch.youtubePlaylistId } : {}),
+          ...(patch.youtubeChannel !== undefined ? { youtubeChannel: patch.youtubeChannel } : {}),
+          ...(patch.jellyfinSeasonId !== undefined ? { jellyfinSeasonId: patch.jellyfinSeasonId } : {}),
         })
         .catch((err) => {
           setState(snapshot);

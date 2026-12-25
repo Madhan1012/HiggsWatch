@@ -5,6 +5,8 @@ import type {
   MainCategory,
   MediaEntry,
   MediaPart,
+  JellyfinConfigLike,
+  PartEpisode,
   QuickStatusSlot,
   SwatchKey,
   ThemePreference,
@@ -179,6 +181,30 @@ export interface BackupStatus {
   }>;
 }
 
+export type JellyfinConfig = JellyfinConfigLike;
+
+export interface YouTubeLinkResponse {
+  playlistId: string;
+  channel: string;
+  syncedCount: number;
+  episodes: PartEpisode[];
+}
+
+export interface JellyfinTestResult {
+  ok: boolean;
+  serverName: string;
+  serverId: string;
+  librariesCount: number;
+  error?: string;
+}
+
+export interface JellyfinSyncResult {
+  matchedEntries: number;
+  matchedEpisodes: number;
+  unmatchedLocalItems: number;
+  lastSyncAt?: string;
+}
+
 async function requestJson<T>(
   input: string,
   init?: RequestInit
@@ -226,6 +252,8 @@ export const apiClient = {
     bannerSource?: string;
     fallbackCoverUrl?: string;
     streamUrl?: string;
+    jellyfinItemId?: string;
+    youtubeVideoId?: string;
     parts?: MediaPart[];
   }): Promise<MediaEntry> {
     return requestJson<MediaEntry>('/api/v1/media', {
@@ -258,6 +286,8 @@ export const apiClient = {
       chapterCountSource: string;
       fallbackCoverUrl: string;
       streamUrl: string;
+      jellyfinItemId: string;
+      youtubeVideoId: string;
     }>
   ): Promise<MediaEntry> {
     return requestJson<MediaEntry>(`/api/v1/media/${encodeURIComponent(id)}`, {
@@ -301,6 +331,10 @@ export const apiClient = {
       total: number | null;
       streamUrl?: string;
       order?: number;
+      youtubePlaylistId?: string;
+      youtubeChannel?: string;
+      jellyfinSeasonId?: string;
+      episodes?: PartEpisode[];
     }
   ): Promise<MediaPart> {
     return requestJson<MediaPart>(
@@ -322,6 +356,10 @@ export const apiClient = {
       clearTotal?: boolean;
       streamUrl?: string;
       order?: number;
+      youtubePlaylistId?: string;
+      youtubeChannel?: string;
+      jellyfinSeasonId?: string;
+      episodes?: PartEpisode[];
     }
   ): Promise<MediaPart> {
     return requestJson<MediaPart>(
@@ -563,6 +601,73 @@ export const apiClient = {
     return requestJson<BackupConfig>('/api/v1/backups/config', {
       method: 'PATCH',
       body: JSON.stringify(patch),
+    });
+  },
+
+  jellyfinConfig(): Promise<JellyfinConfig> {
+    return requestJson<JellyfinConfig>('/api/v1/jellyfin/config');
+  },
+
+  updateJellyfinConfig(patch: {
+    enabled?: boolean;
+    internalUrl?: string;
+    publicUrl?: string;
+    apiKey?: string;
+    clearApiKey?: boolean;
+  }): Promise<JellyfinConfig> {
+    return requestJson<JellyfinConfig>('/api/v1/jellyfin/config', {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+  },
+
+  testJellyfin(body?: { internalUrl?: string; publicUrl?: string; apiKey?: string }): Promise<JellyfinTestResult> {
+    return requestJson<JellyfinTestResult>('/api/v1/jellyfin/test', {
+      method: 'POST',
+      body: JSON.stringify(body ?? {}),
+    });
+  },
+
+  searchJellyfin(q: string, category?: string): Promise<{ results: LookupCandidate[] }> {
+    const qs = category ? `&category=${encodeURIComponent(category)}` : '';
+    return requestJson<{ results: LookupCandidate[] }>(
+      `/api/v1/jellyfin/search?q=${encodeURIComponent(q)}${qs}`
+    );
+  },
+
+  syncJellyfin(): Promise<JellyfinSyncResult> {
+    return requestJson<JellyfinSyncResult>('/api/v1/jellyfin/sync', { method: 'POST' });
+  },
+
+  linkJellyfin(mediaId: string, jellyfinItemId: string): Promise<{ entry: MediaEntry; matchedEpisodes: number }> {
+    return requestJson<{ entry: MediaEntry; matchedEpisodes: number }>(
+      `/api/v1/media/${encodeURIComponent(mediaId)}/jellyfin`,
+      { method: 'POST', body: JSON.stringify({ jellyfinItemId }) }
+    );
+  },
+
+  unlinkJellyfin(mediaId: string): Promise<MediaEntry> {
+    return requestJson<MediaEntry>(`/api/v1/media/${encodeURIComponent(mediaId)}/jellyfin`, {
+      method: 'DELETE',
+    });
+  },
+
+  linkYouTube(partId: string, url: string): Promise<YouTubeLinkResponse> {
+    return requestJson<YouTubeLinkResponse>(`/api/v1/parts/${encodeURIComponent(partId)}/youtube`, {
+      method: 'POST',
+      body: JSON.stringify({ url }),
+    });
+  },
+
+  syncYouTube(partId: string): Promise<YouTubeLinkResponse> {
+    return requestJson<YouTubeLinkResponse>(`/api/v1/parts/${encodeURIComponent(partId)}/youtube/sync`, {
+      method: 'POST',
+    });
+  },
+
+  unlinkYouTube(partId: string): Promise<YouTubeLinkResponse> {
+    return requestJson<YouTubeLinkResponse>(`/api/v1/parts/${encodeURIComponent(partId)}/youtube`, {
+      method: 'DELETE',
     });
   },
 
