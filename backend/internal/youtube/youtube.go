@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -36,6 +37,11 @@ type Episode struct {
 	VideoID     string
 	Title       string
 	DurationSec *int
+	// SeasonNum/SeasonEpNum come from an explicit S#E# tag in the title (0 if none).
+	SeasonNum   int
+	SeasonEpNum int
+	// OverallNum is the absolute "Episode N" number when present (0 if none).
+	OverallNum int
 }
 
 // PlaylistResult is the outcome of resolving a playlist.
@@ -191,6 +197,8 @@ type rawVideo struct {
 	order         int
 	episodeNum    int
 	hasEpisodeNum bool
+	seasonNum     int
+	seasonEpNum   int
 }
 
 // ExtractYtInitialJSON returns the balanced JSON object after ytInitialData =.
@@ -321,6 +329,171 @@ func walkPlaylistVideos(node any, out *[]rawVideo) {
 	}
 }
 
+func asMap(v any) map[string]any {
+	m, _ := v.(map[string]any)
+	return m
+}
+
+func contentString(v any) string {
+	m := asMap(v)
+	if m == nil {
+		return ""
+	}
+	if s, ok := m["content"].(string); ok {
+		return s
+	}
+	return runsText(m)
+}
+
+func parseDurationBadge(s string) *int {
+	parts := strings.Split(strings.TrimSpace(s), ":")
+	if len(parts) < 2 || len(parts) > 3 {
+		return nil
+	}
+	total := 0
+	for _, part := range parts {
+		n, err := strconv.Atoi(part)
+		if err != nil || n < 0 {
+			return nil
+		}
+		if part == parts[len(parts)-1] && n >= 60 {
+			return nil
+		}
+		total = total*60 + n
+	}
+	if total <= 0 {
+		return nil
+	}
+	return &total
+}
+
+func findDurationBadge(node any) *int {
+	switch n := node.(type) {
+	case map[string]any:
+		for key, val := range n {
+			if key == "thumbnailBadgeViewModel" {
+				if txt := contentString(asMap(val)["text"]); txt != "" {
+					if d := parseDurationBadge(txt); d != nil {
+						return d
+					}
+				}
+				if m := asMap(val); m != nil {
+					if s, ok := m["text"].(string); ok {
+						if d := parseDurationBadge(s); d != nil {
+							return d
+						}
+					}
+				}
+			}
+			if d := findDurationBadge(val); d != nil {
+				return d
+			}
+		}
+	case []any:
+		for _, v := range n {
+			if d := findDurationBadge(v); d != nil {
+				return d
+			}
+		}
+	}
+	return nil
+}
+
+func findChannelLabel(node any) string {
+	switch n := node.(type) {
+	case map[string]any:
+		if s, ok := n["a11yLabel"].(string); ok && strings.HasPrefix(s, "Go to channel ") {
+			return strings.TrimSpace(strings.TrimPrefix(s, "Go to channel "))
+		}
+		for _, v := range n {
+			if c := findChannelLabel(v); c != "" {
+				return c
+			}
+		}
+	case []any:
+		for _, v := range n {
+			if c := findChannelLabel(v); c != "" {
+				return c
+			}
+		}
+	}
+	return ""
+}
+
+func lockupToRaw(lv map[string]any, order int) (rawVideo, bool) {
+	if lv == nil {
+		return rawVideo{}, false
+	}
+	if ct, _ := lv["contentType"].(string); ct != "" && !strings.Contains(ct, "VIDEO") {
+		return rawVideo{}, false
+	}
+	videoID, _ := lv["contentId"].(string)
+	if !validVideoID(videoID) {
+		return rawVideo{}, false
+	}
+	meta := asMap(lv["metadata"])
+	lockupMeta := asMap(meta["lockupMetadataViewModel"])
+	title := contentString(asMap(lockupMeta["title"]))
+	if strings.TrimSpace(title) == "" {
+		return rawVideo{}, false
+	}
+	rv := rawVideo{VideoID: videoID, Title: strings.TrimSpace(title), order: order}
+	// Channel: first metadata row text, else avatar a11y label.
+	if rows, ok := asMap(asMap(meta["metadata"])["contentMetadataViewModel"])["metadataRows"].([]any); ok {
+		for _, row := range rows {
+			parts, _ := asMap(row)["metadataParts"].([]any)
+			for _, part := range parts {
+				if txt := contentString(asMap(asMap(part)["text"])); txt != "" {
+					rv.Channel = txt
+					break
+				}
+			}
+			if rv.Channel != "" {
+				break
+			}
+		}
+	}
+	if rv.Channel == "" {
+		rv.Channel = findChannelLabel(lv)
+	}
+	rv.DurationSec = findDurationBadge(lv)
+	return rv, true
+}
+
+// walkLockupVideos extracts lockupViewModel videos. When scoped is true, only
+// lockups inside itemSectionRenderer contents are collected (playlist body);
+// otherwise any lockupViewModel in the tree is collected as a fallback.
+func walkLockupVideos(node any, out *[]rawVideo, scoped bool) {
+	switch n := node.(type) {
+	case map[string]any:
+		for key, val := range n {
+			if key == "itemSectionRenderer" && scoped {
+				if contents, ok := asMap(val)["contents"].([]any); ok {
+					for _, item := range contents {
+						if lv := asMap(asMap(item)["lockupViewModel"]); lv != nil {
+							if rv, ok := lockupToRaw(lv, len(*out)); ok {
+								*out = append(*out, rv)
+							}
+						}
+					}
+				}
+				continue
+			}
+			if key == "lockupViewModel" && !scoped {
+				if rv, ok := lockupToRaw(asMap(val), len(*out)); ok {
+					*out = append(*out, rv)
+				}
+				continue
+			}
+			walkLockupVideos(val, out, scoped)
+		}
+	case []any:
+		for _, v := range n {
+			walkLockupVideos(v, out, scoped)
+		}
+	}
+}
+
 // ParseYtInitialData extracts and maps episodes from a playlist page body.
 func ParseYtInitialData(body []byte) (PlaylistResult, error) {
 	js, err := ExtractYtInitialJSON(body)
@@ -333,7 +506,19 @@ func ParseYtInitialData(body []byte) (PlaylistResult, error) {
 	}
 	var raws []rawVideo
 	walkPlaylistVideos(root, &raws)
-	return PlaylistResult{Episodes: MapEpisodes(rawsToInternal(raws)), Channel: firstChannel(raws)}, nil
+	if len(raws) == 0 {
+		// YouTube's current playlist layout: itemSectionRenderer -> lockupViewModel.
+		walkLockupVideos(root, &raws, true)
+	}
+	if len(raws) == 0 {
+		walkLockupVideos(root, &raws, false)
+	}
+	result := PlaylistResult{Episodes: MapEpisodes(rawsToInternal(raws)), Channel: firstChannel(raws)}
+	// The generic ytInitialData tree is large; return free heap pages to the OS
+	// so live RSS stays within the 20-40 MB budget after a sync.
+	root = nil
+	debug.FreeOSMemory()
+	return result, nil
 }
 
 type internalVideo struct {
@@ -345,6 +530,9 @@ type internalVideo struct {
 	order         int
 	episodeNum    int
 	hasEpisodeNum bool
+	seasonNum     int
+	seasonEpNum   int
+	overallNum    int
 }
 
 func rawsToInternal(in []rawVideo) []internalVideo {
@@ -377,8 +565,11 @@ func MapEpisodes(in []internalVideo) []Episode {
 			continue
 		}
 		v.Title = title
+		if season, ep, ok := ExtractSeasonTag(title); ok {
+			v.seasonNum, v.seasonEpNum = season, ep
+		}
 		if n, ok := ExtractEpisodeNum(title); ok {
-			v.episodeNum, v.hasEpisodeNum, anyNumbered = n, true, true
+			v.episodeNum, v.hasEpisodeNum, v.overallNum, anyNumbered = n, true, n, true
 		}
 		kept = append(kept, v)
 	}
@@ -415,7 +606,7 @@ func MapEpisodes(in []internalVideo) []Episode {
 			continue
 		}
 		seen[num] = true
-		eps = append(eps, Episode{EpisodeNum: num, VideoID: v.VideoID, Title: v.Title, DurationSec: v.DurationSec})
+		eps = append(eps, Episode{EpisodeNum: num, VideoID: v.VideoID, Title: v.Title, DurationSec: v.DurationSec, SeasonNum: v.seasonNum, SeasonEpNum: v.seasonEpNum, OverallNum: v.overallNum})
 	}
 	// Stable sort by episode number.
 	for i := 1; i < len(eps); i++ {
@@ -495,7 +686,7 @@ func plausibleEpisode(n int, token string) (int, bool) {
 func ExtractEpisodeNum(title string) (int, bool) {
 	// Reject pure resolution/year tokens early for the loose patterns, but
 	// strong patterns (Episode N / S2E03) may still legitimately match.
-	patterns := []*regexp.Regexp{reSeasonEpisode, reEpisodeWord, reHash, reBracket, reDashNum, reExplicitE, reTrailingNum}
+	patterns := []*regexp.Regexp{reEpisodeWord, reSeasonEpisode, reHash, reBracket, reDashNum, reExplicitE, reTrailingNum}
 	for idx, re := range patterns {
 		m := re.FindStringSubmatch(title)
 		if m == nil {
@@ -517,4 +708,20 @@ func ExtractEpisodeNum(title string) (int, bool) {
 		}
 	}
 	return 0, false
+}
+
+var reSeasonTag = regexp.MustCompile(`(?i)\bS(\d{1,2})E(\d{1,4})\b`)
+
+// ExtractSeasonTag returns the explicit S#E# season/episode from a title.
+func ExtractSeasonTag(title string) (season int, episode int, ok bool) {
+	m := reSeasonTag.FindStringSubmatch(title)
+	if m == nil {
+		return 0, 0, false
+	}
+	season, err1 := strconv.Atoi(m[1])
+	episode, err2 := strconv.Atoi(m[2])
+	if err1 != nil || err2 != nil || season <= 0 || episode <= 0 {
+		return 0, 0, false
+	}
+	return season, episode, true
 }

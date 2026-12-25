@@ -147,3 +147,95 @@ func TestSequentialMappingWithoutNumbers(t *testing.T) {
 		t.Fatalf("eps=%+v", eps)
 	}
 }
+
+const fixtureLockupPage = `<html><script>var ytInitialData = {"contents":{"itemSectionRenderer":{"contents":[{"lockupViewModel":{"contentId":"RoAPuxzfad4","contentType":"LOCKUP_CONTENT_TYPE_VIDEO","metadata":{"lockupMetadataViewModel":{"title":{"content":"That Time I Got Reincarnated as a Slime - Episode 01 [English Sub]"}},"metadata":{"contentMetadataViewModel":{"metadataRows":[{"metadataParts":[{"text":{"content":"Muse Asia"}}]}]}}},"contentImage":{"thumbnailViewModel":{"overlays":[{"thumbnailBottomOverlayViewModel":{"badges":[{"thumbnailBadgeViewModel":{"text":"23:41"}}]}}]}}}},{"lockupViewModel":{"contentId":"cXUGI0CVG4c","contentType":"LOCKUP_CONTENT_TYPE_VIDEO","metadata":{"lockupMetadataViewModel":{"title":{"content":"That Time I Got Reincarnated as a Slime - Episode 02 [English Sub]"}},"metadata":{"contentMetadataViewModel":{"metadataRows":[{"metadataParts":[{"text":{"content":"Muse Asia"}}]}]}}},"contentImage":{"thumbnailViewModel":{"overlays":[{"thumbnailBottomOverlayViewModel":{"badges":[{"thumbnailBadgeViewModel":{"text":"23:41"}}]}}]}}}},{"lockupViewModel":{"contentId":"zzzzzzzzzzz","contentType":"LOCKUP_CONTENT_TYPE_VIDEO","metadata":{"lockupMetadataViewModel":{"title":{"content":"Slime PV Trailer"}},"metadata":{"contentMetadataViewModel":{"metadataRows":[{"metadataParts":[{"text":{"content":"Muse Asia"}}]}]}}},"contentImage":{"thumbnailViewModel":{"overlays":[{"thumbnailBottomOverlayViewModel":{"badges":[{"thumbnailBadgeViewModel":{"text":"23:41"}}]}}]}}}}]}}};</script></html>`
+
+func TestParseLockupViewModelPlaylist(t *testing.T) {
+	res, err := ParseYtInitialData([]byte(fixtureLockupPage))
+	if err != nil {
+		t.Fatalf("parse lockup: %v", err)
+	}
+	if res.Channel != "Muse Asia" {
+		t.Errorf("channel=%q want Muse Asia", res.Channel)
+	}
+	if len(res.Episodes) != 2 {
+		t.Fatalf("episodes=%d want 2 (PV skipped): %+v", len(res.Episodes), res.Episodes)
+	}
+	if res.Episodes[0].VideoID != "RoAPuxzfad4" || res.Episodes[0].EpisodeNum != 1 {
+		t.Errorf("ep1=%+v", res.Episodes[0])
+	}
+	if res.Episodes[0].DurationSec == nil || *res.Episodes[0].DurationSec != 1421 {
+		t.Errorf("duration=%v want 1421 (23:41)", *res.Episodes[0].DurationSec)
+	}
+}
+
+func TestExtractEpisodeNumOverallBeatsSeasonTag(t *testing.T) {
+	if n, ok := ExtractEpisodeNum("Show - Episode 49 (S3E01) [English Sub]"); !ok || n != 49 {
+		t.Errorf("got %d,%v want 49,true", n, ok)
+	}
+	if s, e, ok := ExtractSeasonTag("Show - Episode 49 (S3E01) [English Sub]"); !ok || s != 3 || e != 1 {
+		t.Errorf("tag=%d,%d,%v want 3,1,true", s, e, ok)
+	}
+}
+
+func TestDistributeMegaPlaylistSlimeLike(t *testing.T) {
+	tot := func(n int) *int { return &n }
+	parts := []PartInfo{
+		{ID: "s1", Label: "Season 1", Order: 0, Total: tot(24)},
+		{ID: "s2p1", Label: "Season 2 Part 1", Order: 1, Total: tot(12)},
+		{ID: "s2p2", Label: "Season 2 Part 2", Order: 2, Total: tot(12)},
+		{ID: "s3", Label: "Season 3", Order: 3, Total: tot(24)},
+		{ID: "s4", Label: "Season 4", Order: 4, Total: tot(24)},
+	}
+	mk := func(id, title string) Episode {
+		ep := Episode{VideoID: id, Title: title}
+		if n, ok := ExtractEpisodeNum(title); ok {
+			ep.EpisodeNum, ep.OverallNum = n, n
+		}
+		if s, e, ok := ExtractSeasonTag(title); ok {
+			ep.SeasonNum, ep.SeasonEpNum = s, e
+		}
+		return ep
+	}
+	eps := []Episode{
+		mk("aaaaaaaaaaa", "That Time I Got Reincarnated as a Slime - Episode 01 [English Sub]"),
+		mk("bbbbbbbbbbb", "That Time I Got Reincarnated as a Slime - Episode 25 [English Sub]"),
+		mk("ccccccccccc", "That Time I Got Reincarnated as a Slime - Episode 37 [English Sub]"),
+		mk("ddddddddddd", "That Time I Got Reincarnated as a Slime - Episode 49 (S3E01) [English Sub]"),
+		mk("eeeeeeeeeee", "That Time I Got Reincarnated as a Slime - Episode 73 (S4E01) [English Sub]"),
+		mk("fffffffffff", "That Time I Got Reincarnated as a Slime - OAD 01 [English Sub]"),
+		mk("ggggggggggg", "That Time I Got Reincarnated as a Slime: The Slime Diaries - Episode 01 [English Sub]"),
+		mk("hhhhhhhhhhh", "That Time I Got Reincarnated as a Slime the Movie: Scarlet Bond [English Sub]"),
+	}
+	groups := DistributeEpisodes(eps, parts)
+	byPart := map[string][]int{}
+	for _, g := range groups {
+		for _, e := range g.Episodes {
+			byPart[g.PartID] = append(byPart[g.PartID], e.EpisodeNum)
+		}
+	}
+	want := map[string][]int{"s1": {1}, "s2p1": {1}, "s2p2": {1}, "s3": {1}, "s4": {1}}
+	for pid, w := range want {
+		got := byPart[pid]
+		if len(got) != 1 || got[0] != w[0] {
+			t.Errorf("part %s eps=%v want %v (all groups=%+v)", pid, got, w, groups)
+		}
+	}
+	if len(byPart) != 5 {
+		t.Errorf("groups=%v want exactly 5 parts (OAD/spinoff/movie skipped)", byPart)
+	}
+	if !IsMegaPlaylist(eps, parts) {
+		t.Errorf("expected mega playlist detection")
+	}
+}
+
+func TestParseLockupMissingNestedMetadataNoPanic(t *testing.T) {
+	page := `<html><script>var ytInitialData = {"contents":{"itemSectionRenderer":{"contents":[{"lockupViewModel":{"contentId":"RoAPuxzfad4","contentType":"LOCKUP_CONTENT_TYPE_VIDEO","metadata":{"lockupMetadataViewModel":{"title":{"content":"Show Episode 01"}}}}}]}}};</script></html>`
+	res, err := ParseYtInitialData([]byte(page))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if len(res.Episodes) != 1 {
+		t.Fatalf("eps=%+v want 1", res.Episodes)
+	}
+}

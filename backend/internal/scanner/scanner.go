@@ -824,6 +824,8 @@ func (s *Scanner) runScan(ctx context.Context, req RunRequest) {
 }
 
 // resyncYouTubePlaylists refreshes linked playlists needing more episodes.
+// Multi-season mega-playlists are resolved once per entry and distributed
+// across parts; single-season playlists resync their own part.
 func (s *Scanner) resyncYouTubePlaylists(ctx context.Context) {
 	if s.yt == nil || s.svc == nil {
 		return
@@ -832,39 +834,100 @@ func (s *Scanner) resyncYouTubePlaylists(ctx context.Context) {
 	if err != nil {
 		return
 	}
+	needsSync := func(part models.MediaPart) bool {
+		mapped := 0
+		for _, ep := range part.Episodes {
+			if ep.YouTubeVideoID != "" {
+				mapped++
+			}
+		}
+		return part.Total == nil || mapped < *part.Total
+	}
+	convert := func(eps []youtube.Episode) []models.PartEpisode {
+		out := make([]models.PartEpisode, 0, len(eps))
+		for _, yep := range eps {
+			out = append(out, models.PartEpisode{EpisodeNum: yep.EpisodeNum, Title: yep.Title, YouTubeVideoID: yep.VideoID, DurationSec: yep.DurationSec})
+		}
+		return out
+	}
 	for _, e := range boot.Entries {
 		if e.Category != models.CategoryAnime || !isActiveSectionForSmartScan(e.SectionID, e.IsRewatch) {
 			continue
 		}
+		// Unique playlist IDs on this entry (mega-playlists span parts).
+		seenPlaylist := map[string]bool{}
+		var playlistIDs []string
 		for _, part := range e.Parts {
-			if strings.TrimSpace(part.YouTubePlaylistID) == "" {
-				continue
+			pid := strings.TrimSpace(part.YouTubePlaylistID)
+			if pid != "" && !seenPlaylist[pid] {
+				seenPlaylist[pid] = true
+				playlistIDs = append(playlistIDs, pid)
 			}
-			mapped := 0
-			for _, ep := range part.Episodes {
-				if ep.YouTubeVideoID != "" {
-					mapped++
+		}
+		infos := make([]youtube.PartInfo, 0, len(e.Parts))
+		partByID := map[string]models.MediaPart{}
+		for _, part := range e.Parts {
+			infos = append(infos, youtube.PartInfo{ID: part.ID, Label: part.Label, Order: part.Order, Total: part.Total})
+			partByID[part.ID] = part
+		}
+		for _, playlistID := range playlistIDs {
+			anyNeeds := false
+			for _, part := range e.Parts {
+				if strings.TrimSpace(part.YouTubePlaylistID) == playlistID && needsSync(part) {
+					anyNeeds = true
+					break
 				}
 			}
-			if part.Total != nil && mapped >= *part.Total {
+			if !anyNeeds {
 				continue
 			}
 			if ctx.Err() != nil {
 				return
 			}
-			res, err := s.yt.ResolvePlaylist(ctx, part.YouTubePlaylistID)
+			res, err := s.yt.ResolvePlaylist(ctx, playlistID)
 			if err != nil || len(res.Episodes) == 0 {
 				continue
 			}
-			eps := make([]models.PartEpisode, 0, len(res.Episodes))
-			for _, yep := range res.Episodes {
-				eps = append(eps, models.PartEpisode{EpisodeNum: yep.EpisodeNum, Title: yep.Title, YouTubeVideoID: yep.VideoID, DurationSec: yep.DurationSec})
+			syncedAny := false
+			if youtube.IsMegaPlaylist(res.Episodes, infos) {
+				for _, g := range youtube.DistributeEpisodes(res.Episodes, infos) {
+					part, ok := partByID[g.PartID]
+					if !ok || !needsSync(part) {
+						continue
+					}
+					eps := convert(g.Episodes)
+					if _, err := s.svc.UpsertYouTubeEpisodes(part.ID, playlistID, res.Channel, eps); err != nil {
+						continue
+					}
+					s.addChangeLog(fmt.Sprintf("%s: YouTube %s synced %d eps", e.Title, part.Label, len(eps)))
+					syncedAny = true
+				}
+			} else {
+				for _, part := range e.Parts {
+					if strings.TrimSpace(part.YouTubePlaylistID) != playlistID || !needsSync(part) {
+						continue
+					}
+					eps := convert(res.Episodes)
+					if part.Total != nil {
+						filtered := eps[:0]
+						for _, ep := range eps {
+							if ep.EpisodeNum <= *part.Total {
+								filtered = append(filtered, ep)
+							}
+						}
+						eps = filtered
+					}
+					if len(eps) == 0 {
+						continue
+					}
+					if _, err := s.svc.UpsertYouTubeEpisodes(part.ID, playlistID, res.Channel, eps); err != nil {
+						continue
+					}
+					s.addChangeLog(fmt.Sprintf("%s: YouTube %s synced %d eps", e.Title, part.Label, len(eps)))
+					syncedAny = true
+				}
 			}
-			if _, err := s.svc.UpsertYouTubeEpisodes(part.ID, part.YouTubePlaylistID, res.Channel, eps); err != nil {
-				continue
-			}
-			s.addChangeLog(fmt.Sprintf("%s: YouTube %s synced %d eps", e.Title, part.Label, len(eps)))
-			if !s.disablePacing {
+			if syncedAny && !s.disablePacing {
 				timer := time.NewTimer(1500 * time.Millisecond)
 				select {
 				case <-ctx.Done():
