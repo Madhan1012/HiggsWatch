@@ -21,12 +21,13 @@ var reWaterfallSeasonNum = regexp.MustCompile(`(?i)\bseason\s*(\d{1,2})\b`)
 
 // WaterfallPart describes one Anime part's current YouTube linkage state.
 type WaterfallPart struct {
-	ID                string
-	Label             string
-	Order             int
-	Total             *int
-	YouTubePlaylistID string
-	YouTubeChannel    string
+	ID                  string
+	Label               string
+	Order               int
+	Total               *int
+	YouTubePlaylistID   string
+	YouTubeChannel      string
+	YouTubeSourceLocked bool
 }
 
 // ScoredCandidate is a local catalog entry pre-scored against an Anime's titles.
@@ -221,6 +222,10 @@ func RunWaterfall(
 	for _, p := range parts {
 		infos = append(infos, PartInfo{ID: p.ID, Label: p.Label, Order: p.Order, Total: p.Total})
 		partByID[p.ID] = p
+		if p.YouTubeSourceLocked && strings.TrimSpace(p.YouTubePlaylistID) != "" {
+			attached[p.ID] = true
+			continue
+		}
 		if strings.TrimSpace(p.YouTubePlaylistID) == "" {
 			unlinked[p.ID] = true
 		} else if isAniOneAsiaChannel(p.YouTubeChannel) {

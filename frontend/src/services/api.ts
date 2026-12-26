@@ -226,6 +226,39 @@ export interface YouTubeCandidate {
   updatedAt: string;
 }
 
+export interface YouTubePreviewGroup {
+  partId: string;
+  label: string;
+  mappedCount: number;
+  total?: number | null;
+}
+
+export interface YouTubePreviewResponse {
+  mode: 'playlist' | 'video';
+  playlistId?: string;
+  videoId?: string;
+  channel?: string;
+  totalResolved: number;
+  isMultiSeason: boolean;
+  groups: YouTubePreviewGroup[];
+  warnings?: string[];
+}
+
+export interface YouTubeMediaGroup {
+  partId: string;
+  label: string;
+  syncedCount: number;
+  episodes: MediaPart['episodes'];
+}
+
+export interface YouTubeMediaLinkResponse {
+  playlistId?: string;
+  videoId?: string;
+  channel?: string;
+  syncedCount: number;
+  groups: YouTubeMediaGroup[];
+}
+
 export interface YouTubeCatalogPreviewMatch {
   playlistId: string;
   channelName: string;
@@ -736,11 +769,41 @@ export const apiClient = {
     });
   },
 
-  linkYouTube(partId: string, url: string): Promise<YouTubeLinkResponse> {
+  linkYouTube(
+    partId: string,
+    url: string,
+    opts?: { pinToSeason?: boolean; lockSource?: boolean }
+  ): Promise<YouTubeLinkResponse> {
     return requestJson<YouTubeLinkResponse>(`/api/v1/parts/${encodeURIComponent(partId)}/youtube`, {
       method: 'POST',
-      body: JSON.stringify({ url }),
+      body: JSON.stringify({ url, ...opts }),
     });
+  },
+
+  previewYouTubeForMedia(
+    mediaId: string,
+    input: { url: string; partId?: string; pinToSeason?: boolean }
+  ): Promise<YouTubePreviewResponse> {
+    return requestJson<YouTubePreviewResponse>(
+      `/api/v1/media/${encodeURIComponent(mediaId)}/youtube/preview`,
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }
+    );
+  },
+
+  linkYouTubeForMedia(
+    mediaId: string,
+    input: { url: string; partId?: string; pinToSeason?: boolean; lockSource?: boolean }
+  ): Promise<YouTubeMediaLinkResponse> {
+    return requestJson<YouTubeMediaLinkResponse>(
+      `/api/v1/media/${encodeURIComponent(mediaId)}/youtube`,
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }
+    );
   },
 
   syncYouTube(partId: string): Promise<YouTubeLinkResponse> {

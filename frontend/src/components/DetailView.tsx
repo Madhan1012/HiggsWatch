@@ -36,7 +36,7 @@ import {
   type ResolvedTheme,
 } from '../types/media';
 import { CoverArt } from './Artwork';
-import { apiClient, type JellyfinCandidate, type YouTubeCandidate } from '../services/api';
+import { apiClient, type JellyfinCandidate, type YouTubeCandidate, type YouTubePreviewResponse } from '../services/api';
 import {
   clearPendingLaunch,
   formatEpisodeLabel,
@@ -159,6 +159,8 @@ export function DetailView({
   const [returnToast, setReturnToast] = useState<PendingLaunch | null>(null);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [ytUrlDraft, setYtUrlDraft] = useState('');
+  const [ytPinToSeason, setYtPinToSeason] = useState(false);
+  const [ytPastePreview, setYtPastePreview] = useState<YouTubePreviewResponse | null>(null);
   const [movieYtDraft, setMovieYtDraft] = useState('');
   const [sourceBusy, setSourceBusy] = useState<string | null>(null);
   const [sourceMsg, setSourceMsg] = useState<string | null>(null);
@@ -477,29 +479,45 @@ export function DetailView({
     onEntryUpdated?.(updated);
   };
 
+  const handleYouTubePreview = async (pinOverride?: boolean) => {
+    if (!activePart || !ytUrlDraft.trim()) return;
+    const pin = pinOverride ?? ytPinToSeason;
+    setSourceBusy('yt-sync');
+    setSourceMsg(null);
+    try {
+      const prev = await apiClient.previewYouTubeForMedia(entry.id, {
+        url: ytUrlDraft.trim(),
+        partId: activePart.id,
+        pinToSeason: pin,
+      });
+      setYtPastePreview(prev);
+    } catch (err) {
+      setYtPastePreview(null);
+      setSourceMsg(err instanceof Error ? err.message : 'Preview failed.');
+    } finally {
+      setSourceBusy(null);
+    }
+  };
+
   const handleYouTubeLink = async () => {
     if (!activePart || !ytUrlDraft.trim()) return;
     setSourceBusy('yt-sync');
     setSourceMsg(null);
     try {
-      const res = await apiClient.linkYouTube(activePart.id, ytUrlDraft.trim());
-      const updated: MediaEntry = {
-        ...entry,
-        parts: entry.parts.map((part) =>
-          part.id === activePart.id
-            ? {
-                ...part,
-                youtubePlaylistId: res.playlistId,
-                youtubeChannel: res.channel || part.youtubeChannel,
-                episodes: res.episodes,
-              }
-            : part
-        ),
-      };
-      applyUpdatedEntry(updated);
+      const res = await apiClient.linkYouTubeForMedia(entry.id, {
+        url: ytUrlDraft.trim(),
+        partId: activePart.id,
+        pinToSeason: ytPinToSeason,
+        lockSource: true,
+      });
+      const refreshed = await apiClient.getMedia(entry.id);
+      applyUpdatedEntry(refreshed);
       setYtUrlDraft('');
+      setYtPastePreview(null);
       setSourceMsg(
-        `Linked ${res.channel || 'YouTube playlist'} · ${res.syncedCount} eps synced`
+        res.videoId
+          ? 'Linked single YouTube video'
+          : `Linked ${res.channel || 'YouTube playlist'} · ${res.syncedCount} eps synced (Locked)`
       );
     } catch (err) {
       setSourceMsg(err instanceof Error ? err.message : 'YouTube sync failed.');
@@ -755,6 +773,18 @@ export function DetailView({
               <span className="text-[13px]" style={{ color: 'var(--label-2)' }}>
                 {activePart.youtubeChannel || 'YouTube playlist'} · {ytEpisodesCount} eps
               </span>
+              {activePart.youtubeSourceLocked && (
+                <span
+                  className="rounded-full px-2 py-0.5 text-[11px] font-semibold"
+                  style={{
+                    backgroundColor: 'var(--surface-2)',
+                    color: 'var(--label-2)',
+                    boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                  }}
+                >
+                  Locked
+                </span>
+              )}
               <button
                 type="button"
                 disabled={sourceBusy !== null}
@@ -775,27 +805,96 @@ export function DetailView({
               </button>
             </div>
           ) : (
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               <div className="flex flex-wrap items-center gap-2">
                 <input
                   ref={ytUrlInputRef}
-                  type="url"
-                  aria-label="YouTube playlist URL"
+                  type="text"
+                  aria-label="YouTube playlist or video URL"
                   value={ytUrlDraft}
-                  onChange={(e) => setYtUrlDraft(e.target.value)}
-                  placeholder="Paste official playlist URL…"
+                  onChange={(e) => {
+                    setYtUrlDraft(e.target.value);
+                    if (ytPastePreview) setYtPastePreview(null);
+                  }}
+                  placeholder="Paste playlist URL, iOS share link, ID, or video URL…"
                   className="h-9 min-w-[220px] flex-1 rounded-full px-3.5 text-base sm:text-[13px] focus:outline-none"
                   style={sourceInputStyle}
                 />
                 <button
                   type="button"
                   disabled={sourceBusy !== null || !ytUrlDraft.trim()}
+                  onClick={() => void handleYouTubePreview()}
+                  className="tv-btn-glass h-9 rounded-full px-3.5 text-[12.5px] font-semibold cursor-pointer disabled:opacity-60"
+                >
+                  Preview
+                </button>
+                <button
+                  type="button"
+                  disabled={sourceBusy !== null || !ytUrlDraft.trim()}
                   onClick={() => void handleYouTubeLink()}
                   className="tv-btn-primary h-9 rounded-full px-4 text-[13px] font-semibold cursor-pointer disabled:opacity-60"
                 >
-                  Sync
+                  {ytPastePreview ? 'Confirm & Link' : 'Sync'}
                 </button>
               </div>
+              {entry.parts.length > 1 && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !ytPinToSeason;
+                      setYtPinToSeason(next);
+                      if (ytPastePreview) void handleYouTubePreview(next);
+                    }}
+                    className="tv-btn-glass inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-[11.5px] font-semibold cursor-pointer"
+                  >
+                    <span>
+                      {ytPinToSeason
+                        ? `Pinned to ${activePart.label} only`
+                        : 'Auto-distribute across seasons'}
+                    </span>
+                  </button>
+                </div>
+              )}
+              {ytPastePreview && (
+                <div
+                  data-testid="yt-paste-preview-box"
+                  className="space-y-1.5 rounded-[14px] px-3.5 py-2.5 text-[12px] backdrop-blur-md"
+                  style={{
+                    backgroundColor: 'var(--surface-2)',
+                    color: 'var(--label)',
+                    boxShadow: 'inset 0 0 0 1px var(--hairline-strong)',
+                  }}
+                >
+                  <div className="font-semibold">
+                    {ytPastePreview.mode === 'video'
+                      ? `Single video detected (${ytPastePreview.videoId})`
+                      : `${ytPastePreview.channel || 'YouTube'} · ${ytPastePreview.totalResolved} playable eps`}
+                  </div>
+                  {ytPastePreview.groups.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {ytPastePreview.groups.map((g) => (
+                        <span
+                          key={g.partId}
+                          className="tabular-nums rounded-full px-2.5 py-0.5 text-[11px] font-semibold"
+                          style={{
+                            backgroundColor: 'var(--surface-3)',
+                            color: 'var(--label)',
+                          }}
+                        >
+                          {g.label}: {g.mappedCount}
+                          {g.total ? `/${g.total}` : ''}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {ytPastePreview.warnings && ytPastePreview.warnings.length > 0 && (
+                    <p className="text-[11.5px]" style={{ color: 'var(--label-2)' }}>
+                      Note: {ytPastePreview.warnings.join(' · ')}
+                    </p>
+                  )}
+                </div>
+              )}
               <a
                 href={findOnMuseUrl}
                 target="_blank"

@@ -358,13 +358,17 @@ func (s *Scanner) DiscoverYouTubeForMediaWithDebug(ctx context.Context, mediaID 
 	hasEligible := false
 	for _, p := range entry.Parts {
 		wfParts = append(wfParts, youtube.WaterfallPart{
-			ID:                p.ID,
-			Label:             p.Label,
-			Order:             p.Order,
-			Total:             p.Total,
-			YouTubePlaylistID: p.YouTubePlaylistID,
-			YouTubeChannel:    p.YouTubeChannel,
+			ID:                  p.ID,
+			Label:               p.Label,
+			Order:               p.Order,
+			Total:               p.Total,
+			YouTubePlaylistID:   p.YouTubePlaylistID,
+			YouTubeChannel:      p.YouTubeChannel,
+			YouTubeSourceLocked: p.YouTubeSourceLocked,
 		})
+		if p.YouTubeSourceLocked && strings.TrimSpace(p.YouTubePlaylistID) != "" {
+			continue
+		}
 		if strings.TrimSpace(p.YouTubePlaylistID) == "" || strings.EqualFold(strings.TrimSpace(p.YouTubeChannel), "Ani-One Asia") {
 			hasEligible = true
 		}
