@@ -252,15 +252,18 @@ export function EntryModal({
     }
 
     window.setTimeout(() => titleRef.current?.focus(), 30);
-  }, [open, mode, editingEntry?.id, defaultCategory]);
+  }, [open, mode, editingEntry?.id, editingEntry?.sectionId, defaultCategory]);
 
-  // Keep subcategory & section valid if user switches category in Add/Edit
+  // Keep subcategory & section valid ONLY when user switches category away from the entry's own category
   useEffect(() => {
     if (!open) return;
-    if (!catSubcategories.includes(subcategory)) {
+    if (mode === 'edit' && editingEntry && category === editingEntry.category) {
+      return;
+    }
+    if (subcategory && !catSubcategories.includes(subcategory)) {
       setSubcategory(catSubcategories[0] ?? '');
     }
-    if (!catSections.some((s) => s.id === sectionId)) {
+    if (sectionId && !catSections.some((s) => s.id === sectionId)) {
       const defaultSec =
         catSections.find((s) => s.quickSlot === 'to_watch') ??
         catSections.find((s) => !s.isRewatchColumn) ??
@@ -270,7 +273,7 @@ export function EntryModal({
     if (mode === 'add') {
       setPartLabel(category === 'anime' ? 'Season 1' : 'Main Story');
     }
-  }, [category, catSubcategories, catSections]);
+  }, [open, mode, editingEntry, category, catSubcategories, catSections, subcategory, sectionId]);
 
   useEffect(() => {
     if (!open) return;
