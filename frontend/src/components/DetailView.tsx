@@ -1195,9 +1195,14 @@ export function DetailView({
           : 'bg-black'
       }`}
       style={{
-        minHeight: isLight
-          ? 'clamp(310px, 40vh, 420px)'
-          : 'clamp(320px, 43vh, 440px)',
+        minHeight:
+          entry.category === 'movie'
+            ? isLight
+              ? 'clamp(400px, 54vh, 560px)'
+              : 'clamp(420px, 58vh, 580px)'
+            : isLight
+            ? 'clamp(310px, 40vh, 420px)'
+            : 'clamp(320px, 43vh, 440px)',
       }}
     >
       {/* Background backdrop layer holds overflow-hidden so foreground controls/popovers are never clipped */}
@@ -2403,16 +2408,16 @@ export function DetailView({
           </section>
         )}
 
-        {/* Movies Cinematic Showcase */}
+        {/* Movies Cinematic Showcase — centered vertical rhythm spanning >50% of viewport */}
         {entry.category === 'movie' && (
           <section
             aria-label="Movie cinematic showcase"
             data-testid="movie-cinematic-showcase"
-            className="grid grid-cols-1 gap-5 lg:grid-cols-12"
+            className="grid grid-cols-1 gap-6 py-4 lg:grid-cols-12"
           >
             {/* Left column: Watched Toggle + Synopsis + Playback Sources */}
-            <div className="space-y-4 lg:col-span-7">
-              <div className="tv-glass-panel rounded-[18px] p-5 space-y-4">
+            <div className="space-y-5 lg:col-span-7">
+              <div className="tv-glass-panel rounded-[20px] p-6 sm:p-7 space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h3
@@ -2482,10 +2487,10 @@ export function DetailView({
             </div>
 
             {/* Right column: Frosted Film Specs Card + Personal Review/Notes */}
-            <div className="space-y-4 lg:col-span-5">
+            <div className="space-y-5 lg:col-span-5">
               <div
                 data-testid="movie-film-specs-card"
-                className="tv-glass-panel rounded-[18px] p-5 space-y-3"
+                className="tv-glass-panel rounded-[20px] p-6 space-y-4"
               >
                 <h3
                   className="font-display text-[15px] font-bold"

@@ -177,8 +177,8 @@ export function MediaCard({
           }}
         />
 
-        {/* Status badge (top-left, subtle at rest for completed/rewatch/marinate/dropped, full clarity on hover) */}
-        {activeSection && (
+        {/* Status badge on Manga cards only (removed from Anime/Movie poster frames) */}
+        {isManga && activeSection && (
           <div className="pointer-events-none absolute top-2.5 left-2.5">
             <StatusBadge
               label={activeSection.name}
@@ -195,10 +195,33 @@ export function MediaCard({
             {entry.rating}
           </span>
         </div>
+      </div>
 
-        {/* Hover-revealed Watch/Open pill + circular +1 glass icon (bottom) */}
-        <div className="pointer-events-none absolute inset-x-2.5 bottom-3 flex items-center justify-between gap-2 opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-visible:opacity-100">
-          <span className="inline-flex items-center gap-1 rounded-full bg-white px-3 py-1 text-[11px] font-semibold text-black shadow-md">
+      {/* Below-poster typography + translucent frosted hover action bar (never overlaps poster artwork) */}
+      <div className="relative mt-2.5 space-y-0.5 px-0.5">
+        <div className="transition-opacity duration-200 group-hover:opacity-20 group-focus-visible:opacity-20">
+          <h3
+            className="line-clamp-1 text-[15px] leading-snug font-semibold"
+            style={{ color: 'var(--label)' }}
+          >
+            {entry.title}
+          </h3>
+          <p
+            className="line-clamp-1 tabular-nums text-[12px] font-medium tracking-[0.03em]"
+            style={{ color: 'var(--label-2)' }}
+          >
+            {metaParts.join(' · ')}
+          </p>
+        </div>
+
+        {/* Hover-revealed translucent frosted Open/Watch + circular +1 bar below the card */}
+        <div
+          data-testid={`card-hover-actions-${entry.id}`}
+          className="pointer-events-none absolute inset-0 flex items-center justify-between gap-2 rounded-[12px] px-2.5 opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-visible:opacity-100 tv-glass-panel"
+        >
+          <span
+            className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11.5px] font-semibold tv-btn-glass"
+          >
             {(activePart?.youtubePlaylistId || entry.youtubeVideoId) && (
               <Play className="h-2.5 w-2.5 fill-current" />
             )}
@@ -218,28 +241,12 @@ export function MediaCard({
                 e.stopPropagation();
                 onQuickIncrement(entry.id);
               }}
-              className="pointer-events-auto hidden h-7 w-7 items-center justify-center rounded-full border border-white/25 bg-black/50 text-white backdrop-blur-md transition-transform hover:scale-105 hover:bg-black/70 sm:inline-flex cursor-pointer"
+              className="pointer-events-auto hidden h-7 w-7 items-center justify-center tv-btn-icon-glass sm:inline-flex cursor-pointer"
             >
               <Plus className="h-3.5 w-3.5" strokeWidth={2.5} />
             </button>
           )}
         </div>
-      </div>
-
-      {/* Ultra-clean Apple TV below-poster typography */}
-      <div className="mt-2.5 space-y-0.5 px-0.5">
-        <h3
-          className="line-clamp-1 text-[15px] leading-snug font-semibold"
-          style={{ color: 'var(--label)' }}
-        >
-          {entry.title}
-        </h3>
-        <p
-          className="line-clamp-1 tabular-nums text-[12px] font-medium tracking-[0.03em]"
-          style={{ color: 'var(--label-2)' }}
-        >
-          {metaParts.join(' · ')}
-        </p>
       </div>
     </article>
   );
