@@ -4,7 +4,6 @@ import {
   Disc3,
   FolderOpen,
   ListMusic,
-  Loader2,
   Mic2,
   Music,
   Pause,
@@ -354,8 +353,25 @@ export function MusicView({ preferences, onOpenSettings }: MusicViewProps) {
         </div>
 
         {collectionLoading ? (
-          <div className="flex items-center justify-center py-12">
-            <Loader2 className="h-6 w-6 animate-spin opacity-60" />
+          <div
+            data-testid="music-skeleton-rows"
+            className="tv-glass-panel divide-y overflow-hidden rounded-[18px]"
+            style={{ borderColor: 'var(--hairline)' }}
+          >
+            {Array.from({ length: 6 }).map((_, idx) => (
+              <div
+                key={idx}
+                className="flex min-h-[56px] items-center gap-3 px-4 py-2.5"
+                style={{ borderColor: 'var(--hairline)' }}
+              >
+                <div className="tv-shimmer h-10 w-10 shrink-0 rounded-[10px]" />
+                <div className="min-w-0 flex-1 space-y-2">
+                  <div className="tv-shimmer h-3.5 w-2/5 rounded-full" />
+                  <div className="tv-shimmer h-2.5 w-1/4 rounded-full" />
+                </div>
+                <div className="tv-shimmer h-3 w-10 rounded-full" />
+              </div>
+            ))}
           </div>
         ) : (
           renderTrackRows(collectionTracks)
@@ -370,9 +386,10 @@ export function MusicView({ preferences, onOpenSettings }: MusicViewProps) {
       className="mx-auto w-full max-w-[1280px] space-y-5 px-4 py-6 sm:px-6 lg:px-8"
     >
       {/* Top Frosted Sub-Tabs + Search + Source Pills */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div
-          className="inline-flex flex-wrap items-center gap-1 rounded-full p-1"
+          data-testid="music-tablist"
+          className="grid w-full grid-cols-4 items-center gap-1 rounded-full p-1 sm:inline-flex sm:w-auto"
           role="tablist"
           aria-label="Music library sections"
           style={{
@@ -398,23 +415,23 @@ export function MusicView({ preferences, onOpenSettings }: MusicViewProps) {
                 aria-selected={active}
                 data-testid={`music-tab-${item.id}`}
                 onClick={() => setTab(item.id)}
-                className="inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-[13px] font-semibold transition-colors cursor-pointer"
+                className="flex min-h-[40px] w-full items-center justify-center gap-1 rounded-full px-1.5 text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer sm:h-9 sm:w-auto sm:gap-1.5 sm:px-4 sm:text-sm"
                 style={{
                   backgroundColor: active ? 'var(--cta-primary-bg)' : 'transparent',
                   color: active ? 'var(--cta-primary-fg)' : 'var(--label-2)',
                 }}
               >
-                <Icon className="h-3.5 w-3.5" />
-                <span>{item.label}</span>
+                <Icon className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{item.label}</span>
               </button>
             );
           })}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
           {bothSourcesEnabled && (
             <div
-              className="inline-flex items-center gap-1 rounded-full p-1"
+              className="inline-flex items-center gap-1 self-start rounded-full p-1"
               style={{
                 backgroundColor: 'var(--surface-2)',
                 boxShadow: 'inset 0 0 0 1px var(--hairline)',
@@ -440,18 +457,22 @@ export function MusicView({ preferences, onOpenSettings }: MusicViewProps) {
             </div>
           )}
 
-          <div className="relative w-full sm:w-64">
+          <div
+            data-testid="music-filter-wrap"
+            className="relative w-full sm:w-64 sm:max-w-xs"
+          >
             <Search
               className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2"
               style={{ color: 'var(--label-3)' }}
             />
             <input
               type="search"
+              data-testid="music-filter-input"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder={`Filter ${tab}…`}
               aria-label="Filter music"
-              className="h-10 w-full rounded-full pr-4 pl-10 text-[16px] sm:text-[13.5px] focus:outline-none"
+              className="min-h-[44px] w-full rounded-full pr-4 pl-10 text-base sm:h-10 sm:min-h-0 sm:text-sm focus:outline-none"
               style={{
                 backgroundColor: 'var(--surface-2)',
                 color: 'var(--label)',
@@ -479,9 +500,44 @@ export function MusicView({ preferences, onOpenSettings }: MusicViewProps) {
       )}
 
       {loading ? (
-        <div className="flex items-center justify-center py-16">
-          <Loader2 className="h-6 w-6 animate-spin opacity-60" />
-        </div>
+        tab === 'tracks' ? (
+          <div
+            data-testid="music-skeleton-rows"
+            className="tv-glass-panel divide-y overflow-hidden rounded-[18px]"
+            style={{ borderColor: 'var(--hairline)' }}
+          >
+            {Array.from({ length: 6 }).map((_, idx) => (
+              <div
+                key={idx}
+                className="flex min-h-[56px] items-center gap-3 px-4 py-2.5"
+                style={{ borderColor: 'var(--hairline)' }}
+              >
+                <div className="tv-shimmer h-10 w-10 shrink-0 rounded-[10px]" />
+                <div className="min-w-0 flex-1 space-y-2">
+                  <div className="tv-shimmer h-3.5 w-2/5 rounded-full" />
+                  <div className="tv-shimmer h-2.5 w-1/4 rounded-full" />
+                </div>
+                <div className="tv-shimmer h-3 w-10 rounded-full" />
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div
+            data-testid="music-skeleton-grid"
+            className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5"
+          >
+            {Array.from({ length: 6 }).map((_, idx) => (
+              <div
+                key={idx}
+                className="tv-glass-panel flex flex-col overflow-hidden rounded-[18px] p-3"
+              >
+                <div className="tv-shimmer mb-3 aspect-square w-full shrink-0 rounded-[12px]" />
+                <div className="tv-shimmer h-3.5 w-3/4 rounded-full" />
+                <div className="tv-shimmer mt-2 h-2.5 w-1/2 rounded-full" />
+              </div>
+            ))}
+          </div>
+        )
       ) : tab === 'playlists' ? (
         filteredPlaylists.length === 0 ? (
           <div className="tv-glass-panel space-y-3 rounded-[20px] p-10 text-center">

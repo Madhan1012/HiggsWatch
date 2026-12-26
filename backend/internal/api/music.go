@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 
 	"higgswatch/internal/music"
@@ -325,12 +326,30 @@ func (h *Handler) handleMusicTracks(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	qLower := strings.ToLower(q)
 	sourceFilter := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("source")))
+	limit := 100
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			if n > 200 {
+				n = 200
+			}
+			limit = n
+		}
+	}
+	offset := 0
+	if raw := strings.TrimSpace(r.URL.Query().Get("offset")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n >= 0 {
+			offset = n
+		}
+	}
+
 	jfActive, localDir := h.musicSourcesState()
 	out := []musicTrackDTO{}
+	total := 0
 
 	if jfActive && (sourceFilter == "" || sourceFilter == "all" || sourceFilter == "jellyfin") {
-		tracks, _, err := h.jellyClient().ListMusicTracks(r.Context(), h.jellyCfg(), q, 100, 0)
+		tracks, jfTotal, err := h.jellyClient().ListMusicTracks(r.Context(), h.jellyCfg(), q, limit, offset)
 		if err == nil {
+			total += jfTotal
 			for _, t := range tracks {
 				artID := t.ID
 				if t.AlbumID != "" {
@@ -355,10 +374,15 @@ func (h *Handler) handleMusicTracks(w http.ResponseWriter, r *http.Request) {
 	if localDir != "" && (sourceFilter == "" || sourceFilter == "all" || sourceFilter == "local") {
 		_, tracks, err := music.ScanLocalFolder(localDir)
 		if err == nil {
+			matched := 0
 			for _, t := range tracks {
 				if qLower != "" &&
 					!strings.Contains(strings.ToLower(t.Title), qLower) &&
 					!strings.Contains(strings.ToLower(t.Album), qLower) {
+					continue
+				}
+				matched++
+				if matched <= offset || len(out) >= limit {
 					continue
 				}
 				out = append(out, musicTrackDTO{
@@ -371,10 +395,11 @@ func (h *Handler) handleMusicTracks(w http.ResponseWriter, r *http.Request) {
 					StreamURL:   localAudioURL(t.ID),
 				})
 			}
+			total += matched
 		}
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{"tracks": out})
+	writeJSON(w, http.StatusOK, map[string]any{"tracks": out, "total": total})
 }
 
 func (h *Handler) handleMusicLocalStream(w http.ResponseWriter, r *http.Request) {
