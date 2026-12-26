@@ -1333,7 +1333,7 @@ export function DetailView({
               <p className="tabular-nums text-[12px] font-semibold tracking-[0.06em] text-white/78">
                 {inlineMeta.join(' · ')}
               </p>
-              {entry.synopsis && (
+              {entry.category !== 'movie' && entry.synopsis && (
                 <div className="pt-1" data-testid="detail-synopsis">
                   <p
                     className={`text-[13.5px] leading-relaxed text-white/82 ${
@@ -2180,6 +2180,7 @@ export function DetailView({
             {entry.category === 'anime' && activePart && (
               <AnimeEpisodeGrid
                 part={activePart}
+                seriesTitle={entry.title}
                 onPlayEpisode={(epNum) => launchEpisode(epNum)}
                 onJumpToEpisode={(epNum) =>
                   onUpdatePartCounter(entry.id, activePart.id, 'set', epNum)

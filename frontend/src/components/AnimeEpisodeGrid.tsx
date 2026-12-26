@@ -4,8 +4,51 @@ import type { MediaPart, PartEpisode } from '../types/media';
 
 interface AnimeEpisodeGridProps {
   part: MediaPart;
+  seriesTitle?: string;
   onPlayEpisode: (episodeNum: number, ep?: PartEpisode) => void;
   onJumpToEpisode: (episodeNum: number) => void;
+}
+
+function cleanEpisodeTileTitle(
+  rawTitle: string | undefined,
+  epNum: number,
+  seriesTitle?: string
+): string {
+  const fallback = `Episode ${String(epNum).padStart(2, '0')}`;
+  if (!rawTitle || !rawTitle.trim()) return fallback;
+  let s = rawTitle.trim();
+  // Strip trailing channel / sub tags like [English Sub], [EN Sub], 【Muse Asia】, | Muse Asia
+  s = s
+    .replace(/【[^】]*】/g, ' ')
+    .replace(/\[\s*(?:english\s+sub|en\s+sub|eng\s+sub|multi-?sub|jp\s+dub|muse\s+(?:asia|in)|ani-?one(?:\s+asia)?)\s*\]/gi, ' ')
+    .replace(/\|\s*(?:muse\s*(?:asia|in)|ani-?one(?:\s*(?:asia|india))?)\b.*$/i, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  // Strip redundant leading series title prefix (case-insensitive)
+  if (seriesTitle && seriesTitle.trim().length >= 3) {
+    const escaped = seriesTitle.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    s = s.replace(new RegExp(`^${escaped}\\b`, 'i'), '').trim();
+    // Also handle truncated/colon prefixes like "BOFURI: ..."
+    const colonIdx = seriesTitle.indexOf(':');
+    if (colonIdx >= 3) {
+      const shortPrefix = seriesTitle.slice(0, colonIdx).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      s = s.replace(new RegExp(`^${shortPrefix}\\b`, 'i'), '').trim();
+    }
+  }
+
+  // Strip leading separators & redundant "Season N - Episode NN" / "EP NN" wrappers
+  s = s
+    .replace(/^[\s\-–—:|/]+/, '')
+    .replace(/^(?:season\s*\d+|s\d+)\s*[\-–—:|/]?\s*/i, '')
+    .replace(/^(?:episode|ep\.?|#)\s*0*\d+(?:\s*\(s\d+e\d+\))?\s*[\-–—:|/]?\s*/i, '')
+    .replace(/[\s\-–—:|/]+$/, '')
+    .trim();
+
+  if (!s || /^[\d.\s]+$/.test(s)) {
+    return fallback;
+  }
+  return s;
 }
 
 function formatDuration(sec?: number): string {
@@ -24,6 +67,7 @@ function formatDuration(sec?: number): string {
  */
 export function AnimeEpisodeGrid({
   part,
+  seriesTitle,
   onPlayEpisode,
   onJumpToEpisode,
 }: AnimeEpisodeGridProps) {
@@ -164,7 +208,7 @@ export function AnimeEpisodeGrid({
                     className="line-clamp-1 text-[12px] font-medium"
                     style={{ color: 'var(--label-2)' }}
                   >
-                    {ep?.title || `Episode ${epNum}`}
+                    {cleanEpisodeTileTitle(ep?.title, epNum, seriesTitle)}
                   </p>
                   {(dur || isNext) && (
                     <p
