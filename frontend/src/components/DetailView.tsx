@@ -2622,7 +2622,7 @@ export function DetailView({
           currentProgress={activePart?.current ?? 0}
           onClose={() => setTheater(null)}
           onMarkWatched={(episodeNum) => {
-            if (activePart) {
+            if (activePart && episodeNum !== null) {
               onUpdatePartCounter(entry.id, activePart.id, 'set', episodeNum);
             }
           }}

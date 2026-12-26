@@ -22,8 +22,9 @@ interface YouTubeTheaterModalProps {
   playlistId?: string;
   episodes: PartEpisode[];
   currentProgress?: number;
+  sourceSwitcherSlot?: React.ReactNode;
   onClose: () => void;
-  onMarkWatched: (episodeNum: number) => void;
+  onMarkWatched: (episodeNum: number | null) => void;
 }
 
 type YTPlayer = {
@@ -84,6 +85,7 @@ export function YouTubeTheaterModal({
   playlistId,
   episodes,
   currentProgress = 0,
+  sourceSwitcherSlot,
   onClose,
   onMarkWatched,
 }: YouTubeTheaterModalProps) {
@@ -170,6 +172,7 @@ export function YouTubeTheaterModal({
         events: {
           onStateChange: (e: { data: number }) => {
             if (window.YT && e.data === window.YT.PlayerState.PLAYING) {
+              window.dispatchEvent(new CustomEvent('higgswatch:video-play'));
               clearTimer();
               intervalRef.current = window.setInterval(checkProgress, 5000);
             } else if (window.YT && e.data === window.YT.PlayerState.ENDED) {
@@ -273,6 +276,7 @@ export function YouTubeTheaterModal({
       completionLabel={epLabel || `Episode ${currentEpisodeNum ?? ''}`}
       externalActionLabel="Open in YouTube"
       onExternalAction={handleOpenYouTube}
+      sourceSwitcherSlot={sourceSwitcherSlot}
       onSelectEpisode={selectEpisodeByNum}
       onMarkWatched={(epNum) => {
         onMarkWatched(epNum);

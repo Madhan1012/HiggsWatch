@@ -22,7 +22,7 @@ export interface MediaTheaterProps {
   /** Optional slot for future dual-source switcher (e.g. Jellyfin | YouTube in beta). */
   sourceSwitcherSlot?: React.ReactNode;
   onSelectEpisode: (episodeNum: number) => void;
-  onMarkWatched: (episodeNum: number) => void;
+  onMarkWatched: (episodeNum: number | null) => void;
   onMarkAndNext?: (episodeNum: number, nextEpisodeNum: number) => void;
   onClose: () => void;
   testId?: string;
@@ -111,7 +111,7 @@ export function MediaTheater({
         <div className="relative aspect-video w-full bg-black">{children}</div>
 
         {/* Shared >= 90% / ENDED Completion Prompt */}
-        {needsWatchedPrompt && currentEpisodeNum !== null && (
+        {needsWatchedPrompt && (
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 bg-neutral-900/90 px-5 py-3 backdrop-blur-md">
             <p className="text-[13.5px] font-semibold">
               Finished {completionLabel}?
@@ -124,7 +124,7 @@ export function MediaTheater({
               >
                 Mark Watched
               </button>
-              {nextEpisode && (
+              {nextEpisode && currentEpisodeNum !== null && (
                 <button
                   type="button"
                   onClick={() => {
