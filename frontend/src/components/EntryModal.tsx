@@ -935,7 +935,31 @@ export function EntryModal({
                     key={cat}
                     type="button"
                     aria-pressed={selected}
-                    onClick={() => setCategory(cat)}
+                    onClick={() => {
+                      setCategory(cat);
+                      const nextSubs = state.subcategories[cat] ?? [];
+                      if (!nextSubs.includes(subcategory)) {
+                        setSubcategory(nextSubs[0] ?? '');
+                      }
+                      const rawSecs = getCategorySections(state, cat);
+                      const nextSecs = rawSecs
+                        .filter((s) => !s.isRewatchColumn || (mode === 'edit' && editingEntry?.sectionId === s.id))
+                        .sort((a, b) => {
+                          const aTW = a.quickSlot === 'to_watch' ? 0 : 1;
+                          const bTW = b.quickSlot === 'to_watch' ? 0 : 1;
+                          return aTW !== bTW ? aTW - bTW : a.order - b.order;
+                        });
+                      if (!nextSecs.some((s) => s.id === sectionId)) {
+                        const defSec =
+                          nextSecs.find((s) => s.quickSlot === 'to_watch') ??
+                          nextSecs.find((s) => !s.isRewatchColumn) ??
+                          nextSecs[0];
+                        setSectionId(defSec?.id ?? '');
+                      }
+                      if (mode === 'add') {
+                        setPartLabel(cat === 'anime' ? 'Season 1' : 'Main Story');
+                      }
+                    }}
                     className="min-h-[44px] sm:min-h-0 h-10 rounded-[11px] text-base sm:text-[13.5px] font-semibold transition-all cursor-pointer"
                     style={{
                       backgroundColor: selected
