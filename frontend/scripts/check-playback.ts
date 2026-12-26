@@ -78,9 +78,11 @@ const entry = {
   updatedAt: '',
 } as MediaEntry;
 
-// Target episode: current+1 capped at total, min 1.
+// Target episode: current+1 on unfinished parts, E01 rewatch on 100%-completed parts (never overshoots past total_eps).
 check('target current=2 -> 3', targetEpisodeFor(entry, part) === 3);
-check('target capped at total', targetEpisodeFor(entry, { ...part, current: 12 }) === 12);
+check('target completed 12/12 falls back to E01', targetEpisodeFor(entry, { ...part, current: 12 }) === 1);
+check('target completed 24/24 falls back to E01 (never E25)', targetEpisodeFor(entry, { ...part, current: 24, total: 24 }) === 1);
+check('target completed without total falls back to E01 using episodes', targetEpisodeFor(entry, { ...part, current: 3, total: null, episodes: [{ episodeNum: 3, youtubeVideoId: 'abcdefghijk' }] }) === 1);
 check('target min 1', targetEpisodeFor(entry, { ...part, current: 0 }) === 1);
 check('target movie null', targetEpisodeFor({ ...entry, category: 'movie' }, null) === null);
 
