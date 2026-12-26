@@ -6,6 +6,7 @@ import { HomeCustomizeDrawer } from './components/HomeCustomizeDrawer';
 import { HomeView } from './components/HomeView';
 import { SectionManagerModal } from './components/SectionManagerModal';
 import { SettingsView } from './components/SettingsView';
+import { MusicView } from './components/MusicView';
 import { Sidebar } from './components/Sidebar';
 import { SpotlightSearchModal } from './components/SpotlightSearchModal';
 import { TopBar } from './components/TopBar';
@@ -1356,6 +1357,8 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
       ? 'Home'
       : route.view === 'category'
       ? CATEGORY_LABELS[route.category].plural
+      : route.view === 'music'
+      ? 'Music'
       : route.view === 'settings'
       ? 'Account & Settings'
       : '';
@@ -1414,6 +1417,7 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
         route={route}
         collapsed={sidebarCollapsed}
         mobileOpen={mobileMenuOpen}
+        musicEnabled={Boolean(userPrefs.musicEnabled)}
         counts={counts}
         onNavigate={navigate}
         onOpenAdd={() => openAddModal()}
@@ -1523,6 +1527,13 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
                   entries: prev.entries.map((e) => (e.id === updated.id ? updated : e)),
                 }))
               }
+            />
+          )}
+
+          {route.view === 'music' && userPrefs.musicEnabled && (
+            <MusicView
+              preferences={userPrefs}
+              onOpenSettings={() => navigate({ view: 'settings' })}
             />
           )}
 
