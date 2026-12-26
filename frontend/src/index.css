@@ -28,9 +28,13 @@
   --cta-primary-bg: #FFFFFF;
   --cta-primary-fg: #000000;
   --cta-primary-hover: #E5E5EA;
-  --cta-glass-bg: rgba(255, 255, 255, 0.08);
-  --cta-glass-hover: rgba(255, 255, 255, 0.16);
-  --cta-glass-border: rgba(255, 255, 255, 0.14);
+  --cta-glass-bg: rgba(255, 255, 255, 0.09);
+  --cta-glass-hover: rgba(255, 255, 255, 0.17);
+  --cta-glass-border: rgba(255, 255, 255, 0.16);
+  --cta-glass-border-hover: rgba(255, 255, 255, 0.30);
+  --glass-panel-bg: rgba(22, 22, 24, 0.72);
+  --glass-panel-border: rgba(255, 255, 255, 0.12);
+  --glass-fill: rgba(255, 255, 255, 0.08);
   --active-pill-bg: rgba(255, 255, 255, 0.16);
   --active-pill-border: rgba(255, 255, 255, 0.35);
   --active-pill-fg: #FFFFFF;
@@ -100,8 +104,12 @@
   --cta-primary-fg: #FFFFFF;
   --cta-primary-hover: #3A3A3C;
   --cta-glass-bg: rgba(0, 0, 0, 0.055);
-  --cta-glass-hover: rgba(0, 0, 0, 0.10);
-  --cta-glass-border: rgba(0, 0, 0, 0.10);
+  --cta-glass-hover: rgba(0, 0, 0, 0.11);
+  --cta-glass-border: rgba(0, 0, 0, 0.12);
+  --cta-glass-border-hover: rgba(0, 0, 0, 0.24);
+  --glass-panel-bg: rgba(255, 255, 255, 0.76);
+  --glass-panel-border: rgba(0, 0, 0, 0.10);
+  --glass-fill: rgba(0, 0, 0, 0.05);
   --active-pill-bg: rgba(0, 0, 0, 0.08);
   --active-pill-border: #1D1D1F;
   --active-pill-fg: #1D1D1F;
@@ -288,15 +296,61 @@
   border: 1px solid var(--cta-glass-border);
   backdrop-filter: blur(20px) saturate(180%);
   -webkit-backdrop-filter: blur(20px) saturate(180%);
-  transition: transform 160ms var(--spring), background-color 180ms ease;
+  transition: transform 160ms var(--spring), background-color 180ms ease, border-color 180ms ease;
 }
 
 .tv-btn-glass:hover {
   background-color: var(--cta-glass-hover);
+  border-color: var(--cta-glass-border-hover);
 }
 
 .tv-btn-glass:active {
   transform: scale(0.96);
+}
+
+/* Circular Glass Icon Control */
+.tv-btn-icon-glass {
+  background-color: var(--cta-glass-bg);
+  color: var(--label);
+  border: 1px solid var(--cta-glass-border);
+  border-radius: 9999px;
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  transition: transform 160ms var(--spring), background-color 180ms ease, border-color 180ms ease;
+}
+
+.tv-btn-icon-glass:hover {
+  background-color: var(--cta-glass-hover);
+  border-color: var(--cta-glass-border-hover);
+}
+
+.tv-btn-icon-glass:active {
+  transform: scale(0.94);
+}
+
+/* Frosted Floating Glass Panel / Drawer / Card */
+.tv-glass-panel {
+  background-color: var(--glass-panel-bg);
+  border: 1px solid var(--glass-panel-border);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+}
+
+/* Shimmer Skeleton */
+@keyframes tvShimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+.tv-shimmer {
+  background: linear-gradient(
+    90deg,
+    var(--surface-2) 25%,
+    var(--surface-3) 50%,
+    var(--surface-2) 75%
+  );
+  background-size: 200% 100%;
+  animation: tvShimmer 1.6s ease-in-out infinite;
 }
 
 /* Uniform Stepper Pill (+1, +5, +12, +24) */
