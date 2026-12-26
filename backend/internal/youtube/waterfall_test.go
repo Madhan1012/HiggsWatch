@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"time"
 )
 
 func intPtr(n int) *int { return &n }
@@ -404,5 +405,57 @@ func TestWaterfall_Episode2PaywallProbeAndCoverageFloor(t *testing.T) {
 	}
 	if len(sparseOut.Queued) != 1 || sparseOut.Queued[0].Reason != "sparse_coverage" {
 		t.Fatalf("expected 1 sparse_coverage candidate, got %+v", sparseOut.Queued)
+	}
+}
+
+func TestWaterfall_CachedDeadVerificationSkipsWatchFetch(t *testing.T) {
+	parts := []WaterfallPart{{ID: "p1", Label: "Season 1", Order: 0, Total: intPtr(12)}}
+	recent := time.Now().UTC().Add(-2 * 24 * time.Hour).Format(time.RFC3339)
+	matches := []ScoredCandidate{
+		{
+			Score: 1.0,
+			Item: CatalogPlaylist{
+				PlaylistID: "PLMuseDead0001", ChannelName: "Muse Asia", ChannelTier: 1,
+				RawTitle: "Cached Show", CleanTitle: "Cached Show", FirstVideoID: "museDead001",
+				VideoCount: 12, Ep1Status: "members_only", VerifiedAt: recent,
+			},
+		},
+		{
+			Score: 1.0,
+			Item: CatalogPlaylist{
+				PlaylistID: "PLAniOneOk0001", ChannelName: "Ani-One Asia", ChannelTier: 2,
+				RawTitle: "Cached Show [English Sub]", CleanTitle: "Cached Show", FirstVideoID: "aniOkVid001",
+				VideoCount: 12, HasEnTag: true,
+			},
+		},
+	}
+
+	museFetched := false
+	cachedOut := map[string]string{}
+	out, err := RunWaterfall(context.Background(), parts, matches, WaterfallHooks{
+		VerifyEpisode1: func(_ context.Context, videoID string, _ bool) (VerifyResult, error) {
+			if videoID == "museDead001" {
+				museFetched = true
+			}
+			return VerifyResult{Verdict: VerdictVerified, PlayabilityStatus: "OK", HasJaASR: true, HasJPSubTag: true}, nil
+		},
+		ResolvePlaylist: func(_ context.Context, playlistID string) (PlaylistResult, error) {
+			return PlaylistResult{PlaylistID: playlistID, Channel: "Ani-One Asia", Episodes: mockEps(4, "aniOkVid")}, nil
+		},
+		OnVerifyOutcome: func(playlistID, ep1Status string) {
+			cachedOut[playlistID] = ep1Status
+		},
+	})
+	if err != nil {
+		t.Fatalf("RunWaterfall cached: %v", err)
+	}
+	if museFetched {
+		t.Fatalf("cached members_only Muse playlist must skip watch-page fetch")
+	}
+	if len(out.Attachments) != 1 || out.Attachments[0].ChannelName != "Ani-One Asia" {
+		t.Fatalf("expected Ani-One attachment, got %+v", out.Attachments)
+	}
+	if cachedOut["PLAniOneOk0001"] != "ok" {
+		t.Errorf("expected OnVerifyOutcome ok for Ani-One, got %+v", cachedOut)
 	}
 }

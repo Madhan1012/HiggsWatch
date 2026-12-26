@@ -36,8 +36,14 @@ type YouTubeCandidate struct {
 }
 
 // UpsertYouTubeCatalogChannel upserts all playlists for one official channel.
-// Stale entries for channelID are pruned ONLY when len(items) > 0 (clean sync).
+// Stale entries for channelID are pruned ONLY when len(items) > 0 (clean full sync).
 func (s *Service) UpsertYouTubeCatalogChannel(channelID string, items []youtube.CatalogPlaylist) error {
+	return s.UpsertYouTubeCatalogChannelWithMode(channelID, items, true)
+}
+
+// UpsertYouTubeCatalogChannelWithMode upserts playlists for one official channel.
+// When pruneMissing is false (incremental sync), existing cached rows not in items are preserved.
+func (s *Service) UpsertYouTubeCatalogChannelWithMode(channelID string, items []youtube.CatalogPlaylist, pruneMissing bool) error {
 	if len(items) == 0 {
 		return nil
 	}
@@ -86,13 +92,45 @@ func (s *Service) UpsertYouTubeCatalogChannel(channelID string, items []youtube.
 		args = append(args, it.PlaylistID)
 	}
 
-	if _, err := tx.Exec(
-		`DELETE FROM youtube_catalog WHERE channel_id = ? AND playlist_id NOT IN (`+strings.Join(placeholders, ",")+`)`,
-		args...,
-	); err != nil {
-		return err
+	if pruneMissing {
+		if _, err := tx.Exec(
+			`DELETE FROM youtube_catalog WHERE channel_id = ? AND playlist_id NOT IN (`+strings.Join(placeholders, ",")+`)`,
+			args...,
+		); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
+}
+
+// ExistingYouTubeCatalogIDs returns the set of cached playlist IDs for one channel.
+func (s *Service) ExistingYouTubeCatalogIDs(channelID string) (map[string]bool, error) {
+	rows, err := s.db.Query(`SELECT playlist_id FROM youtube_catalog WHERE channel_id = ?`, channelID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var pid string
+		if err := rows.Scan(&pid); err != nil {
+			return nil, err
+		}
+		out[pid] = true
+	}
+	return out, rows.Err()
+}
+
+// UpdateYouTubeCatalogVerifyStatus caches the Ep 1/2 verification status on a catalog row.
+func (s *Service) UpdateYouTubeCatalogVerifyStatus(playlistID, ep1Status string) error {
+	if strings.TrimSpace(playlistID) == "" || strings.TrimSpace(ep1Status) == "" {
+		return nil
+	}
+	_, err := s.db.Exec(
+		`UPDATE youtube_catalog SET ep1_status = ?, verified_at = ? WHERE playlist_id = ?`,
+		strings.TrimSpace(ep1Status), models.NowISO(), strings.TrimSpace(playlistID),
+	)
+	return err
 }
 
 // ListYouTubeCatalog loads cached playlists for enabled channels ordered by priority tier.
@@ -104,7 +142,8 @@ func (s *Service) ListYouTubeCatalog(includeIndia bool) ([]youtube.CatalogPlayli
 	rows, err := s.db.Query(`
 		SELECT playlist_id, channel_id, channel_name, channel_tier,
 		       raw_title, clean_title, alt_title, season_hint,
-		       is_mega, first_video_id, video_count, has_en_tag
+		       is_mega, first_video_id, video_count, has_en_tag,
+		       ep1_status, verified_at
 		FROM youtube_catalog
 		WHERE channel_tier <= ?
 		ORDER BY channel_tier ASC, video_count DESC, playlist_id ASC
@@ -123,6 +162,7 @@ func (s *Service) ListYouTubeCatalog(includeIndia bool) ([]youtube.CatalogPlayli
 			&p.PlaylistID, &p.ChannelID, &p.ChannelName, &p.ChannelTier,
 			&p.RawTitle, &p.CleanTitle, &p.AltTitle, &season,
 			&isMega, &p.FirstVideoID, &p.VideoCount, &hasEn,
+			&p.Ep1Status, &p.VerifiedAt,
 		); err != nil {
 			return nil, err
 		}

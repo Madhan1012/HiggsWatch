@@ -8,11 +8,13 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
 	WaterfallAutoAttachThreshold = 0.90
 	WaterfallCandidateThreshold  = 0.75
+	verifyCacheTTL               = 21 * 24 * time.Hour
 )
 
 var reWaterfallSeasonNum = regexp.MustCompile(`(?i)\bseason\s*(\d{1,2})\b`)
@@ -65,12 +67,49 @@ type WaterfallOutcome struct {
 	DebugTrace []string
 }
 
-// WaterfallHooks injects pacing, Episode 1/2 verification, and playlist resolution.
+// WaterfallHooks injects pacing, Episode 1/2 verification, playlist resolution, and cache callbacks.
 type WaterfallHooks struct {
 	Pace                   func(ctx context.Context)
 	VerifyEpisode1         func(ctx context.Context, videoID string, hasEnTag bool) (VerifyResult, error)
 	VerifyEpisode2Playable func(ctx context.Context, videoID string) (PlayabilityCheckResult, error)
 	ResolvePlaylist        func(ctx context.Context, playlistID string) (PlaylistResult, error)
+	OnVerifyOutcome        func(playlistID, ep1Status string)
+}
+
+func isCachedDeadStatus(status, verifiedAt string) bool {
+	switch status {
+	case "unplayable", "members_only", "dub_rejected":
+	default:
+		return false
+	}
+	if strings.TrimSpace(verifiedAt) == "" {
+		return false
+	}
+	ts, err := time.Parse(time.RFC3339Nano, verifiedAt)
+	if err != nil {
+		ts, err = time.Parse(time.RFC3339, verifiedAt)
+		if err != nil {
+			return false
+		}
+	}
+	return time.Since(ts) < verifyCacheTTL
+}
+
+func classifyCacheStatus(vr VerifyResult) string {
+	if vr.Verdict == VerdictVerified {
+		return "ok"
+	}
+	r := strings.ToLower(vr.Reason)
+	switch {
+	case strings.Contains(r, "member") || strings.Contains(r, "ultra") || strings.Contains(r, "login_required"):
+		return "members_only"
+	case strings.HasPrefix(r, "unplayable:"):
+		return "unplayable"
+	case r == "rejected_ep1_title" || r == "non_ja_audio_asr" || r == "unverified_audio_or_sub":
+		return "dub_rejected"
+	default:
+		return ""
+	}
 }
 
 // CheckCoverageFloor evaluates whether a playlist's mapped episode count meets
@@ -328,6 +367,22 @@ func RunWaterfall(
 			if ctx.Err() != nil {
 				return out, ctx.Err()
 			}
+			// Honor 21-day negative verification cache to skip dead/members-only watch fetches.
+			if isCachedDeadStatus(ev.cand.Item.Ep1Status, ev.cand.Item.VerifiedAt) {
+				out.DebugTrace = append(out.DebugTrace, traceChannelTag(ev.cand.Item.ChannelName)+": skipped (cached_"+ev.cand.Item.Ep1Status+")")
+				if tier == 1 {
+					if ev.targetPartID != "" {
+						tier1RejectReason[ev.targetPartID] = ev.cand.Item.Ep1Status
+					} else {
+						for _, p := range parts {
+							if unlinked[p.ID] && tier1RejectReason[p.ID] == "" {
+								tier1RejectReason[p.ID] = ev.cand.Item.Ep1Status
+							}
+						}
+					}
+				}
+				continue
+			}
 			if fetchedWatchCount > 0 && hooks.Pace != nil {
 				hooks.Pace(ctx)
 			}
@@ -340,6 +395,11 @@ func RunWaterfall(
 				}
 				out.DebugTrace = append(out.DebugTrace, traceChannelTag(ev.cand.Item.ChannelName)+": error ("+ev.cand.Item.PlaylistID+")")
 				continue
+			}
+			if hooks.OnVerifyOutcome != nil {
+				if st := classifyCacheStatus(vr); st != "" {
+					hooks.OnVerifyOutcome(ev.cand.Item.PlaylistID, st)
+				}
 			}
 			if vr.Verdict == VerdictRejected {
 				out.DebugTrace = append(out.DebugTrace, traceChannelTag(ev.cand.Item.ChannelName)+": skipped ("+vr.Reason+")")
@@ -439,8 +499,13 @@ func RunWaterfall(
 						}
 					} else if !pRes.Playable {
 						reasonTag := "ep2_unplayable"
+						cacheStatus := "unplayable"
 						if pRes.IsMembersOnly {
 							reasonTag = "ep2_members_only"
+							cacheStatus = "members_only"
+						}
+						if hooks.OnVerifyOutcome != nil {
+							hooks.OnVerifyOutcome(ev.cand.Item.PlaylistID, cacheStatus)
 						}
 						out.DebugTrace = append(out.DebugTrace, traceChannelTag(ev.cand.Item.ChannelName)+": skipped ("+reasonTag+")")
 						if tier == 1 {

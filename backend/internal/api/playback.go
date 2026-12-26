@@ -267,12 +267,13 @@ func (h *Handler) handleYouTubeCatalogStatus(w http.ResponseWriter, _ *http.Requ
 	writeJSON(w, http.StatusOK, status)
 }
 
-func (h *Handler) handleYouTubeCatalogSync(w http.ResponseWriter, _ *http.Request) {
+func (h *Handler) handleYouTubeCatalogSync(w http.ResponseWriter, r *http.Request) {
 	if h.scanner == nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "scanner unavailable"})
 		return
 	}
-	started, err := h.scanner.StartYouTubeCatalogSync()
+	full := r.URL.Query().Get("full") == "1" || strings.EqualFold(r.URL.Query().Get("full"), "true")
+	started, err := h.scanner.StartYouTubeCatalogSyncWithMode(full)
 	if err != nil {
 		writeError(w, err)
 		return

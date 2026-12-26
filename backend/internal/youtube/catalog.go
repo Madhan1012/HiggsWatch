@@ -63,6 +63,14 @@ type CatalogPlaylist struct {
 	FirstVideoID string
 	VideoCount   int
 	HasEnTag     bool
+	Ep1Status    string
+	VerifiedAt   string
+}
+
+// CatalogSyncOptions controls incremental vs full channel pagination.
+type CatalogSyncOptions struct {
+	Incremental bool
+	ExistingIDs map[string]bool
 }
 
 // NormalizedPlaylist holds the parsed metadata from a raw playlist title.
@@ -655,6 +663,13 @@ func (c *Client) postBrowseContinuation(ctx context.Context, apiKey, clientVer, 
 // FetchChannelCatalog fetches, paginates, filters, and normalizes playlists
 // from one official YouTube channel using minimal typed decoders.
 func (c *Client) FetchChannelCatalog(ctx context.Context, ch OfficialChannel) ([]CatalogPlaylist, error) {
+	return c.FetchChannelCatalogWithOpts(ctx, ch, CatalogSyncOptions{})
+}
+
+// FetchChannelCatalogWithOpts fetches playlists from one official YouTube channel.
+// When opts.Incremental is true and opts.ExistingIDs is non-empty, pagination stops
+// as soon as a full page of already-cached playlist IDs is reached.
+func (c *Client) FetchChannelCatalogWithOpts(ctx context.Context, ch OfficialChannel, opts CatalogSyncOptions) ([]CatalogPlaylist, error) {
 	maxPages := c.catalogMaxPages
 	if maxPages <= 0 {
 		maxPages = defaultCatalogMaxPages
@@ -739,7 +754,22 @@ func (c *Client) FetchChannelCatalog(ctx context.Context, ch OfficialChannel) ([
 			})
 		}
 	}
+	allKnown := func(raws []rawCatalogItem) bool {
+		if !opts.Incremental || len(opts.ExistingIDs) == 0 || len(raws) == 0 {
+			return false
+		}
+		for _, r := range raws {
+			if !opts.ExistingIDs[r.PlaylistID] {
+				return false
+			}
+		}
+		return true
+	}
+
 	addItems(firstItems)
+	if allKnown(firstItems) {
+		return out, nil
+	}
 
 	seenToken := map[string]bool{}
 	pages := 1
@@ -766,6 +796,9 @@ func (c *Client) FetchChannelCatalog(ctx context.Context, ch OfficialChannel) ([
 		debug.FreeOSMemory()
 		pages++
 		addItems(items)
+		if allKnown(items) {
+			break
+		}
 		for _, nt := range nextConts {
 			if !seenToken[nt] {
 				queue = append(queue, nt)

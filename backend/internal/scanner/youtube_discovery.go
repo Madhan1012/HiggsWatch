@@ -80,8 +80,14 @@ func (s *Scanner) YouTubeCatalogStatus() (YouTubeCatalogStatusPayload, error) {
 	}, nil
 }
 
-// StartYouTubeCatalogSync launches a single-flight background catalog sync.
+// StartYouTubeCatalogSync launches a single-flight incremental background catalog sync.
 func (s *Scanner) StartYouTubeCatalogSync() (bool, error) {
+	return s.StartYouTubeCatalogSyncWithMode(false)
+}
+
+// StartYouTubeCatalogSyncWithMode launches a single-flight background catalog sync.
+// When full is true, every channel is paginated deeply and stale rows are pruned.
+func (s *Scanner) StartYouTubeCatalogSyncWithMode(full bool) (bool, error) {
 	s.ytMu.Lock()
 	if s.ytSyncRunning {
 		s.ytMu.Unlock()
@@ -94,7 +100,7 @@ func (s *Scanner) StartYouTubeCatalogSync() (bool, error) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 		defer cancel()
-		err := s.syncYouTubeCatalogInternal(ctx)
+		err := s.syncYouTubeCatalogInternal(ctx, full)
 		s.ytMu.Lock()
 		s.ytSyncRunning = false
 		if err != nil {
@@ -105,8 +111,13 @@ func (s *Scanner) StartYouTubeCatalogSync() (bool, error) {
 	return true, nil
 }
 
-// SyncYouTubeCatalog runs a synchronous single-flight catalog sync (used by tests and routine scans).
+// SyncYouTubeCatalog runs a synchronous single-flight catalog sync (incremental when cached).
 func (s *Scanner) SyncYouTubeCatalog(ctx context.Context) error {
+	return s.SyncYouTubeCatalogWithMode(ctx, false)
+}
+
+// SyncYouTubeCatalogWithMode runs a synchronous single-flight catalog sync.
+func (s *Scanner) SyncYouTubeCatalogWithMode(ctx context.Context, full bool) error {
 	s.ytMu.Lock()
 	if s.ytSyncRunning {
 		s.ytMu.Unlock()
@@ -120,7 +131,7 @@ func (s *Scanner) SyncYouTubeCatalog(ctx context.Context) error {
 		s.ytSyncRunning = false
 		s.ytMu.Unlock()
 	}()
-	err := s.syncYouTubeCatalogInternal(ctx)
+	err := s.syncYouTubeCatalogInternal(ctx, full)
 	if err != nil {
 		s.ytMu.Lock()
 		s.ytSyncLastErr = err.Error()
@@ -129,7 +140,7 @@ func (s *Scanner) SyncYouTubeCatalog(ctx context.Context) error {
 	return err
 }
 
-func (s *Scanner) syncYouTubeCatalogInternal(ctx context.Context) error {
+func (s *Scanner) syncYouTubeCatalogInternal(ctx context.Context, full bool) error {
 	if s.yt == nil || s.svc == nil {
 		return nil
 	}
@@ -143,7 +154,18 @@ func (s *Scanner) syncYouTubeCatalogInternal(ctx context.Context) error {
 		if idx > 0 && !s.disablePacing {
 			s.paceYouTube(ctx)
 		}
-		items, err := s.yt.FetchChannelCatalog(ctx, ch)
+		var syncOpts youtube.CatalogSyncOptions
+		pruneMissing := true
+		if !full {
+			if existing, err := s.svc.ExistingYouTubeCatalogIDs(ch.ID); err == nil && len(existing) > 0 {
+				syncOpts = youtube.CatalogSyncOptions{
+					Incremental: true,
+					ExistingIDs: existing,
+				}
+				pruneMissing = false
+			}
+		}
+		items, err := s.yt.FetchChannelCatalogWithOpts(ctx, ch, syncOpts)
 		if err != nil {
 			if firstErr == nil {
 				firstErr = fmt.Errorf("%s: %w", ch.Name, err)
@@ -155,7 +177,7 @@ func (s *Scanner) syncYouTubeCatalogInternal(ctx context.Context) error {
 			continue
 		}
 		if len(items) > 0 {
-			if err := s.svc.UpsertYouTubeCatalogChannel(ch.ID, items); err != nil {
+			if err := s.svc.UpsertYouTubeCatalogChannelWithMode(ch.ID, items, pruneMissing); err != nil {
 				if firstErr == nil {
 					firstErr = err
 				}
@@ -301,6 +323,9 @@ func (s *Scanner) DiscoverYouTubeForMediaWithDebug(ctx context.Context, mediaID 
 		VerifyEpisode1:         s.yt.VerifyFirstEpisode,
 		VerifyEpisode2Playable: s.yt.CheckVideoPlayable,
 		ResolvePlaylist:        s.yt.ResolvePlaylist,
+		OnVerifyOutcome: func(playlistID, ep1Status string) {
+			_ = s.svc.UpdateYouTubeCatalogVerifyStatus(playlistID, ep1Status)
+		},
 	})
 	if err != nil {
 		return res, err
