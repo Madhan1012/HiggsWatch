@@ -29,11 +29,12 @@ type Config struct {
 	UserID      string
 }
 
-// Item is a Jellyfin Series/Movie/Episode.
+// Item is a Jellyfin Series/Movie/Episode/Season.
 type Item struct {
 	ID             string            `json:"Id"`
 	Name           string            `json:"Name"`
 	Type           string            `json:"Type"`
+	Path           string            `json:"Path"`
 	ProductionYear *int              `json:"ProductionYear"`
 	ProviderIDs    map[string]string `json:"ProviderIds"`
 	IndexNumber    *int              `json:"IndexNumber"`
@@ -42,6 +43,14 @@ type Item struct {
 	SeasonID       string            `json:"SeasonId"`
 	SeriesID       string            `json:"SeriesId"`
 	RunTimeTicks   *int64            `json:"RunTimeTicks"`
+}
+
+// SeasonGroup is one Jellyfin season/specials/named folder with its episodes.
+type SeasonGroup struct {
+	SeasonNum *int
+	SeasonID  string
+	Name      string
+	Episodes  []Episode
 }
 
 // Candidate is a clean search result for the frontend.
@@ -268,6 +277,113 @@ func (c *Client) GetEpisodes(ctx context.Context, cfg Config, seriesID string) (
 		out = append(out, ep)
 	}
 	return out, nil
+}
+
+// GetSeriesSeasons fetches all season folders (including Specials and named spin-off/OVA
+// folders like "Slime Diaries" or "Vision of Coleus") and their episodes, deduplicating
+// virtual cross-folder items using each season's filesystem Path when available.
+func (c *Client) GetSeriesSeasons(ctx context.Context, cfg Config, seriesID string) ([]SeasonGroup, error) {
+	uid, _ := c.ResolveUserID(ctx, cfg)
+	seasonsPath := "/Shows/" + url.PathEscape(seriesID) + "/Seasons?Fields=IndexNumber,Path&EnableImages=false"
+	if uid != "" {
+		seasonsPath += "&UserId=" + url.QueryEscape(uid)
+	}
+	var seasonsResp itemsResponse
+	if err := c.get(ctx, cfg, seasonsPath, &seasonsResp, true); err != nil || len(seasonsResp.Items) == 0 {
+		// Fallback to flat /Shows/{id}/Episodes for servers/tests without /Seasons.
+		eps, epErr := c.GetEpisodes(ctx, cfg, seriesID)
+		if epErr != nil {
+			return nil, epErr
+		}
+		byNum := map[int]*SeasonGroup{}
+		var order []int
+		for _, ep := range eps {
+			g, ok := byNum[ep.SeasonNum]
+			if !ok {
+				n := ep.SeasonNum
+				g = &SeasonGroup{SeasonNum: &n, SeasonID: ep.SeasonID, Name: fmt.Sprintf("Season %d", n)}
+				byNum[ep.SeasonNum] = g
+				order = append(order, ep.SeasonNum)
+			}
+			g.Episodes = append(g.Episodes, ep)
+		}
+		out := make([]SeasonGroup, 0, len(order))
+		for _, n := range order {
+			out = append(out, *byNum[n])
+		}
+		return out, nil
+	}
+
+	itemsPrefix := "/Items"
+	if uid != "" {
+		itemsPrefix = "/Users/" + url.PathEscape(uid) + "/Items"
+	}
+
+	var groups []SeasonGroup
+	for _, s := range seasonsResp.Items {
+		epPath := itemsPrefix + "?ParentId=" + url.QueryEscape(s.ID) +
+			"&IncludeItemTypes=Episode,Video&SortBy=IndexNumber,SortName&Fields=IndexNumber,ParentIndexNumber,Path,RunTimeTicks&EnableImages=false"
+		var epResp itemsResponse
+		if err := c.get(ctx, cfg, epPath, &epResp, true); err != nil {
+			continue
+		}
+		if len(epResp.Items) == 0 {
+			continue
+		}
+
+		seasonDir := strings.TrimRight(strings.TrimSpace(s.Path), "/")
+		var eps []Episode
+		seenEpNum := map[int]bool{}
+		nextSeq := 1
+		for _, it := range epResp.Items {
+			// If both season and episode paths are known, ensure the file actually lives
+			// inside this season's directory (prevents Jellyfin's virtual Season 1 from
+			// duplicating named folders like Slime Diaries / Vision of Coleus).
+			if seasonDir != "" && strings.TrimSpace(it.Path) != "" {
+				if !strings.HasPrefix(it.Path, seasonDir+"/") && it.Path != seasonDir {
+					continue
+				}
+			}
+			epNum := 0
+			if it.IndexNumber != nil && *it.IndexNumber > 0 && !seenEpNum[*it.IndexNumber] {
+				epNum = *it.IndexNumber
+			} else {
+				for seenEpNum[nextSeq] {
+					nextSeq++
+				}
+				epNum = nextSeq
+				nextSeq++
+			}
+			seenEpNum[epNum] = true
+
+			sn := 0
+			if s.IndexNumber != nil {
+				sn = *s.IndexNumber
+			}
+			ep := Episode{
+				SeasonNum:  sn,
+				EpisodeNum: epNum,
+				ItemID:     it.ID,
+				SeasonID:   s.ID,
+				Title:      it.Name,
+			}
+			if it.RunTimeTicks != nil && *it.RunTimeTicks > 0 {
+				secs := int(*it.RunTimeTicks / 10_000_000)
+				ep.DurationSec = &secs
+			}
+			eps = append(eps, ep)
+		}
+		if len(eps) == 0 {
+			continue
+		}
+		groups = append(groups, SeasonGroup{
+			SeasonNum: s.IndexNumber,
+			SeasonID:  s.ID,
+			Name:      strings.TrimSpace(s.Name),
+			Episodes:  eps,
+		})
+	}
+	return groups, nil
 }
 
 // EntryCandidate is the minimal HiggsWatch entry shape needed for matching.

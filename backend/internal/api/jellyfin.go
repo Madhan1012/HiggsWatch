@@ -140,15 +140,44 @@ func groupEpisodes(eps []jellyfin.Episode) []service.JellyfinSeasonEpisodes {
 	return out
 }
 
+func mapSeasonGroups(groups []jellyfin.SeasonGroup) []service.JellyfinSeasonEpisodes {
+	out := make([]service.JellyfinSeasonEpisodes, 0, len(groups))
+	for _, g := range groups {
+		sn := 0
+		hasNum := false
+		if g.SeasonNum != nil && *g.SeasonNum >= 1 {
+			sn = *g.SeasonNum
+			hasNum = true
+		}
+		eps := make([]models.PartEpisode, 0, len(g.Episodes))
+		for _, e := range g.Episodes {
+			eps = append(eps, models.PartEpisode{
+				EpisodeNum:        e.EpisodeNum,
+				Title:             e.Title,
+				JellyfinEpisodeID: e.ItemID,
+				DurationSec:       e.DurationSec,
+			})
+		}
+		out = append(out, service.JellyfinSeasonEpisodes{
+			SeasonNum: sn,
+			HasNum:    hasNum,
+			SeasonID:  g.SeasonID,
+			Label:     g.Name,
+			Episodes:  eps,
+		})
+	}
+	return out
+}
+
 func (h *Handler) linkJellyfinItemObj(r *http.Request, mediaID string, item jellyfin.Item) (models.MediaEntry, int, error) {
 	cfg := h.jellyCfg()
 	var seasons []service.JellyfinSeasonEpisodes
 	if strings.EqualFold(item.Type, "Series") {
-		eps, err := h.jellyClient().GetEpisodes(r.Context(), cfg, item.ID)
+		groups, err := h.jellyClient().GetSeriesSeasons(r.Context(), cfg, item.ID)
 		if err != nil {
 			return models.MediaEntry{}, 0, err
 		}
-		seasons = groupEpisodes(eps)
+		seasons = mapSeasonGroups(groups)
 	}
 	return h.svc.LinkJellyfinItem(mediaID, item.ID, seasons)
 }
