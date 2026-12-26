@@ -21,14 +21,14 @@ func (s *Service) GetPartContext(partID string) (PartContext, error) {
 	var ctx PartContext
 	var p models.MediaPart
 	var total sql.NullInt64
-	var isRewatch int
+	var isRewatch, ytLocked int
 	err := s.db.QueryRow(`
 		SELECT p.id, p.media_id, p.label, p.current_ep, p.total_eps, p.stream_url, p.sort_order,
-		       p.youtube_playlist_id, p.youtube_channel, p.jellyfin_season_id,
+		       p.youtube_playlist_id, p.youtube_channel, p.youtube_source_locked, p.jellyfin_season_id,
 		       m.category, m.section_id, m.is_rewatch
 		FROM parts p JOIN media m ON m.id = p.media_id WHERE p.id = ?`, partID).Scan(
 		&p.ID, &ctx.MediaID, &p.Label, &p.Current, &total, &p.StreamURL, &p.Order,
-		&p.YouTubePlaylistID, &p.YouTubeChannel, &p.JellyfinSeasonID,
+		&p.YouTubePlaylistID, &p.YouTubeChannel, &ytLocked, &p.JellyfinSeasonID,
 		&ctx.Category, &ctx.SectionID, &isRewatch)
 	if err == sql.ErrNoRows {
 		return PartContext{}, notFound("part %q not found", partID)
@@ -36,6 +36,7 @@ func (s *Service) GetPartContext(partID string) (PartContext, error) {
 	if err != nil {
 		return PartContext{}, err
 	}
+	p.YouTubeSourceLocked = ytLocked == 1
 	if total.Valid {
 		v := int(total.Int64)
 		p.Total = &v
@@ -76,6 +77,14 @@ func (s *Service) partEpisodes(partID string) ([]models.PartEpisode, error) {
 // UpsertYouTubeEpisodes saves playlist linkage and episode mappings for a part,
 // preserving any existing jellyfin_episode_id on those rows (non-destructive upsert).
 func (s *Service) UpsertYouTubeEpisodes(partID, playlistID, channel string, eps []models.PartEpisode) (models.MediaPart, error) {
+	return s.UpsertYouTubeEpisodesWithLock(partID, playlistID, channel, eps, false)
+}
+
+// UpsertYouTubeEpisodesWithLock saves playlist linkage and episode mappings for a part
+// inside a single atomic SQLite transaction, preserving jellyfin_episode_id and current_ep.
+// When lockSource is true (manual paste), parts.youtube_source_locked is set to 1 so
+// automated Stage 2 rescans do not overwrite the user's chosen playlist.
+func (s *Service) UpsertYouTubeEpisodesWithLock(partID, playlistID, channel string, eps []models.PartEpisode, lockSource bool) (models.MediaPart, error) {
 	playlistID, err := models.ValidateYouTubePlaylistID(playlistID)
 	if err != nil {
 		return models.MediaPart{}, badRequest("invalid youtubePlaylistId: %s", err.Error())
@@ -114,8 +123,14 @@ func (s *Service) UpsertYouTubeEpisodes(partID, playlistID, channel string, eps 
 	} else if err != nil {
 		return models.MediaPart{}, err
 	}
-	if _, err := tx.Exec(`UPDATE parts SET youtube_playlist_id = ?, youtube_channel = ? WHERE id = ?`, playlistID, channel, partID); err != nil {
-		return models.MediaPart{}, err
+	if lockSource {
+		if _, err := tx.Exec(`UPDATE parts SET youtube_playlist_id = ?, youtube_channel = ?, youtube_source_locked = 1 WHERE id = ?`, playlistID, channel, partID); err != nil {
+			return models.MediaPart{}, err
+		}
+	} else {
+		if _, err := tx.Exec(`UPDATE parts SET youtube_playlist_id = ?, youtube_channel = ? WHERE id = ?`, playlistID, channel, partID); err != nil {
+			return models.MediaPart{}, err
+		}
 	}
 	// Clear YouTube IDs for episodes no longer in the playlist (keep Jellyfin rows).
 	placeholders := make([]string, len(clean))
@@ -175,7 +190,7 @@ func (s *Service) ClearYouTube(partID string) (models.MediaPart, error) {
 	} else if err != nil {
 		return models.MediaPart{}, err
 	}
-	if _, err := tx.Exec(`UPDATE parts SET youtube_playlist_id = '', youtube_channel = '' WHERE id = ?`, partID); err != nil {
+	if _, err := tx.Exec(`UPDATE parts SET youtube_playlist_id = '', youtube_channel = '', youtube_source_locked = 0 WHERE id = ?`, partID); err != nil {
 		return models.MediaPart{}, err
 	}
 	if _, err := tx.Exec(`UPDATE part_episodes SET youtube_video_id = '' WHERE part_id = ?`, partID); err != nil {

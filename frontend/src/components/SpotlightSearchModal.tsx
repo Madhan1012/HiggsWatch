@@ -26,6 +26,7 @@ import {
   type SortMode,
 } from '../types/media';
 import { CoverArt } from './Artwork';
+import { StatusBadge } from './StatusBadge';
 
 interface SpotlightSearchModalProps {
   open: boolean;
@@ -935,10 +936,11 @@ export function SpotlightSearchModal({
                           {CATEGORY_LABELS[entry.category].name}
                         </span>
                         {section && (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span>{section.name}</span>
-                          </>
+                          <StatusBadge
+                            label={section.name}
+                            isRewatch={entry.isRewatch}
+                            size="xs"
+                          />
                         )}
                         {progress && (
                           <>

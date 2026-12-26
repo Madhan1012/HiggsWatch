@@ -155,8 +155,28 @@ export function MetadataScannerCard({
 
   if (!status) {
     return (
-      <div className="tv-grouped-list p-5 text-[13px]" style={{ color: 'var(--label-2)' }}>
-        {error || 'Scanner unavailable.'}
+      <div
+        className="tv-grouped-list flex flex-wrap items-center justify-between gap-3 p-5 text-[13px]"
+        style={{ color: 'var(--label-2)' }}
+      >
+        <div>
+          <p className="font-semibold" style={{ color: 'var(--label)' }}>
+            Metadata Scanner
+          </p>
+          <p className="mt-0.5 text-[12px]">
+            {error || 'Unable to reach HiggsWatch server.'}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            setLoading(true);
+            void loadStatus();
+          }}
+          className="tv-btn-glass h-8 rounded-full px-3.5 text-[12px] font-semibold cursor-pointer"
+        >
+          Retry
+        </button>
       </div>
     );
   }

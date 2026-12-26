@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, ExternalLink, X } from 'lucide-react';
+import { ExternalLink } from 'lucide-react';
 import type { PartEpisode } from '../types/media';
 import {
   completionPromptDue,
@@ -8,6 +8,7 @@ import {
   recordExternalLaunch,
   youtubeWatchUrl,
 } from '../utils/playback';
+import { MediaTheater } from './MediaTheater';
 
 interface YouTubeTheaterModalProps {
   open: boolean;
@@ -68,6 +69,9 @@ function loadIframeApi(): Promise<void> {
   return iframeApiPromise;
 }
 
+/**
+ * YouTube IFrame playback adapter mounted inside the source-agnostic MediaTheater shell.
+ */
 export function YouTubeTheaterModal({
   open,
   title,
@@ -101,7 +105,6 @@ export function YouTubeTheaterModal({
     progressRef.current = currentProgress;
   }, [currentProgress]);
 
-  // Reset whenever a new episode is opened from outside.
   useEffect(() => {
     if (open) {
       setCurrentVideoId(videoId);
@@ -185,8 +188,8 @@ export function YouTubeTheaterModal({
             }
           },
           onError: (e: { data?: number }) => {
-            // 100 unavailable, 101/150 embed-disabled by owner.
-            const msg = embedErrorMessage(e.data) ||
+            const msg =
+              embedErrorMessage(e.data) ||
               (e.data ? 'This channel disabled embedded playback for this episode.' : '');
             if (msg) {
               setError(msg);
@@ -198,12 +201,9 @@ export function YouTubeTheaterModal({
     return () => {
       cancelled = true;
     };
-    // Re-create only when opened with a different initial video.
-    // Subsequent episode switches use loadVideoById below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, videoId]);
 
-  // Destroy player on close/unmount and handle Escape.
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -220,19 +220,15 @@ export function YouTubeTheaterModal({
   }, [open, onClose, destroyPlayer]);
 
   const playableEpisodes = episodes.filter((e) => e.youtubeVideoId);
-  const sortedEpisodes = [...playableEpisodes].sort((a, b) => a.episodeNum - b.episodeNum);
-  const currentIndex = sortedEpisodes.findIndex((e) => e.episodeNum === currentEpisodeNum);
-  const prevEpisode = currentIndex > 0 ? sortedEpisodes[currentIndex - 1] : undefined;
-  const nextEpisode =
-    currentIndex >= 0 && currentIndex < sortedEpisodes.length - 1
-      ? sortedEpisodes[currentIndex + 1]
-      : undefined;
-  const currentEpisodeObj = sortedEpisodes.find((e) => e.episodeNum === currentEpisodeNum);
+  const currentEpisodeObj = playableEpisodes.find(
+    (e) => e.episodeNum === currentEpisodeNum
+  );
   const needsWatchedPrompt =
     currentEpisodeNum !== null &&
     (showCompletePrompt || currentEpisodeNum > currentProgress);
 
-  const goToEpisode = (ep: PartEpisode | undefined) => {
+  const selectEpisodeByNum = (epNum: number) => {
+    const ep = playableEpisodes.find((e) => e.episodeNum === epNum);
     if (!ep?.youtubeVideoId) return;
     setCurrentEpisodeNum(ep.episodeNum);
     setCurrentVideoId(ep.youtubeVideoId);
@@ -256,157 +252,71 @@ export function YouTubeTheaterModal({
     window.open(url, '_blank', 'noopener,noreferrer');
   };
 
-  if (!open) return null;
-
   const epLabel = formatEpisodeLabel(seasonNum, currentEpisodeNum);
   const watchUrl = youtubeWatchUrl(currentVideoId, playlistId);
+  const subtitle = [epLabel, currentEpisodeObj?.title || episodeTitle]
+    .filter(Boolean)
+    .join(' · ');
 
   return (
-    <div
-      className="fixed inset-0 z-[80] flex items-center justify-center bg-black/95 p-4 backdrop-blur-md"
-      role="dialog"
-      aria-modal="true"
-      aria-label={`Watch ${title}`}
-      data-testid="youtube-theater-modal"
+    <MediaTheater
+      open={open}
+      sourceType="youtube"
+      title={title}
+      subtitle={subtitle}
+      episodes={playableEpisodes.map((e) => ({
+        episodeNum: e.episodeNum,
+        title: e.title,
+      }))}
+      currentEpisodeNum={currentEpisodeNum}
+      needsWatchedPrompt={needsWatchedPrompt}
+      completionLabel={epLabel || `Episode ${currentEpisodeNum ?? ''}`}
+      externalActionLabel="Open in YouTube"
+      onExternalAction={handleOpenYouTube}
+      onSelectEpisode={selectEpisodeByNum}
+      onMarkWatched={(epNum) => {
+        onMarkWatched(epNum);
+        setShowCompletePrompt(false);
+      }}
+      onMarkAndNext={(epNum, nextNum) => {
+        onMarkWatched(epNum);
+        selectEpisodeByNum(nextNum);
+      }}
+      onClose={() => {
+        destroyPlayer();
+        onClose();
+      }}
+      testId="youtube-theater-modal"
     >
-      <div className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-[20px] border border-white/15 bg-neutral-950 text-white shadow-2xl">
-        {/* Top bar */}
-        <div className="flex items-center justify-between gap-3 border-b border-white/10 px-5 py-3.5">
-          <div className="min-w-0">
-            <p className="truncate text-[15px] font-bold">{title}</p>
-            <p className="truncate text-[12px] font-medium text-white/60">
-              {[epLabel, currentEpisodeObj?.title || episodeTitle].filter(Boolean).join(' · ')}
-            </p>
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <button
-              type="button"
-              onClick={handleOpenYouTube}
-              className="inline-flex h-8 items-center gap-1.5 rounded-full bg-white px-3.5 text-[12.5px] font-semibold text-black transition-opacity hover:opacity-85"
-            >
-              <span>Open in YouTube</span>
-              <ExternalLink className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              aria-label="Close theater"
-              onClick={() => {
-                destroyPlayer();
-                onClose();
-              }}
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
+      {error ? (
+        <div className="flex h-full flex-col items-center justify-center gap-4 px-6 text-center">
+          <p className="max-w-md text-[15px] font-medium text-white/85">{error}</p>
+          <a
+            href={watchUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() =>
+              recordExternalLaunch({
+                mediaId,
+                partId,
+                episodeNum: currentEpisodeNum,
+                seasonNum,
+                label: epLabel || title,
+              })
+            }
+            className="tv-hero-btn-primary inline-flex h-10 items-center gap-2 rounded-full px-5 text-[14px] font-semibold"
+          >
+            <span>Open Episode in YouTube</span>
+            <ExternalLink className="h-4 w-4" />
+          </a>
         </div>
-
-        {/* Player / error fallback */}
-        <div className="relative aspect-video w-full bg-black">
-          {error ? (
-            <div className="flex h-full flex-col items-center justify-center gap-4 px-6 text-center">
-              <p className="max-w-md text-[15px] font-medium text-white/85">{error}</p>
-              <a
-                href={watchUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={() =>
-                  recordExternalLaunch({
-                    mediaId,
-                    partId,
-                    episodeNum: currentEpisodeNum,
-                    seasonNum,
-                    label: epLabel || title,
-                  })
-                }
-                className="inline-flex h-10 items-center gap-2 rounded-full bg-white px-5 text-[14px] font-semibold text-black transition-opacity hover:opacity-85"
-              >
-                <span>Open Episode in YouTube</span>
-                <ExternalLink className="h-4 w-4" />
-              </a>
-            </div>
-          ) : (
-            <div ref={containerRef} className="h-full w-full" data-testid="youtube-theater-player" />
-          )}
-        </div>
-
-        {/* 90% / ENDED completion prompt */}
-        {needsWatchedPrompt && currentEpisodeNum !== null && (
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 bg-neutral-900 px-5 py-3">
-            <p className="text-[13.5px] font-semibold">
-              Finished {epLabel || `Episode ${currentEpisodeNum}`}?
-            </p>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  onMarkWatched(currentEpisodeNum);
-                  setShowCompletePrompt(false);
-                }}
-                className="h-8 rounded-full bg-white/10 px-4 text-[12.5px] font-semibold text-white transition-colors hover:bg-white/20"
-              >
-                Mark Watched
-              </button>
-              {nextEpisode && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onMarkWatched(currentEpisodeNum);
-                    goToEpisode(nextEpisode);
-                  }}
-                  className="h-8 rounded-full bg-white px-4 text-[12.5px] font-semibold text-black transition-opacity hover:opacity-85"
-                >
-                  Mark &amp; Next →
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* Bottom episode strip */}
-        {sortedEpisodes.length > 1 && (
-          <div className="flex items-center gap-2 border-t border-white/10 px-4 py-3">
-            <button
-              type="button"
-              disabled={!prevEpisode}
-              onClick={() => goToEpisode(prevEpisode)}
-              aria-label="Previous episode"
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20 disabled:opacity-35"
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </button>
-            <div className="flex flex-1 items-center gap-1.5 overflow-x-auto pb-0.5">
-              {sortedEpisodes.map((ep) => {
-                const active = ep.episodeNum === currentEpisodeNum;
-                return (
-                  <button
-                    key={ep.episodeNum}
-                    type="button"
-                    onClick={() => goToEpisode(ep)}
-                    aria-current={active ? 'true' : undefined}
-                    className={`h-8 min-w-9 shrink-0 rounded-full px-2.5 text-[12.5px] font-semibold transition-colors ${
-                      active
-                        ? 'bg-white text-black'
-                        : 'bg-white/10 text-white hover:bg-white/20'
-                    }`}
-                  >
-                    {ep.episodeNum}
-                  </button>
-                );
-              })}
-            </div>
-            <button
-              type="button"
-              disabled={!nextEpisode}
-              onClick={() => goToEpisode(nextEpisode)}
-              aria-label="Next episode"
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20 disabled:opacity-35"
-            >
-              <ChevronRight className="h-4 w-4" />
-            </button>
-          </div>
-        )}
-      </div>
-    </div>
+      ) : (
+        <div
+          ref={containerRef}
+          className="h-full w-full"
+          data-testid="youtube-theater-player"
+        />
+      )}
+    </MediaTheater>
   );
 }

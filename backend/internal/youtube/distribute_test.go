@@ -105,3 +105,25 @@ func TestDistributeEpisodes_StandaloneSeason2NotMappedToSeason1(t *testing.T) {
 		t.Fatalf("expected standalone S2 playlist to map only to p2 (12 eps), got %+v", groups)
 	}
 }
+
+func TestDistributeEpisodes_BlocksMinorCrossSeasonSpillover(t *testing.T) {
+	// Assassination Classroom S1 (22 eps) + 3 extra specials numbered 23-25 must NOT
+	// spill into Season 2 (25 eps, coverage floor = 7).
+	parts := []PartInfo{
+		{ID: "s1", Label: "Season 1", Order: 0, Total: intPtr(22)},
+		{ID: "s2", Label: "Season 2", Order: 1, Total: intPtr(25)},
+	}
+	var eps []Episode
+	for i := 1; i <= 25; i++ {
+		eps = append(eps, Episode{
+			EpisodeNum: i,
+			VideoID:    fmt.Sprintf("assCl%06d", i),
+			Title:      fmt.Sprintf("Assassination Classroom - Episode %02d [English Sub]", i),
+			OverallNum: i,
+		})
+	}
+	groups := DistributeEpisodes(eps, parts)
+	if len(groups) != 1 || groups[0].PartID != "s1" || len(groups[0].Episodes) != 22 {
+		t.Fatalf("expected minor spillover into s2 blocked, got %+v", groups)
+	}
+}

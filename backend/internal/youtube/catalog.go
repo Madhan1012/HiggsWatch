@@ -63,6 +63,14 @@ type CatalogPlaylist struct {
 	FirstVideoID string
 	VideoCount   int
 	HasEnTag     bool
+	Ep1Status    string
+	VerifiedAt   string
+}
+
+// CatalogSyncOptions controls incremental vs full channel pagination.
+type CatalogSyncOptions struct {
+	Incremental bool
+	ExistingIDs map[string]bool
 }
 
 // NormalizedPlaylist holds the parsed metadata from a raw playlist title.
@@ -99,6 +107,9 @@ var (
 	reSeasonWord   = regexp.MustCompile(`(?i)\bseason\s*[-:]?\s*(\d{1,2})\b`)
 	reSeasonOrd    = regexp.MustCompile(`(?i)\b(\d{1,2})(?:nd|rd|th)\s+season\b`)
 	reSeasonShort  = regexp.MustCompile(`(?i)(?:^|[\s(\[|/\-])S(\d{1,2})(?:$|[\s)\]|/\-])`)
+	rePartCour     = regexp.MustCompile(`(?i)\b(?:part|cour)\s*(\d{1,2})\b`)
+	reRomanSeason  = regexp.MustCompile(`(?:^|\s)(II|III|IV|V)(?:$|[\s)\]|/\-:,!])`)
+	reSequelX      = regexp.MustCompile(`\s+X(?:$|[\s\[\(|])`)
 	reSeasonDate   = regexp.MustCompile(`(?i)\[\s*20\d{2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\s*\]`)
 	reBracketTags  = regexp.MustCompile(`(?i)[\[\(]\s*(?:english\s+sub|en\s+sub|eng\s+sub|multi-?sub|full\s+series|all\s+seasons|en\s+sub\s*/\s*jp\s+dub|jp\s+dub|muse\s+(?:in|asia)|ani-?one\s*(?:asia|india)?|s\d{1,2}|season\s*\d{1,2})\s*[\]\)]`)
 	reChannelTail  = regexp.MustCompile(`(?i)(?:【[^】]*】|\|\s*muse\s*(?:in|asia)\b|\|\s*ani-?one\s*(?:asia|india)?\b)`)
@@ -142,6 +153,32 @@ func NormalizePlaylistTitle(raw string) NormalizedPlaylist {
 					v := n
 					seasonHint = &v
 					break
+				}
+			}
+		}
+		if seasonHint == nil {
+			if m := rePartCour.FindStringSubmatch(raw); m != nil {
+				if n, err := strconv.Atoi(m[1]); err == nil && n > 0 && n <= 20 {
+					v := n
+					seasonHint = &v
+				}
+			}
+		}
+		if seasonHint == nil {
+			if m := reRomanSeason.FindStringSubmatch(raw); m != nil {
+				switch m[1] {
+				case "II":
+					v := 2
+					seasonHint = &v
+				case "III":
+					v := 3
+					seasonHint = &v
+				case "IV":
+					v := 4
+					seasonHint = &v
+				case "V":
+					v := 5
+					seasonHint = &v
 				}
 			}
 		}
@@ -197,6 +234,13 @@ func NormalizePlaylistTitle(raw string) NormalizedPlaylist {
 	s = reSeasonWord.ReplaceAllString(s, " ")
 	s = reSeasonOrd.ReplaceAllString(s, " ")
 	s = reSeasonShort.ReplaceAllString(s, " ")
+	s = rePartCour.ReplaceAllString(s, " ")
+	s = reRomanSeason.ReplaceAllString(s, " ")
+	if !isMega && seasonHint == nil && reSequelX.MatchString(s) {
+		v := 2
+		seasonHint = &v
+		s = reSequelX.ReplaceAllString(s, " ")
+	}
 	s = reCJK.ReplaceAllString(s, " ")
 	s = strings.NewReplacer("×", " x ", "✕", " x ").Replace(s)
 	s = strings.TrimSpace(reMultiSpace.ReplaceAllString(s, " "))
@@ -619,6 +663,13 @@ func (c *Client) postBrowseContinuation(ctx context.Context, apiKey, clientVer, 
 // FetchChannelCatalog fetches, paginates, filters, and normalizes playlists
 // from one official YouTube channel using minimal typed decoders.
 func (c *Client) FetchChannelCatalog(ctx context.Context, ch OfficialChannel) ([]CatalogPlaylist, error) {
+	return c.FetchChannelCatalogWithOpts(ctx, ch, CatalogSyncOptions{})
+}
+
+// FetchChannelCatalogWithOpts fetches playlists from one official YouTube channel.
+// When opts.Incremental is true and opts.ExistingIDs is non-empty, pagination stops
+// as soon as a full page of already-cached playlist IDs is reached.
+func (c *Client) FetchChannelCatalogWithOpts(ctx context.Context, ch OfficialChannel, opts CatalogSyncOptions) ([]CatalogPlaylist, error) {
 	maxPages := c.catalogMaxPages
 	if maxPages <= 0 {
 		maxPages = defaultCatalogMaxPages
@@ -703,7 +754,22 @@ func (c *Client) FetchChannelCatalog(ctx context.Context, ch OfficialChannel) ([
 			})
 		}
 	}
+	allKnown := func(raws []rawCatalogItem) bool {
+		if !opts.Incremental || len(opts.ExistingIDs) == 0 || len(raws) == 0 {
+			return false
+		}
+		for _, r := range raws {
+			if !opts.ExistingIDs[r.PlaylistID] {
+				return false
+			}
+		}
+		return true
+	}
+
 	addItems(firstItems)
+	if allKnown(firstItems) {
+		return out, nil
+	}
 
 	seenToken := map[string]bool{}
 	pages := 1
@@ -730,6 +796,9 @@ func (c *Client) FetchChannelCatalog(ctx context.Context, ch OfficialChannel) ([
 		debug.FreeOSMemory()
 		pages++
 		addItems(items)
+		if allKnown(items) {
+			break
+		}
 		for _, nt := range nextConts {
 			if !seenToken[nt] {
 				queue = append(queue, nt)

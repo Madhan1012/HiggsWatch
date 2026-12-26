@@ -543,6 +543,9 @@ func (h *Handler) handleImport(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	if h.scanner != nil {
+		h.scanner.StartYouTubeHydration()
+	}
 	writeJSON(w, http.StatusOK, boot)
 }
 

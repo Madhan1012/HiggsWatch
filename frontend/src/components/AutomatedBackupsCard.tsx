@@ -62,8 +62,28 @@ export function AutomatedBackupsCard() {
 
   if (!status) {
     return (
-      <div className="tv-grouped-list p-5 text-[13px]" style={{ color: 'var(--label-2)' }}>
-        {error || 'Backups unavailable.'}
+      <div
+        className="tv-grouped-list flex flex-wrap items-center justify-between gap-3 p-5 text-[13px]"
+        style={{ color: 'var(--label-2)' }}
+      >
+        <div>
+          <p className="font-semibold" style={{ color: 'var(--label)' }}>
+            Automated Rotating Backups
+          </p>
+          <p className="mt-0.5 text-[12px]">
+            {error || 'Unable to reach HiggsWatch server.'}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            setLoading(true);
+            void load();
+          }}
+          className="tv-btn-glass h-8 rounded-full px-3.5 text-[12px] font-semibold cursor-pointer"
+        >
+          Retry
+        </button>
       </div>
     );
   }
@@ -88,7 +108,7 @@ export function AutomatedBackupsCard() {
 
       <div className="tv-grouped-list divide-y" style={{ borderColor: 'var(--hairline)' }}>
         {error && (
-          <div className="px-5 py-3 text-[12.5px]" style={{ color: 'var(--red)' }}>
+          <div className="px-5 py-3 text-[12.5px]" style={{ color: 'var(--label-2)' }}>
             {error}
           </div>
         )}

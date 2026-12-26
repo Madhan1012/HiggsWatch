@@ -116,16 +116,17 @@ type PartEpisode struct {
 
 // MediaPart matches frontend MediaPart JSON shape.
 type MediaPart struct {
-	ID                string        `json:"id"`
-	Label             string        `json:"label"`
-	Current           float64       `json:"current"`
-	Total             *int          `json:"total"`
-	StreamURL         string        `json:"streamUrl,omitempty"`
-	Order             int           `json:"order"`
-	YouTubePlaylistID string        `json:"youtubePlaylistId,omitempty"`
-	YouTubeChannel    string        `json:"youtubeChannel,omitempty"`
-	JellyfinSeasonID  string        `json:"jellyfinSeasonId,omitempty"`
-	Episodes          []PartEpisode `json:"episodes,omitempty"`
+	ID                  string        `json:"id"`
+	Label               string        `json:"label"`
+	Current             float64       `json:"current"`
+	Total               *int          `json:"total"`
+	StreamURL           string        `json:"streamUrl,omitempty"`
+	Order               int           `json:"order"`
+	YouTubePlaylistID   string        `json:"youtubePlaylistId,omitempty"`
+	YouTubeChannel      string        `json:"youtubeChannel,omitempty"`
+	YouTubeSourceLocked bool          `json:"youtubeSourceLocked,omitempty"`
+	JellyfinSeasonID    string        `json:"jellyfinSeasonId,omitempty"`
+	Episodes            []PartEpisode `json:"episodes,omitempty"`
 }
 
 // MediaEntry matches frontend MediaEntry JSON shape.
@@ -160,6 +161,9 @@ type MediaEntry struct {
 	JellyfinItemID     string       `json:"jellyfinItemId,omitempty"`
 	YouTubeVideoID     string       `json:"youtubeVideoId,omitempty"`
 	AltTitles          []string     `json:"altTitles,omitempty"`
+	Synopsis           string       `json:"synopsis,omitempty"`
+	ReleaseYear        *int         `json:"releaseYear,omitempty"`
+	Notes              string       `json:"notes,omitempty"`
 	Parts              []MediaPart  `json:"parts"`
 	RelatedIDs         []string     `json:"relatedIds"`
 	CreatedAt          string       `json:"createdAt"`
@@ -173,6 +177,7 @@ type Preferences struct {
 	DefaultCategoryFilterRailOpen bool   `json:"defaultCategoryFilterRailOpen"`
 	SidebarCollapsed              bool   `json:"sidebarCollapsed"`
 	LastExportedAt                string `json:"lastExportedAt,omitempty"`
+	HomeLayoutJSON                string `json:"homeLayoutJson,omitempty"`
 }
 
 // BootstrapPayload is returned by GET /api/v1/bootstrap.

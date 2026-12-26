@@ -91,13 +91,13 @@ export function PlaybackSourcesCard() {
     }
   };
 
-  const handleCatalogSync = async () => {
-    setYtBusy('sync');
+  const handleCatalogSync = async (full = false) => {
+    setYtBusy(full ? 'sync-full' : 'sync');
     setYtMsg(null);
     try {
-      const next = await apiClient.youtubeCatalogSync();
+      const next = await apiClient.youtubeCatalogSync(full);
       setYtStatus(next);
-      setYtMsg('Catalog refresh started.');
+      setYtMsg(full ? 'Full catalog re-index started.' : 'Incremental catalog refresh started.');
     } catch (err) {
       setYtMsg(err instanceof Error ? err.message : 'Catalog refresh failed.');
     } finally {
@@ -346,20 +346,34 @@ export function PlaybackSourcesCard() {
                   : 'Catalog has not been synced yet'}
               </p>
             </div>
-            <button
-              type="button"
-              data-testid="yt-catalog-sync-btn"
-              disabled={ytBusy !== null || ytStatus?.running}
-              onClick={() => void handleCatalogSync()}
-              className="tv-btn-glass inline-flex h-9 items-center gap-2 rounded-full px-4 text-[13px] font-semibold cursor-pointer disabled:opacity-60"
-            >
-              {ytBusy === 'sync' || ytStatus?.running ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <RefreshCw className="h-3.5 w-3.5" />
-              )}
-              <span>Refresh Channel Catalog</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                data-testid="yt-catalog-sync-btn"
+                disabled={ytBusy !== null || ytStatus?.running}
+                onClick={() => void handleCatalogSync(false)}
+                className="tv-btn-glass inline-flex h-9 items-center gap-2 rounded-full px-4 text-[13px] font-semibold cursor-pointer disabled:opacity-60"
+              >
+                {ytBusy === 'sync' || ytStatus?.running ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="h-3.5 w-3.5" />
+                )}
+                <span>Refresh Catalog</span>
+              </button>
+              <button
+                type="button"
+                data-testid="yt-catalog-full-sync-btn"
+                disabled={ytBusy !== null || ytStatus?.running}
+                onClick={() => void handleCatalogSync(true)}
+                className="tv-btn-glass inline-flex h-9 items-center gap-2 rounded-full px-3.5 text-[12.5px] font-semibold cursor-pointer disabled:opacity-60"
+              >
+                {ytBusy === 'sync-full' ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : null}
+                <span>Full Re-Index</span>
+              </button>
+            </div>
           </div>
 
           {(ytMsg || ytStatus?.lastError) && (

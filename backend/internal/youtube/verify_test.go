@@ -123,3 +123,31 @@ func TestVerifyFirstEpisodeMatrix(t *testing.T) {
 		})
 	}
 }
+
+func TestVerifyBurnedInEnSubMuseAsia(t *testing.T) {
+	body := []byte(`<html><script>var ytInitialPlayerResponse = {
+		"playabilityStatus": {"status": "OK"},
+		"videoDetails": {"title": "Frieren: Beyond Journey's End - Episode 01"},
+		"captions": {"playerCaptionsTracklistRenderer": {"captionTracks": [
+			{"languageCode": "ja", "kind": "asr"}
+		]}}
+	};</script></html>`)
+
+	// Without burnedInEnSub or EN tag, rejected.
+	r1, err := ParsePlayerResponseForVerifyWithOpts(body, false, false)
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	if r1.Verdict != VerdictRejected {
+		t.Errorf("expected rejected without burnedInEnSub, got %q", r1.Verdict)
+	}
+
+	// With burnedInEnSub (Muse Asia default), ja ASR + OK + clean denylist -> verified.
+	r2, err := ParsePlayerResponseForVerifyWithOpts(body, false, true)
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	if r2.Verdict != VerdictVerified {
+		t.Errorf("expected verified with burnedInEnSub=true, got %q (%s)", r2.Verdict, r2.Reason)
+	}
+}

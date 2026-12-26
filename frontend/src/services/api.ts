@@ -18,6 +18,7 @@ export interface BackendPreferences {
   defaultCategoryFilterRailOpen: boolean;
   sidebarCollapsed: boolean;
   lastExportedAt?: string;
+  homeLayoutJson?: string;
 }
 
 export interface BootstrapResponse extends HiggsWatchState {
@@ -35,6 +36,7 @@ export interface LookupCandidate {
   category: MainCategory;
   title: string;
   altTitles?: string[];
+  synopsis?: string;
   year?: number;
   format?: string;
   countryOfOrigin?: string;
@@ -64,6 +66,7 @@ export interface LookupDetail {
   category: MainCategory;
   title: string;
   altTitles?: string[];
+  synopsis?: string;
   year?: number;
   format?: string;
   countryOfOrigin?: string;
@@ -224,12 +227,63 @@ export interface YouTubeCandidate {
   updatedAt: string;
 }
 
+export interface YouTubePreviewGroup {
+  partId: string;
+  label: string;
+  mappedCount: number;
+  total?: number | null;
+}
+
+export interface YouTubePreviewResponse {
+  mode: 'playlist' | 'video';
+  playlistId?: string;
+  videoId?: string;
+  channel?: string;
+  totalResolved: number;
+  isMultiSeason: boolean;
+  groups: YouTubePreviewGroup[];
+  warnings?: string[];
+}
+
+export interface YouTubeMediaGroup {
+  partId: string;
+  label: string;
+  syncedCount: number;
+  episodes: MediaPart['episodes'];
+}
+
+export interface YouTubeMediaLinkResponse {
+  playlistId?: string;
+  videoId?: string;
+  channel?: string;
+  syncedCount: number;
+  groups: YouTubeMediaGroup[];
+}
+
+export interface YouTubeCatalogPreviewMatch {
+  playlistId: string;
+  channelName: string;
+  channelTier: number;
+  rawTitle: string;
+  seasonHint?: number;
+  isMega?: boolean;
+  videoCount: number;
+  score: number;
+}
+
+export interface YouTubeCatalogPreviewResult {
+  primaryChannel?: string;
+  matchedSeasons: number;
+  matches: YouTubeCatalogPreviewMatch[];
+}
+
 export interface YouTubeDiscoverResult {
   mediaId: string;
   linkedParts: number;
   linkedEps: number;
   queuedCount: number;
   skipped?: string;
+  debugTrace?: string[];
 }
 
 export interface JellyfinTestResult {
@@ -310,6 +364,9 @@ export const apiClient = {
     jellyfinItemId?: string;
     youtubeVideoId?: string;
     altTitles?: string[];
+    synopsis?: string;
+    releaseYear?: number | null;
+    notes?: string;
     parts?: MediaPart[];
   }): Promise<MediaEntry> {
     return requestJson<MediaEntry>('/api/v1/media', {
@@ -345,6 +402,10 @@ export const apiClient = {
       jellyfinItemId: string;
       youtubeVideoId: string;
       altTitles: string[];
+      synopsis: string;
+      releaseYear: number | null;
+      clearReleaseYear: boolean;
+      notes: string;
     }>
   ): Promise<MediaEntry> {
     return requestJson<MediaEntry>(`/api/v1/media/${encodeURIComponent(id)}`, {
@@ -709,11 +770,41 @@ export const apiClient = {
     });
   },
 
-  linkYouTube(partId: string, url: string): Promise<YouTubeLinkResponse> {
+  linkYouTube(
+    partId: string,
+    url: string,
+    opts?: { pinToSeason?: boolean; lockSource?: boolean }
+  ): Promise<YouTubeLinkResponse> {
     return requestJson<YouTubeLinkResponse>(`/api/v1/parts/${encodeURIComponent(partId)}/youtube`, {
       method: 'POST',
-      body: JSON.stringify({ url }),
+      body: JSON.stringify({ url, ...opts }),
     });
+  },
+
+  previewYouTubeForMedia(
+    mediaId: string,
+    input: { url: string; partId?: string; pinToSeason?: boolean }
+  ): Promise<YouTubePreviewResponse> {
+    return requestJson<YouTubePreviewResponse>(
+      `/api/v1/media/${encodeURIComponent(mediaId)}/youtube/preview`,
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }
+    );
+  },
+
+  linkYouTubeForMedia(
+    mediaId: string,
+    input: { url: string; partId?: string; pinToSeason?: boolean; lockSource?: boolean }
+  ): Promise<YouTubeMediaLinkResponse> {
+    return requestJson<YouTubeMediaLinkResponse>(
+      `/api/v1/media/${encodeURIComponent(mediaId)}/youtube`,
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }
+    );
   },
 
   syncYouTube(partId: string): Promise<YouTubeLinkResponse> {
@@ -732,9 +823,21 @@ export const apiClient = {
     return requestJson<YouTubeCatalogStatus>('/api/v1/youtube/catalog/status');
   },
 
-  youtubeCatalogSync(): Promise<YouTubeCatalogStatus> {
-    return requestJson<YouTubeCatalogStatus>('/api/v1/youtube/catalog/sync', {
+  youtubeCatalogSync(full?: boolean): Promise<YouTubeCatalogStatus> {
+    const qs = full ? '?full=1' : '';
+    return requestJson<YouTubeCatalogStatus>(`/api/v1/youtube/catalog/sync${qs}`, {
       method: 'POST',
+    });
+  },
+
+  previewYouTubeCatalog(input: {
+    title: string;
+    altTitles?: string[];
+    partsCount?: number;
+  }): Promise<YouTubeCatalogPreviewResult> {
+    return requestJson<YouTubeCatalogPreviewResult>('/api/v1/youtube/catalog/preview', {
+      method: 'POST',
+      body: JSON.stringify(input),
     });
   },
 

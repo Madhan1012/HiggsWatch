@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, Image as ImageIcon, Loader2, Plus, Sparkles, X } from 'lucide-react';
-import { apiClient, type LookupCandidate, type LookupDetailPart } from '../services/api';
+import { apiClient, type LookupCandidate, type LookupDetailPart, type YouTubeCatalogPreviewResult } from '../services/api';
 import {
   getCategorySections,
   getEffectiveSectionId,
@@ -35,6 +35,10 @@ export interface EntryFormPayload {
   jellyfinItemId?: string;
   youtubeVideoId?: string;
   altTitles?: string[];
+  synopsis?: string;
+  releaseYear?: number | null;
+  notes?: string;
+  autoLinkYouTube?: boolean;
   clearAniListId?: boolean;
   clearTmdbId?: boolean;
   mangadexId?: string;
@@ -78,6 +82,9 @@ export function EntryModal({
   const [rating, setRating] = useState<RatingTier>('Unrated');
   const [labels, setLabels] = useState<string[]>([]);
   const [altTitles, setAltTitles] = useState<string[]>([]);
+  const [synopsis, setSynopsis] = useState('');
+  const [releaseYear, setReleaseYear] = useState<number | null>(null);
+  const [notes, setNotes] = useState('');
   const [labelDraft, setLabelDraft] = useState('');
   const [coverUrl, setCoverUrl] = useState('');
   const [bannerUrl, setBannerUrl] = useState('');
@@ -111,6 +118,8 @@ export function EntryModal({
   const [lookupError, setLookupError] = useState<string | null>(null);
   const [matchedCanonicalTitle, setMatchedCanonicalTitle] = useState<string | null>(null);
   const [metadataSummary, setMetadataSummary] = useState<string | null>(null);
+  const [ytPreview, setYtPreview] = useState<YouTubeCatalogPreviewResult | null>(null);
+  const [autoLinkYouTube, setAutoLinkYouTube] = useState(true);
 
   const [linksOpen, setLinksOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -170,6 +179,8 @@ export function EntryModal({
     setDetailLoadingId(null);
     setMatchedCanonicalTitle(null);
     setMetadataSummary(null);
+    setYtPreview(null);
+    setAutoLinkYouTube(true);
 
     if (mode === 'edit' && editingEntry) {
       // Keep the entry's underlying non-rewatch sectionId selected; isRewatch is edited via the flag pill.
@@ -184,6 +195,10 @@ export function EntryModal({
       setSectionId(effSec);
       setRating(editingEntry.rating);
       setLabels(editingEntry.labels);
+      setAltTitles(editingEntry.altTitles ?? []);
+      setSynopsis(editingEntry.synopsis ?? '');
+      setReleaseYear(editingEntry.releaseYear ?? null);
+      setNotes(editingEntry.notes ?? '');
       setCoverUrl(editingEntry.coverUrl ?? '');
       setBannerUrl(editingEntry.bannerUrl ?? '');
       setCoverSource(editingEntry.coverSource ?? '');
@@ -213,6 +228,10 @@ export function EntryModal({
       setCategory(cat);
       setSubcategory(subs[0] ?? '');
       setSectionId(defaultSec?.id ?? '');
+      setAltTitles([]);
+      setSynopsis('');
+      setReleaseYear(null);
+      setNotes('');
       setRating('Unrated');
       setLabels([]);
       setCoverUrl('');
@@ -233,15 +252,18 @@ export function EntryModal({
     }
 
     window.setTimeout(() => titleRef.current?.focus(), 30);
-  }, [open, mode, editingEntry?.id, defaultCategory]);
+  }, [open, mode, editingEntry?.id, editingEntry?.sectionId, defaultCategory]);
 
-  // Keep subcategory & section valid if user switches category in Add/Edit
+  // Keep subcategory & section valid ONLY when user switches category away from the entry's own category
   useEffect(() => {
     if (!open) return;
-    if (!catSubcategories.includes(subcategory)) {
+    if (mode === 'edit' && editingEntry && category === editingEntry.category) {
+      return;
+    }
+    if (subcategory && !catSubcategories.includes(subcategory)) {
       setSubcategory(catSubcategories[0] ?? '');
     }
-    if (!catSections.some((s) => s.id === sectionId)) {
+    if (sectionId && !catSections.some((s) => s.id === sectionId)) {
       const defaultSec =
         catSections.find((s) => s.quickSlot === 'to_watch') ??
         catSections.find((s) => !s.isRewatchColumn) ??
@@ -251,7 +273,7 @@ export function EntryModal({
     if (mode === 'add') {
       setPartLabel(category === 'anime' ? 'Season 1' : 'Main Story');
     }
-  }, [category, catSubcategories, catSections]);
+  }, [open, mode, editingEntry, category, catSubcategories, catSections, subcategory, sectionId]);
 
   useEffect(() => {
     if (!open) return;
@@ -420,6 +442,10 @@ export function EntryModal({
           }
         : {}),
       ...(altTitles.length > 0 ? { altTitles } : {}),
+      ...(synopsis.trim() ? { synopsis: synopsis.trim() } : {}),
+      ...(releaseYear && releaseYear > 0 ? { releaseYear } : {}),
+      ...(notes.trim() ? { notes: notes.trim() } : {}),
+      ...(mode === 'add' && category === 'anime' ? { autoLinkYouTube } : {}),
       clearAniListId,
       clearTmdbId,
       ...(clearMangaDexId ? { mangadexId: '' } : {}),
@@ -492,6 +518,26 @@ export function EntryModal({
 
       if (detail.altTitles && detail.altTitles.length > 0) {
         setAltTitles(detail.altTitles);
+      }
+      if (detail.synopsis && detail.synopsis.trim()) {
+        setSynopsis(detail.synopsis.trim());
+      }
+      if (detail.year && detail.year > 0) {
+        setReleaseYear(detail.year);
+      }
+      if (mode === 'add' && category === 'anime') {
+        void apiClient
+          .previewYouTubeCatalog({
+            title: canonicalTitle || title.trim(),
+            altTitles: detail.altTitles ?? [],
+            partsCount: detail.parts?.length ?? 1,
+          })
+          .then((prev) => {
+            setYtPreview(prev.matches && prev.matches.length > 0 ? prev : null);
+          })
+          .catch(() => {
+            setYtPreview(null);
+          });
       }
       if (detail.subcategory && catSubcategories.includes(detail.subcategory)) {
         setSubcategory(detail.subcategory);
@@ -764,6 +810,37 @@ export function EntryModal({
                     </span>
                   );
                 })}
+              </div>
+            )}
+
+            {mode === 'add' && category === 'anime' && ytPreview && ytPreview.matches.length > 0 && (
+              <div
+                data-testid="yt-catalog-preview-pill"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-full px-3.5 py-2 text-[12px] backdrop-blur-md"
+                style={{
+                  backgroundColor: 'var(--glass-fill, var(--surface-2))',
+                  color: 'var(--label)',
+                  boxShadow: 'inset 0 0 0 1px var(--hairline-strong)',
+                }}
+              >
+                <span className="min-w-0 truncate font-medium">
+                  {ytPreview.primaryChannel || 'YouTube'} ·{' '}
+                  {ytPreview.matchedSeasons > 1
+                    ? `${ytPreview.matchedSeasons} seasons detected`
+                    : `${ytPreview.matches[0]?.videoCount || 1}+ eps detected`}
+                  {autoLinkYouTube ? ' · Auto-link on save' : ' · Auto-link off'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setAutoLinkYouTube((v) => !v)}
+                  className="shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold cursor-pointer transition-opacity hover:opacity-80"
+                  style={{
+                    backgroundColor: autoLinkYouTube ? 'var(--label)' : 'var(--surface-3)',
+                    color: autoLinkYouTube ? 'var(--bg)' : 'var(--label-2)',
+                  }}
+                >
+                  {autoLinkYouTube ? 'Auto-link: On' : 'Auto-link: Off'}
+                </button>
               </div>
             )}
 

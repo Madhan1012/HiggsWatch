@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CategoryView } from './components/CategoryView';
 import { DetailView } from './components/DetailView';
 import { EntryModal, type EntryFormPayload } from './components/EntryModal';
+import { HomeCustomizeDrawer } from './components/HomeCustomizeDrawer';
 import { HomeView } from './components/HomeView';
 import { SectionManagerModal } from './components/SectionManagerModal';
 import { SettingsView } from './components/SettingsView';
@@ -9,12 +10,18 @@ import { Sidebar } from './components/Sidebar';
 import { SpotlightSearchModal } from './components/SpotlightSearchModal';
 import { TopBar } from './components/TopBar';
 import { useTheme } from './hooks/useTheme';
+import {
+  DEFAULT_HOME_LAYOUT,
+  parseHomeLayout,
+  type HomeLayoutConfig,
+} from './utils/homeLayout';
 import { apiClient } from './services/api';
 import {
   createEmptyState,
   createId,
   deleteEntryFromState,
   deleteSectionWithReassignment,
+  getActivePart,
   getCategorySections,
   moveEntryToSection,
   reorderCategorySections,
@@ -51,6 +58,8 @@ export default function App() {
   const [route, setRoute] = useState<AppRoute>({ view: 'home' });
 
   const [userPrefs, setUserPrefs] = useState<UserPreferences>(DEFAULT_USER_PREFS);
+  const [homeLayout, setHomeLayout] = useState<HomeLayoutConfig>(DEFAULT_HOME_LAYOUT);
+  const [homeCustomizeOpen, setHomeCustomizeOpen] = useState(false);
   const [lastExportedAt, setLastExportedAt] = useState<string | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -183,6 +192,7 @@ export default function App() {
           ),
         };
         setUserPrefs(nextUserPrefs);
+        setHomeLayout(parseHomeLayout(boot.preferences.homeLayoutJson));
         setCategoryFilterOpen(nextUserPrefs.defaultCategoryFilterRailOpen);
         setSidebarCollapsed(Boolean(boot.preferences.sidebarCollapsed));
         setLastExportedAt(boot.preferences.lastExportedAt || null);
@@ -233,6 +243,20 @@ export default function App() {
           `Preference sync failed: ${err instanceof Error ? err.message : 'error'}`
         );
       });
+    },
+    [showNotice]
+  );
+
+  const handleUpdateHomeLayout = useCallback(
+    (next: HomeLayoutConfig) => {
+      setHomeLayout(next);
+      void apiClient
+        .updatePreferences({ homeLayoutJson: JSON.stringify(next) })
+        .catch((err) => {
+          showNotice(
+            `Home layout sync failed: ${err instanceof Error ? err.message : 'error'}`
+          );
+        });
     },
     [showNotice]
   );
@@ -459,6 +483,9 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
             jellyfinItemId: created.jellyfinItemId,
             youtubeVideoId: created.youtubeVideoId,
             altTitles: payload.altTitles,
+            synopsis: payload.synopsis,
+            releaseYear: payload.releaseYear ?? null,
+            notes: payload.notes,
             parts: created.parts,
           })
           .then((saved) => {
@@ -467,11 +494,14 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
               entries: prev.entries.map((e) => (e.id === newId ? saved : e)),
             }));
             // Non-blocking Stage 2: run YouTube auto-discovery in the background for new Anime.
-            if (saved.category === 'anime') {
+            if (saved.category === 'anime' && payload.autoLinkYouTube !== false) {
               void apiClient
                 .discoverYouTube(saved.id)
                 .then((disc) => {
                   if (disc.linkedParts > 0) {
+                    showNotice(
+                      `Linked ${disc.linkedParts} YouTube season${disc.linkedParts > 1 ? 's' : ''} (${disc.linkedEps} eps)`
+                    );
                     return apiClient.getMedia(saved.id).then((refreshed) => {
                       setState((prev) => ({
                         ...prev,
@@ -575,6 +605,9 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
           jellyfinItemId: payload.jellyfinItemId ?? '',
           youtubeVideoId: payload.youtubeVideoId ?? '',
           ...(payload.altTitles && payload.altTitles.length > 0 ? { altTitles: payload.altTitles } : {}),
+          ...(payload.synopsis !== undefined ? { synopsis: payload.synopsis } : {}),
+          ...(payload.releaseYear !== undefined ? { releaseYear: payload.releaseYear } : {}),
+          ...(payload.notes !== undefined ? { notes: payload.notes } : {}),
         })
         .then(async (saved) => {
           // If user clicked Refresh Metadata in Edit mode, non-destructively sync season/episode/chapter totals.
@@ -1392,14 +1425,16 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
         {route.view !== 'detail' && (
           <TopBar
             title={topBarTitle}
-            overlayHero={hasHeroBanner}
+            overlayHero={hasHeroBanner && homeLayout.heroSource !== 'hidden'}
             resolvedTheme={resolved}
             scrollContainerRef={mainScrollRef}
             showFilterToggle={showFilterToggle}
             filterActive={categoryFilterOpen}
             showSectionManager={showSectionManagerBtn}
+            showHomeCustomize={route.view === 'home'}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
             onOpenSearch={() => setSpotlightOpen(true)}
+            onOpenHomeCustomize={() => setHomeCustomizeOpen(true)}
             onToggleFilter={() => setCategoryFilterOpen((v) => !v)}
             onOpenSectionManager={() => {
               if (route.view === 'category') {
@@ -1415,7 +1450,16 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
               state={state}
               resolvedTheme={resolved}
               defaultQuickSlot={userPrefs.defaultHomeQuickSlot}
+              homeLayout={homeLayout}
               onOpenEntry={openEntryDetail}
+              onQuickIncrement={(entryId) => {
+                const target = state.entries.find((e) => e.id === entryId);
+                const part = target ? getActivePart(target) : null;
+                if (target && part) {
+                  handleUpdatePartCounter(target.id, part.id, 'increment', 1);
+                  showNotice(`${target.title} +1`);
+                }
+              }}
               onNavigateCategory={(category) =>
                 navigate({ view: 'category', category })
               }
@@ -1434,6 +1478,14 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
                 handleCategoryViewModeChange(route.category, mode)
               }
               onOpenEntry={openEntryDetail}
+              onQuickIncrement={(entryId) => {
+                const target = state.entries.find((e) => e.id === entryId);
+                const part = target ? getActivePart(target) : null;
+                if (target && part) {
+                  handleUpdatePartCounter(target.id, part.id, 'increment', 1);
+                  showNotice(`${target.title} +1`);
+                }
+              }}
               onMoveEntryToSection={handleMoveEntryToSection}
               onReorderColumn={handleReorderColumn}
               onReorderSections={handleReorderSections}
@@ -1503,6 +1555,13 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
       </main>
 
       {/* In-Place macOS Spotlight Search Command Palette Overlay */}
+      <HomeCustomizeDrawer
+        open={homeCustomizeOpen}
+        layout={homeLayout}
+        onChange={handleUpdateHomeLayout}
+        onClose={() => setHomeCustomizeOpen(false)}
+      />
+
       <SpotlightSearchModal
         open={spotlightOpen}
         state={state}

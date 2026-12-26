@@ -157,9 +157,10 @@ type Scanner struct {
 	cancelFn     context.CancelFunc
 	stopCh       chan struct{}
 
-	ytMu          sync.Mutex
-	ytSyncRunning bool
-	ytSyncLastErr string
+	ytMu             sync.Mutex
+	ytSyncRunning    bool
+	ytSyncLastErr    string
+	ytHydrateRunning bool
 }
 
 // New constructs a Scanner backed by db, svc, and lookupClient.
@@ -1028,6 +1029,15 @@ func (s *Scanner) applyDetailToEntry(
 	if len(detail.AltTitles) > 0 {
 		alts := detail.AltTitles
 		patch.AltTitles = &alts
+	}
+	if syn := strings.TrimSpace(detail.Synopsis); syn != "" && syn != e.Synopsis {
+		patch.Synopsis = &syn
+		notes = append(notes, "synopsis")
+	}
+	if detail.Year > 0 && (e.ReleaseYear == nil || *e.ReleaseYear != detail.Year) {
+		yr := detail.Year
+		patch.ReleaseYear = &yr
+		notes = append(notes, fmt.Sprintf("year %d", yr))
 	}
 
 	flags := models.ComputeArtworkFlags(nextCover, nextBanner)

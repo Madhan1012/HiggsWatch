@@ -185,3 +185,60 @@ func TestScannerPinnedIDNonDestructiveSyncAndReviewQueue(t *testing.T) {
 		t.Errorf("smart active-only filter failed: got %d targets", len(targets))
 	}
 }
+
+func TestApplyDetailPersistsSynopsisAndYearWithoutOverwritingProtectedFields(t *testing.T) {
+	conn, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer conn.Close()
+	svc := service.New(conn)
+	sc := New(conn, svc, lookup.NewClient(lookup.Options{SkipValidation: true}), Options{})
+
+	tot := 12
+	entry, err := svc.CreateMedia(service.CreateMediaInput{
+		Title:       "Custom Title",
+		Category:    models.CategoryAnime,
+		Subcategory: "Default",
+		SectionID:   "anime-watching",
+		CoverURL:    "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/custom.jpg",
+		CoverSource: "manual",
+		Parts:       []models.MediaPart{{Label: "Season 1", Current: 5, Total: &tot, Order: 0}},
+	})
+	if err != nil {
+		t.Fatalf("create media: %v", err)
+	}
+
+	detail := lookup.Detail{
+		Provider: "anilist",
+		ID:       "12345",
+		Category: models.CategoryAnime,
+		Title:    "Official AniList Title",
+		Synopsis: "A clean plain-text synopsis from AniList.",
+		Year:     2024,
+		CoverURL: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/new.jpg",
+	}
+
+	updated, notes, err := sc.applyDetailToEntry(entry, detail, FieldConfig{Cover: true, Banner: true, Parts: true, Subcategory: true, Labels: true, Related: true}, false, false)
+	if err != nil {
+		t.Fatalf("applyDetailToEntry failed: %v", err)
+	}
+	if updated.Synopsis != detail.Synopsis {
+		t.Errorf("expected synopsis %q, got %q", detail.Synopsis, updated.Synopsis)
+	}
+	if updated.ReleaseYear == nil || *updated.ReleaseYear != 2024 {
+		t.Errorf("expected releaseYear 2024, got %v", updated.ReleaseYear)
+	}
+	if updated.Title != "Custom Title" {
+		t.Errorf("expected title preserved when fixDisplayTitle=false, got %q", updated.Title)
+	}
+	if updated.CoverURL != entry.CoverURL {
+		t.Errorf("expected manual cover preserved, got %q", updated.CoverURL)
+	}
+	if len(updated.Parts) != 1 || updated.Parts[0].Current != 5 {
+		t.Errorf("expected current_ep preserved at 5, got %+v", updated.Parts)
+	}
+	if len(notes) == 0 {
+		t.Errorf("expected change notes to include synopsis/year")
+	}
+}

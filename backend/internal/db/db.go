@@ -181,6 +181,9 @@ func DefaultSubcategories() map[models.MainCategory][]string {
 	}
 }
 
+// DefaultHomeLayoutJSON is the canonical default Homepage layout seeded in preferences.
+const DefaultHomeLayoutJSON = `{"heroSource":"pinned","autoHideSparseRails":true,"showCardProgress":true,"railItemCap":10,"rails":[{"id":"continue_watching","enabled":true},{"id":"continue_reading","enabled":true},{"id":"ready_to_watch","enabled":true},{"id":"marinate","enabled":true},{"id":"browse_anime","enabled":true},{"id":"browse_manga","enabled":true},{"id":"browse_movies","enabled":true},{"id":"up_next","enabled":false},{"id":"rewatch_reread","enabled":false},{"id":"top_rated","enabled":false},{"id":"recently_updated","enabled":false}]}`
+
 // DefaultPreferencesMap returns initial key/value preference rows.
 func DefaultPreferencesMap() map[string]string {
 	return map[string]string{
@@ -189,6 +192,7 @@ func DefaultPreferencesMap() map[string]string {
 		"defaultCategoryFilterRailOpen": "false",
 		"sidebarCollapsed":              "false",
 		"lastExportedAt":                "",
+		"home_layout_json":              DefaultHomeLayoutJSON,
 	}
 }
 

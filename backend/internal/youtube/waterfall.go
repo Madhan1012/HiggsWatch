@@ -3,27 +3,31 @@ package youtube
 import (
 	"context"
 	"errors"
+	"math"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
 	WaterfallAutoAttachThreshold = 0.90
 	WaterfallCandidateThreshold  = 0.75
+	verifyCacheTTL               = 21 * 24 * time.Hour
 )
 
 var reWaterfallSeasonNum = regexp.MustCompile(`(?i)\bseason\s*(\d{1,2})\b`)
 
 // WaterfallPart describes one Anime part's current YouTube linkage state.
 type WaterfallPart struct {
-	ID                string
-	Label             string
-	Order             int
-	Total             *int
-	YouTubePlaylistID string
-	YouTubeChannel    string
+	ID                  string
+	Label               string
+	Order               int
+	Total               *int
+	YouTubePlaylistID   string
+	YouTubeChannel      string
+	YouTubeSourceLocked bool
 }
 
 // ScoredCandidate is a local catalog entry pre-scored against an Anime's titles.
@@ -60,13 +64,74 @@ type WaterfallOutcome struct {
 	Queued      []WaterfallQueuedCandidate
 	// Tier1SkipReasons maps partID -> brief reason Muse Asia was skipped when Ani-One fallback won.
 	Tier1SkipReasons map[string]string
+	// DebugTrace records concise per-tier decision steps for ?debug=1 diagnostics.
+	DebugTrace []string
 }
 
-// WaterfallHooks injects pacing, Episode 1 verification, and playlist resolution.
+// WaterfallHooks injects pacing, Episode 1/2 verification, playlist resolution, and cache callbacks.
 type WaterfallHooks struct {
-	Pace            func(ctx context.Context)
-	VerifyEpisode1  func(ctx context.Context, videoID string, hasEnTag bool) (VerifyResult, error)
-	ResolvePlaylist func(ctx context.Context, playlistID string) (PlaylistResult, error)
+	Pace                   func(ctx context.Context)
+	VerifyEpisode1         func(ctx context.Context, videoID string, hasEnTag bool) (VerifyResult, error)
+	VerifyEpisode2Playable func(ctx context.Context, videoID string) (PlayabilityCheckResult, error)
+	ResolvePlaylist        func(ctx context.Context, playlistID string) (PlaylistResult, error)
+	OnVerifyOutcome        func(playlistID, ep1Status string)
+}
+
+func isCachedDeadStatus(status, verifiedAt string) bool {
+	switch status {
+	case "unplayable", "members_only", "dub_rejected":
+	default:
+		return false
+	}
+	if strings.TrimSpace(verifiedAt) == "" {
+		return false
+	}
+	ts, err := time.Parse(time.RFC3339Nano, verifiedAt)
+	if err != nil {
+		ts, err = time.Parse(time.RFC3339, verifiedAt)
+		if err != nil {
+			return false
+		}
+	}
+	return time.Since(ts) < verifyCacheTTL
+}
+
+func classifyCacheStatus(vr VerifyResult) string {
+	if vr.Verdict == VerdictVerified {
+		return "ok"
+	}
+	r := strings.ToLower(vr.Reason)
+	switch {
+	case strings.Contains(r, "member") || strings.Contains(r, "ultra") || strings.Contains(r, "login_required"):
+		return "members_only"
+	case strings.HasPrefix(r, "unplayable:"):
+		return "unplayable"
+	case r == "rejected_ep1_title" || r == "non_ja_audio_asr" || r == "unverified_audio_or_sub":
+		return "dub_rejected"
+	default:
+		return ""
+	}
+}
+
+// CheckCoverageFloor evaluates whether a playlist's mapped episode count meets
+// the minimum coverage floor for auto-attaching to a part.
+//   - 1-episode samplers (when part total is unknown or > 1) are dropped completely.
+//   - When partTotal >= 6, requires at least max(3, ceil(25% of partTotal)) episodes;
+//     otherwise returns (false, false) so callers queue it as sparse_coverage.
+func CheckCoverageFloor(mappedCount int, partTotal *int) (meetsFloor bool, dropSampler bool) {
+	if mappedCount <= 1 && (partTotal == nil || *partTotal > 1) {
+		return false, true
+	}
+	if partTotal != nil && *partTotal >= 6 {
+		floor := int(math.Ceil(float64(*partTotal) * 0.25))
+		if floor < 3 {
+			floor = 3
+		}
+		if mappedCount < floor {
+			return false, false
+		}
+	}
+	return true, false
 }
 
 func waterfallPartSeason(label string) int {
@@ -84,6 +149,30 @@ func isAniOneAsiaChannel(ch string) bool {
 
 func isMuseAsiaChannel(ch string) bool {
 	return strings.EqualFold(strings.TrimSpace(ch), "Muse Asia")
+}
+
+// IsBurnedInEnSubChannel reports whether a catalog playlist comes from Muse Asia,
+// which burns English subtitles into videos by default (no soft EN caption track).
+func IsBurnedInEnSubChannel(item CatalogPlaylist) bool {
+	return item.ChannelID == "UCGbshtvS9t-8CW11W7TooQg" || isMuseAsiaChannel(item.ChannelName)
+}
+
+func traceChannelTag(ch string) string {
+	switch strings.ToLower(strings.TrimSpace(ch)) {
+	case "muse asia":
+		return "muse"
+	case "ani-one asia":
+		return "anione"
+	case "muse india":
+		return "muse_in"
+	case "ani-one india":
+		return "anione_in"
+	default:
+		if strings.TrimSpace(ch) == "" {
+			return "yt"
+		}
+		return strings.ToLower(strings.TrimSpace(ch))
+	}
 }
 
 func classifyRejectReason(vr VerifyResult) string {
@@ -133,6 +222,10 @@ func RunWaterfall(
 	for _, p := range parts {
 		infos = append(infos, PartInfo{ID: p.ID, Label: p.Label, Order: p.Order, Total: p.Total})
 		partByID[p.ID] = p
+		if p.YouTubeSourceLocked && strings.TrimSpace(p.YouTubePlaylistID) != "" {
+			attached[p.ID] = true
+			continue
+		}
 		if strings.TrimSpace(p.YouTubePlaylistID) == "" {
 			unlinked[p.ID] = true
 		} else if isAniOneAsiaChannel(p.YouTubeChannel) {
@@ -279,18 +372,42 @@ func RunWaterfall(
 			if ctx.Err() != nil {
 				return out, ctx.Err()
 			}
+			// Honor 21-day negative verification cache to skip dead/members-only watch fetches.
+			if isCachedDeadStatus(ev.cand.Item.Ep1Status, ev.cand.Item.VerifiedAt) {
+				out.DebugTrace = append(out.DebugTrace, traceChannelTag(ev.cand.Item.ChannelName)+": skipped (cached_"+ev.cand.Item.Ep1Status+")")
+				if tier == 1 {
+					if ev.targetPartID != "" {
+						tier1RejectReason[ev.targetPartID] = ev.cand.Item.Ep1Status
+					} else {
+						for _, p := range parts {
+							if unlinked[p.ID] && tier1RejectReason[p.ID] == "" {
+								tier1RejectReason[p.ID] = ev.cand.Item.Ep1Status
+							}
+						}
+					}
+				}
+				continue
+			}
 			if fetchedWatchCount > 0 && hooks.Pace != nil {
 				hooks.Pace(ctx)
 			}
 			fetchedWatchCount++
-			vr, err := hooks.VerifyEpisode1(ctx, ev.cand.Item.FirstVideoID, ev.cand.Item.HasEnTag)
+			effectiveEnTag := ev.cand.Item.HasEnTag || IsBurnedInEnSubChannel(ev.cand.Item)
+			vr, err := hooks.VerifyEpisode1(ctx, ev.cand.Item.FirstVideoID, effectiveEnTag)
 			if err != nil {
 				if errors.Is(err, ErrRateLimited) {
 					return out, err
 				}
+				out.DebugTrace = append(out.DebugTrace, traceChannelTag(ev.cand.Item.ChannelName)+": error ("+ev.cand.Item.PlaylistID+")")
 				continue
 			}
+			if hooks.OnVerifyOutcome != nil {
+				if st := classifyCacheStatus(vr); st != "" {
+					hooks.OnVerifyOutcome(ev.cand.Item.PlaylistID, st)
+				}
+			}
 			if vr.Verdict == VerdictRejected {
+				out.DebugTrace = append(out.DebugTrace, traceChannelTag(ev.cand.Item.ChannelName)+": skipped ("+vr.Reason+")")
 				if tier == 1 {
 					reason := classifyRejectReason(vr)
 					if ev.targetPartID != "" {
@@ -305,6 +422,7 @@ func RunWaterfall(
 				}
 				continue
 			}
+			out.DebugTrace = append(out.DebugTrace, traceChannelTag(ev.cand.Item.ChannelName)+": "+string(vr.Verdict)+" ("+ev.cand.Item.PlaylistID+")")
 			ev.verdict = vr.Verdict
 			ev.verifyReason = vr.Reason
 			if tier == 1 && vr.Verdict == VerdictVerified && ev.targetPartID != "" {
@@ -371,6 +489,48 @@ func RunWaterfall(
 			if err != nil || len(plRes.Episodes) == 0 {
 				continue
 			}
+
+			// Episode 2 spot-check probe: catch free-Ep-1 / paywalled-Ep-2+ (ULTRA / members-only) playlists.
+			if len(plRes.Episodes) > 1 && hooks.VerifyEpisode2Playable != nil {
+				ep2ID := plRes.Episodes[1].VideoID
+				if validVideoID(ep2ID) {
+					if hooks.Pace != nil {
+						hooks.Pace(ctx)
+					}
+					pRes, perr := hooks.VerifyEpisode2Playable(ctx, ep2ID)
+					if perr != nil {
+						if errors.Is(perr, ErrRateLimited) {
+							return out, perr
+						}
+					} else if !pRes.Playable {
+						reasonTag := "ep2_unplayable"
+						cacheStatus := "unplayable"
+						if pRes.IsMembersOnly {
+							reasonTag = "ep2_members_only"
+							cacheStatus = "members_only"
+						}
+						if hooks.OnVerifyOutcome != nil {
+							hooks.OnVerifyOutcome(ev.cand.Item.PlaylistID, cacheStatus)
+						}
+						out.DebugTrace = append(out.DebugTrace, traceChannelTag(ev.cand.Item.ChannelName)+": skipped ("+reasonTag+")")
+						if tier == 1 {
+							if ev.targetPartID != "" {
+								tier1RejectReason[ev.targetPartID] = reasonTag
+								delete(tier1Verified, ev.targetPartID)
+							} else {
+								for _, p := range parts {
+									if unlinked[p.ID] {
+										tier1RejectReason[p.ID] = reasonTag
+										delete(tier1Verified, p.ID)
+									}
+								}
+							}
+						}
+						continue
+					}
+				}
+			}
+
 			channelName := strings.TrimSpace(plRes.Channel)
 			if channelName == "" {
 				channelName = ev.cand.Item.ChannelName
@@ -380,8 +540,19 @@ func RunWaterfall(
 				groups := DistributeEpisodes(plRes.Episodes, infos)
 				kept := make([]PlaylistGroup, 0, len(groups))
 				promotedAny := false
+				hadSparse := false
 				for _, g := range groups {
 					if !eligibleForTier(g.PartID, tier) || len(g.Episodes) == 0 {
+						continue
+					}
+					part := partByID[g.PartID]
+					okFloor, dropSampler := CheckCoverageFloor(len(g.Episodes), part.Total)
+					if dropSampler {
+						out.DebugTrace = append(out.DebugTrace, traceChannelTag(ev.cand.Item.ChannelName)+": skipped (1ep_sampler)")
+						continue
+					}
+					if !okFloor {
+						hadSparse = true
 						continue
 					}
 					kept = append(kept, g)
@@ -390,7 +561,10 @@ func RunWaterfall(
 					}
 				}
 				if len(kept) == 0 {
-					if len(groups) == 0 {
+					if hadSparse {
+						out.DebugTrace = append(out.DebugTrace, traceChannelTag(ev.cand.Item.ChannelName)+": queued (sparse_coverage)")
+						queueItem(ev, "sparse_coverage")
+					} else if len(groups) == 0 {
 						queueItem(ev, "ambiguous_season_mapping")
 					}
 					continue
@@ -433,6 +607,24 @@ func RunWaterfall(
 					continue
 				}
 				eps = filtered
+			}
+			okFloor, dropSampler := CheckCoverageFloor(len(eps), part.Total)
+			if dropSampler {
+				out.DebugTrace = append(out.DebugTrace, traceChannelTag(ev.cand.Item.ChannelName)+": skipped (1ep_sampler)")
+				if tier == 1 {
+					delete(tier1Verified, part.ID)
+					tier1RejectReason[part.ID] = "1ep_sampler"
+				}
+				continue
+			}
+			if !okFloor {
+				out.DebugTrace = append(out.DebugTrace, traceChannelTag(ev.cand.Item.ChannelName)+": queued (sparse_coverage)")
+				if tier == 1 {
+					delete(tier1Verified, part.ID)
+					tier1RejectReason[part.ID] = "sparse_coverage"
+				}
+				queueItem(ev, "sparse_coverage")
+				continue
 			}
 			wasPromoted := tier == 1 && promotable[part.ID]
 			out.Attachments = append(out.Attachments, WaterfallAttachment{

@@ -96,6 +96,30 @@ func TestNormalizePlaylistTitle(t *testing.T) {
 			clean:    "SELECTION PROJECT",
 			hasEnTag: true,
 		},
+		{
+			raw:      "Overlord III [English Sub]",
+			clean:    "Overlord",
+			season:   3,
+			hasEnTag: true,
+		},
+		{
+			raw:      "My Next Life as a Villainess X [English Sub]",
+			clean:    "My Next Life as a Villainess",
+			season:   2,
+			hasEnTag: true,
+		},
+		{
+			raw:      "Mushoku Tensei Cour 2 [English Sub]",
+			clean:    "Mushoku Tensei",
+			season:   2,
+			hasEnTag: true,
+		},
+		{
+			raw:      "Mob Psycho 100 II [English Sub]",
+			clean:    "Mob Psycho 100",
+			season:   2,
+			hasEnTag: true,
+		},
 	}
 
 	for _, tc := range cases {

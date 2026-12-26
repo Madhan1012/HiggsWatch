@@ -52,6 +52,7 @@ interface CategoryViewProps {
   viewMode?: ViewMode;
   onViewModeChange?: (mode: ViewMode) => void;
   onOpenEntry: (entryId: string) => void;
+  onQuickIncrement?: (entryId: string) => void;
   onMoveEntryToSection: (entryId: string, targetSectionId: string) => void;
   onReorderColumn: (
     category: MainCategory,
@@ -72,6 +73,7 @@ export function CategoryView({
   viewMode: controlledViewMode,
   onViewModeChange,
   onOpenEntry,
+  onQuickIncrement,
   onMoveEntryToSection,
   onReorderColumn,
   onReorderSections,
@@ -701,6 +703,7 @@ export function CategoryView({
                           sections={state.sections}
                           draggable
                           onOpen={onOpenEntry}
+                          onQuickIncrement={onQuickIncrement}
                           onDragStart={handleCardDragStart}
                           onDragEnd={handleCardDragEnd}
                         />
@@ -733,17 +736,14 @@ export function CategoryView({
           )}
         </div>
 
-        {/* Lightweight Borderless Right-Side Filter Rail (Collapsed by default, toggled via TopBar Filter icon) */}
+        {/* Frosted Right-Side Filter Rail (Collapsed by default, toggled via TopBar Filter icon) */}
         {filterRailOpen && (
           <aside
             aria-label="Category filters"
             data-testid="category-filter-rail"
-            className="animate-tv-fade w-full shrink-0 lg:w-[210px] lg:pl-5"
-            style={{
-              borderLeft: '1px solid var(--hairline)',
-            }}
+            className="animate-tv-fade w-full shrink-0 lg:w-[230px]"
           >
-            <div className="sticky top-20 space-y-5 pb-6">
+            <div className="tv-glass-panel sticky top-20 space-y-5 rounded-[20px] p-4 pb-5">
               {/* Quick Status & Collapsible Other Sections */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between">

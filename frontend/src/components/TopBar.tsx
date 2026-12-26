@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Columns3,
+  LayoutGrid,
   Menu,
   Search,
   SlidersHorizontal,
@@ -15,8 +16,10 @@ interface TopBarProps {
   showFilterToggle: boolean;
   filterActive: boolean;
   showSectionManager: boolean;
+  showHomeCustomize?: boolean;
   onOpenMobileMenu: () => void;
   onOpenSearch: () => void;
+  onOpenHomeCustomize?: () => void;
   onToggleFilter: () => void;
   onOpenSectionManager: () => void;
 }
@@ -35,8 +38,10 @@ export function TopBar({
   showFilterToggle,
   filterActive,
   showSectionManager,
+  showHomeCustomize = false,
   onOpenMobileMenu,
   onOpenSearch,
+  onOpenHomeCustomize,
   onToggleFilter,
   onOpenSectionManager,
 }: TopBarProps) {
@@ -124,6 +129,19 @@ export function TopBar({
               ⌘K
             </kbd>
           </button>
+
+          {showHomeCustomize && onOpenHomeCustomize && (
+            <button
+              type="button"
+              data-testid="topbar-customize-btn"
+              onClick={onOpenHomeCustomize}
+              aria-label="Customize Home"
+              title="Customize Home layout"
+              className={`${glassBtn} flex h-10 w-10 min-h-[40px] items-center justify-center rounded-full cursor-pointer shrink-0 sm:h-9 sm:w-9 sm:min-h-0`}
+            >
+              <LayoutGrid className="h-4 w-4" />
+            </button>
+          )}
 
           {showSectionManager && (
             <button
