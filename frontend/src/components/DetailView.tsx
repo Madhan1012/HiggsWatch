@@ -50,6 +50,7 @@ import {
   type PlaybackSource,
 } from '../utils/playback';
 import { YouTubeTheaterModal } from './YouTubeTheaterModal';
+import { JellyfinTheaterModal } from './JellyfinVideoPlayer';
 import { MonochromeSelect } from './MonochromeSelect';
 import { RatingPopover } from './RatingPopover';
 import { StatusBadge } from './StatusBadge';
@@ -158,11 +159,13 @@ export function DetailView({
   const [partUrlDraft, setPartUrlDraft] = useState('');
   const [partError, setPartError] = useState<string | null>(null);
 
-  // Unified playback (Phase 4): Jellyfin config + YouTube theater + return toast.
+  // Unified playback (Jellyfin HLS + YouTube theater + return toast).
   const [jellyfinConfig, setJellyfinConfig] = useState<JellyfinConfigLike | null>(null);
   const [theater, setTheater] = useState<{
-    videoId: string;
+    source: 'youtube' | 'jellyfin';
+    videoId?: string;
     playlistId?: string;
+    jellyfinItemId?: string;
     episodeNum: number | null;
     seasonNum: number | null;
   } | null>(null);
@@ -322,11 +325,29 @@ export function DetailView({
   const launchSource = (source: PlaybackSource, episodeNum?: number | null) => {
     const epNum = episodeNum ?? resolvedPlayback.targetEpisode;
     const seasonNum = resolvedPlayback.seasonNum;
+    const epResolved = resolvePlaybackForEpisode(entry, activePart, epNum, jellyfinConfig);
+    const ytSource = epResolved.sources.find((s) => s.kind === 'youtube');
+    const jfSource = epResolved.sources.find((s) => s.kind === 'jellyfin');
+
+    if (source.kind === 'jellyfin' && source.jellyfinItemId && jellyfinConfig?.enabled) {
+      setTheater({
+        source: 'jellyfin',
+        jellyfinItemId: source.jellyfinItemId,
+        videoId: ytSource?.videoId,
+        playlistId: ytSource?.playlistId,
+        episodeNum: epNum,
+        seasonNum,
+      });
+      return;
+    }
+
     if (source.kind === 'youtube' && source.videoId) {
       if (getYouTubeMode() === 'inline') {
         setTheater({
+          source: 'youtube',
           videoId: source.videoId,
           playlistId: source.playlistId,
+          jellyfinItemId: jfSource?.jellyfinItemId,
           episodeNum: epNum,
           seasonNum,
         });
@@ -342,7 +363,7 @@ export function DetailView({
       window.open(source.url, '_blank', 'noopener,noreferrer');
       return;
     }
-    if (entry.category === 'anime') {
+    if (entry.category === 'anime' || entry.category === 'movie') {
       recordExternalLaunch({
         mediaId: entry.id,
         partId: activePart?.id,
@@ -1171,18 +1192,21 @@ export function DetailView({
 
   const playbackSourceSummary = useMemo(() => {
     if (entry.category === 'anime' && activePart) {
+      const jfCount = jellyfinConfig?.enabled
+        ? activePart.episodes?.filter((e) => e.jellyfinEpisodeId).length ?? 0
+        : 0;
+      const parts: string[] = [];
+      if (jfCount > 0) parts.push(`Jellyfin · ${jfCount} eps`);
       if (activePart.youtubePlaylistId) {
-        return `${activePart.youtubeChannel || 'YouTube'} · ${ytEpisodesCount} eps`;
+        parts.push(`${activePart.youtubeChannel || 'YouTube'} · ${ytEpisodesCount} eps`);
       }
-      if (jellyfinConfig?.enabled && activePart.jellyfinSeasonId) {
-        return `Jellyfin · ${activePart.episodes?.filter((e) => e.jellyfinEpisodeId).length ?? 0} eps`;
-      }
-      return 'Not linked';
+      return parts.length > 0 ? parts.join(' / ') : 'Not linked';
     }
     if (entry.category === 'movie') {
-      if (entry.youtubeVideoId) return 'YouTube Video';
-      if (jellyfinConfig?.enabled && entry.jellyfinItemId) return 'Jellyfin';
-      return 'Not linked';
+      const parts: string[] = [];
+      if (jellyfinConfig?.enabled && entry.jellyfinItemId) parts.push('Jellyfin');
+      if (entry.youtubeVideoId) parts.push('YouTube');
+      return parts.length > 0 ? parts.join(' / ') : 'Not linked';
     }
     return entry.chapterCountSource ? `Synced (${entry.chapterCountSource})` : 'Manual';
   }, [entry.category, entry.youtubeVideoId, entry.jellyfinItemId, entry.chapterCountSource, activePart, ytEpisodesCount, jellyfinConfig?.enabled]);
@@ -2181,6 +2205,7 @@ export function DetailView({
               <AnimeEpisodeGrid
                 part={activePart}
                 seriesTitle={entry.title}
+                jellyfinEnabled={Boolean(jellyfinConfig?.enabled)}
                 onPlayEpisode={(epNum) => launchEpisode(epNum)}
                 onJumpToEpisode={(epNum) =>
                   onUpdatePartCounter(entry.id, activePart.id, 'set', epNum)
@@ -2606,28 +2631,104 @@ export function DetailView({
         </section>
       </div>
 
-      {/* YouTube Theater (inline playback, monochrome) */}
-      {theater && (
-        <YouTubeTheaterModal
-          open={Boolean(theater)}
-          title={entry.title}
-          mediaId={entry.id}
-          partId={activePart?.id}
-          seasonNum={theater.seasonNum}
-          episodeNum={theater.episodeNum}
-          episodeTitle={resolvedPlayback.episode?.title}
-          videoId={theater.videoId}
-          playlistId={theater.playlistId}
-          episodes={activePart?.episodes ?? []}
-          currentProgress={activePart?.current ?? 0}
-          onClose={() => setTheater(null)}
-          onMarkWatched={(episodeNum) => {
-            if (activePart && episodeNum !== null) {
-              onUpdatePartCounter(entry.id, activePart.id, 'set', episodeNum);
+      {/* Unified Media Theater (Jellyfin HLS + YouTube with frosted dual-source switcher) */}
+      {theater && (() => {
+        const hasBoth =
+          Boolean(jellyfinConfig?.enabled && theater.jellyfinItemId) &&
+          Boolean(theater.videoId);
+        const switcher = hasBoth ? (
+          <div
+            data-testid="theater-source-switcher"
+            className="inline-flex items-center rounded-full border border-white/15 bg-white/10 p-0.5 backdrop-blur-md"
+            role="group"
+            aria-label="Playback source"
+          >
+            <button
+              type="button"
+              aria-pressed={theater.source === 'jellyfin'}
+              onClick={() => setTheater((prev) => (prev ? { ...prev, source: 'jellyfin' } : prev))}
+              className={`h-7 rounded-full px-3 text-[11.5px] font-semibold cursor-pointer transition-colors ${
+                theater.source === 'jellyfin'
+                  ? 'bg-white text-black'
+                  : 'text-white/75 hover:text-white'
+              }`}
+            >
+              Jellyfin
+            </button>
+            <button
+              type="button"
+              aria-pressed={theater.source === 'youtube'}
+              onClick={() => setTheater((prev) => (prev ? { ...prev, source: 'youtube' } : prev))}
+              className={`h-7 rounded-full px-3 text-[11.5px] font-semibold cursor-pointer transition-colors ${
+                theater.source === 'youtube'
+                  ? 'bg-white text-black'
+                  : 'text-white/75 hover:text-white'
+              }`}
+            >
+              YouTube
+            </button>
+          </div>
+        ) : undefined;
+
+        const handleTheaterMarkWatched = (episodeNum: number | null) => {
+          if (entry.category === 'movie') {
+            const completedSec = sections.find((s) =>
+              s.name.toLowerCase().includes('completed')
+            );
+            if (completedSec) {
+              onMoveToSection(entry.id, completedSec.id);
             }
-          }}
-        />
-      )}
+            return;
+          }
+          if (activePart && episodeNum !== null) {
+            onUpdatePartCounter(entry.id, activePart.id, 'set', episodeNum);
+          }
+        };
+
+        if (theater.source === 'jellyfin' && theater.jellyfinItemId) {
+          return (
+            <JellyfinTheaterModal
+              open={true}
+              title={entry.title}
+              mediaId={entry.id}
+              partId={activePart?.id}
+              isMovie={entry.category === 'movie'}
+              seasonNum={theater.seasonNum}
+              episodeNum={theater.episodeNum}
+              episodeTitle={resolvedPlayback.episode?.title}
+              jellyfinItemId={theater.jellyfinItemId}
+              jellyfinConfig={jellyfinConfig}
+              episodes={activePart?.episodes ?? []}
+              currentProgress={activePart?.current ?? 0}
+              sourceSwitcherSlot={switcher}
+              onClose={() => setTheater(null)}
+              onMarkWatched={handleTheaterMarkWatched}
+            />
+          );
+        }
+
+        if (theater.videoId) {
+          return (
+            <YouTubeTheaterModal
+              open={true}
+              title={entry.title}
+              mediaId={entry.id}
+              partId={activePart?.id}
+              seasonNum={theater.seasonNum}
+              episodeNum={theater.episodeNum}
+              episodeTitle={resolvedPlayback.episode?.title}
+              videoId={theater.videoId}
+              playlistId={theater.playlistId}
+              episodes={activePart?.episodes ?? []}
+              currentProgress={activePart?.current ?? 0}
+              sourceSwitcherSlot={switcher}
+              onClose={() => setTheater(null)}
+              onMarkWatched={handleTheaterMarkWatched}
+            />
+          );
+        }
+        return null;
+      })()}
 
       {/* Auto-Find monochrome toast */}
       {ytDiscoverToast && (
