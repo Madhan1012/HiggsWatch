@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -164,8 +164,23 @@ export function DetailView({
   const [sourceMsg, setSourceMsg] = useState<string | null>(null);
   const [jfQuery, setJfQuery] = useState('');
   const [jfResults, setJfResults] = useState<JellyfinCandidate[] | null>(null);
+  const ytUrlInputRef = useRef<HTMLInputElement>(null);
   const [ytCandidates, setYtCandidates] = useState<YouTubeCandidate[]>([]);
-  const [ytDiscoverMsg, setYtDiscoverMsg] = useState<string | null>(null);
+  const [ytDiscoverState, setYtDiscoverState] = useState<{
+    kind: 'linked' | 'queued' | 'miss' | 'info' | 'error';
+    text: string;
+    key: number;
+  } | null>(null);
+  const [ytDiscoverToast, setYtDiscoverToast] = useState<{
+    text: string;
+    key: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!ytDiscoverToast) return;
+    const t = window.setTimeout(() => setYtDiscoverToast(null), 5000);
+    return () => window.clearTimeout(t);
+  }, [ytDiscoverToast]);
 
   // Related picker modal
   const [relatedModalOpen, setRelatedModalOpen] = useState(false);
@@ -189,7 +204,8 @@ export function DetailView({
     setAddingLabel(false);
     setRelatedModalOpen(false);
     setPartModalMode(null);
-    setYtDiscoverMsg(null);
+    setYtDiscoverState(null);
+    setYtDiscoverToast(null);
   }, [entry.id]);
 
   useEffect(() => {
@@ -548,48 +564,76 @@ export function DetailView({
     }
   };
 
+  const setDiscoverFeedback = (
+    kind: 'linked' | 'queued' | 'miss' | 'info' | 'error',
+    text: string
+  ) => {
+    const key = Date.now();
+    setYtDiscoverState({ kind, text, key });
+    setYtDiscoverToast({ text, key });
+  };
+
   const handleYouTubeAutoFind = async () => {
     setSourceBusy('yt-discover');
-    setYtDiscoverMsg(null);
+    setYtDiscoverState(null);
     try {
       const res = await apiClient.discoverYouTube(entry.id);
       if (res.linkedParts > 0) {
         const refreshed = await apiClient.getMedia(entry.id);
         applyUpdatedEntry(refreshed);
-        setYtDiscoverMsg(
-          `Auto-linked ${res.linkedParts} season${res.linkedParts === 1 ? '' : 's'} (${res.linkedEps} eps).`
+        setDiscoverFeedback(
+          'linked',
+          `Linked ${res.linkedParts} season${res.linkedParts === 1 ? '' : 's'} from Muse Asia / Ani-One Asia.`
         );
       } else if (res.queuedCount > 0) {
         const cands = await apiClient.youtubeCandidates(entry.id);
         setYtCandidates(cands.candidates ?? []);
-        setYtDiscoverMsg(
-          `Found ${res.queuedCount} candidate${res.queuedCount === 1 ? '' : 's'} to review below.`
+        setDiscoverFeedback(
+          'queued',
+          `Found ${res.queuedCount} match${res.queuedCount === 1 ? '' : 'es'} needing review — check banner above.`
         );
       } else if (res.skipped === 'already_linked') {
-        setYtDiscoverMsg('All seasons are already linked.');
+        setDiscoverFeedback('info', 'All seasons are already linked.');
       } else if (res.skipped === 'empty_catalog') {
-        setYtDiscoverMsg('Channel catalog is empty — refresh it in Settings → Playback Sources.');
+        setDiscoverFeedback(
+          'miss',
+          'Channel catalog is empty — refresh it in Settings → Playback Sources.'
+        );
       } else {
-        setYtDiscoverMsg('No verified JP audio + EN sub match found in catalog.');
+        setDiscoverFeedback(
+          'miss',
+          'No verified JP-audio / ENG-sub match in Muse Asia or Ani-One Asia catalog.'
+        );
       }
     } catch (err) {
-      setYtDiscoverMsg(err instanceof Error ? err.message : 'Auto-find failed.');
+      setDiscoverFeedback(
+        'error',
+        err instanceof Error ? err.message : 'Auto-find failed.'
+      );
     } finally {
       setSourceBusy(null);
     }
   };
 
+  const handleOpenManualLink = () => {
+    setSourcesOpen(true);
+    window.setTimeout(() => {
+      ytUrlInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      ytUrlInputRef.current?.focus();
+    }, 60);
+  };
+
   const handleApproveDetailCandidate = async (cand: YouTubeCandidate) => {
     setSourceBusy(`yt-cand-${cand.id}`);
-    setYtDiscoverMsg(null);
+    setYtDiscoverState(null);
     try {
       const res = await apiClient.approveYouTubeCandidate(cand.id);
       const refreshed = await apiClient.getMedia(entry.id);
       applyUpdatedEntry(refreshed);
       setYtCandidates((prev) => prev.filter((c) => c.id !== cand.id));
-      setYtDiscoverMsg(`Linked ${res.channel} · ${res.syncedCount} eps synced.`);
+      setDiscoverFeedback('linked', `Linked ${res.channel} · ${res.syncedCount} eps synced.`);
     } catch (err) {
-      setYtDiscoverMsg(err instanceof Error ? err.message : 'Link failed.');
+      setDiscoverFeedback('error', err instanceof Error ? err.message : 'Link failed.');
     } finally {
       setSourceBusy(null);
     }
@@ -601,7 +645,7 @@ export function DetailView({
       await apiClient.dismissYouTubeCandidate(cand.id);
       setYtCandidates((prev) => prev.filter((c) => c.id !== cand.id));
     } catch (err) {
-      setYtDiscoverMsg(err instanceof Error ? err.message : 'Dismiss failed.');
+      setDiscoverFeedback('error', err instanceof Error ? err.message : 'Dismiss failed.');
     } finally {
       setSourceBusy(null);
     }
@@ -734,6 +778,7 @@ export function DetailView({
             <div className="space-y-2">
               <div className="flex flex-wrap items-center gap-2">
                 <input
+                  ref={ytUrlInputRef}
                   type="url"
                   aria-label="YouTube playlist URL"
                   value={ytUrlDraft}
@@ -1350,12 +1395,13 @@ export function DetailView({
             data-testid="seasons-section"
             className="space-y-3"
           >
-            {/* Horizontal Season Selector Pills + inline + Add Season */}
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            {/* Separated Season Navigation (left) + Action Cluster (right) */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
               <div
                 role="tablist"
                 aria-label="Select season or part"
-                className="tv-shelf-scroll flex items-center gap-1.5 overflow-x-auto pb-0.5"
+                data-testid="season-nav-group"
+                className="flex flex-wrap items-center gap-1.5"
               >
                 {orderedParts.map((part) => {
                   const selected = activePart?.id === part.id;
@@ -1399,7 +1445,13 @@ export function DetailView({
                     </button>
                   );
                 })}
+              </div>
 
+              <div
+                data-testid="season-action-group"
+                className="flex flex-wrap items-center gap-1.5 sm:ml-auto sm:border-l sm:pl-3"
+                style={{ borderColor: 'var(--hairline)' }}
+              >
                 {entry.category === 'anime' && (
                   <>
                     <button
@@ -1407,7 +1459,7 @@ export function DetailView({
                       aria-pressed={sourcesOpen}
                       onClick={() => setSourcesOpen((v) => !v)}
                       data-testid="sources-toggle"
-                      className="tv-btn-glass inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-[12.5px] font-medium cursor-pointer whitespace-nowrap"
+                      className="tv-btn-glass inline-flex min-h-[38px] sm:min-h-0 shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-[12.5px] font-medium cursor-pointer whitespace-nowrap"
                     >
                       <Link2 className="h-3.5 w-3.5" />
                       <span>Sources</span>
@@ -1417,21 +1469,23 @@ export function DetailView({
                       disabled={sourceBusy !== null}
                       onClick={() => void handleYouTubeAutoFind()}
                       data-testid="yt-auto-find-btn"
-                      className="tv-btn-glass inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-[12.5px] font-medium cursor-pointer whitespace-nowrap disabled:opacity-60"
+                      className="tv-btn-glass inline-flex min-h-[38px] sm:min-h-0 shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-[12.5px] font-medium cursor-pointer whitespace-nowrap disabled:opacity-60"
                     >
                       {sourceBusy === 'yt-discover' ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
                       ) : (
                         <Sparkles className="h-3.5 w-3.5" />
                       )}
-                      <span>Auto-Find</span>
+                      <span>
+                        {sourceBusy === 'yt-discover' ? 'Scanning…' : 'Auto-Find'}
+                      </span>
                     </button>
                   </>
                 )}
                 <button
                   type="button"
                   onClick={openAddPartModal}
-                  className="tv-btn-glass inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-[12.5px] font-medium cursor-pointer whitespace-nowrap"
+                  className="tv-btn-glass inline-flex min-h-[38px] sm:min-h-0 shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-[12.5px] font-medium cursor-pointer whitespace-nowrap"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   <span>
@@ -1695,15 +1749,6 @@ export function DetailView({
               </div>
             )}
             {sourcesPanel}
-            {ytDiscoverMsg && (
-              <p
-                data-testid="yt-discover-toast"
-                className="px-1 text-[12.5px] font-medium"
-                style={{ color: 'var(--label-2)' }}
-              >
-                {ytDiscoverMsg}
-              </p>
-            )}
             {entry.category === 'anime' && ytCandidates.length > 0 && (
               <div
                 data-testid="detail-yt-candidates-banner"
@@ -1753,6 +1798,44 @@ export function DetailView({
                     </div>
                   </div>
                 ))}
+              </div>
+            )}
+            {ytDiscoverState && (
+              <div
+                key={ytDiscoverState.key}
+                data-testid="yt-discover-status"
+                role="status"
+                className="animate-tv-fade flex flex-wrap items-center justify-between gap-2.5 rounded-[14px] px-4 py-3"
+                style={{
+                  backgroundColor: 'var(--surface)',
+                  boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                }}
+              >
+                <p className="text-[12.5px] font-medium" style={{ color: 'var(--label)' }}>
+                  {ytDiscoverState.text}
+                </p>
+                {ytDiscoverState.kind === 'miss' && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <a
+                      href={findOnMuseUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-testid="yt-miss-search-link"
+                      className="tv-btn-glass inline-flex min-h-[36px] sm:min-h-0 h-8 items-center gap-1 rounded-full px-3 text-[12px] font-semibold whitespace-nowrap"
+                    >
+                      <span>Search on Muse / Ani-One</span>
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                    <button
+                      type="button"
+                      data-testid="yt-miss-manual-btn"
+                      onClick={handleOpenManualLink}
+                      className="tv-btn-primary inline-flex min-h-[36px] sm:min-h-0 h-8 items-center rounded-full px-3 text-[12px] font-semibold whitespace-nowrap cursor-pointer"
+                    >
+                      Link Manually
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </section>
@@ -1842,6 +1925,18 @@ export function DetailView({
             }
           }}
         />
+      )}
+
+      {/* Auto-Find monochrome toast */}
+      {ytDiscoverToast && (
+        <div
+          key={ytDiscoverToast.key}
+          data-testid="yt-discover-toast"
+          role="status"
+          className="animate-tv-fade fixed bottom-6 left-1/2 z-[75] max-w-[92vw] -translate-x-1/2 rounded-full border border-white/20 bg-[#1C1C1E] px-4 py-2.5 text-center text-[13px] font-semibold text-white shadow-2xl"
+        >
+          {ytDiscoverToast.text}
+        </div>
       )}
 
       {/* External-launch return prompt */}
