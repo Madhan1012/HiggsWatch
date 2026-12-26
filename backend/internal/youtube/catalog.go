@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"higgswatch/internal/lookup"
 )
 
 // ErrRateLimited is returned when YouTube responds with HTTP 429 or a /sorry/index redirect.
@@ -84,7 +86,7 @@ type NormalizedPlaylist struct {
 
 const (
 	defaultCatalogMaxPages = 15
-	defaultCatalogPace     = 1500 * time.Millisecond
+	defaultCatalogPace     = 3500 * time.Millisecond // >= 3.5s anti-ban pacing, strictly concurrency = 1
 )
 
 var (
@@ -581,6 +583,11 @@ func (c *Client) paceCatalog(ctx context.Context) error {
 }
 
 func (c *Client) fetchChecked(ctx context.Context, rawURL string) ([]byte, error) {
+	if c.catalogPace > 0 {
+		if err := lookup.SharedLimiter("youtube").Wait(ctx); err != nil {
+			return nil, err
+		}
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, err
@@ -590,17 +597,19 @@ func (c *Client) fetchChecked(ctx context.Context, rawURL string) ([]byte, error
 	req.Header.Set("Cookie", "CONSENT=YES+cb; SOCS=CAI")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		if strings.Contains(err.Error(), "/sorry/index") {
+		if strings.Contains(err.Error(), "/sorry/index") || strings.Contains(err.Error(), "consent.youtube.com") {
 			return nil, ErrRateLimited
 		}
 		return nil, err
 	}
 	defer resp.Body.Close()
-	if resp.Request != nil && resp.Request.URL != nil && strings.Contains(resp.Request.URL.Path, "/sorry/index") {
+	if resp.Request != nil && resp.Request.URL != nil &&
+		(strings.Contains(resp.Request.URL.Path, "/sorry/index") ||
+			strings.Contains(resp.Request.URL.Host, "consent.youtube.com")) {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 		return nil, ErrRateLimited
 	}
-	if resp.StatusCode == http.StatusTooManyRequests {
+	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusForbidden {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 		return nil, ErrRateLimited
 	}
@@ -612,6 +621,11 @@ func (c *Client) fetchChecked(ctx context.Context, rawURL string) ([]byte, error
 }
 
 func (c *Client) postBrowseContinuation(ctx context.Context, apiKey, clientVer, token string) ([]byte, error) {
+	if c.catalogPace > 0 {
+		if err := lookup.SharedLimiter("youtube").Wait(ctx); err != nil {
+			return nil, err
+		}
+	}
 	payload := struct {
 		Context struct {
 			Client struct {
@@ -643,13 +657,13 @@ func (c *Client) postBrowseContinuation(ctx context.Context, apiKey, clientVer, 
 	req.Header.Set("Cookie", "CONSENT=YES+cb; SOCS=CAI")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		if strings.Contains(err.Error(), "/sorry/index") {
+		if strings.Contains(err.Error(), "/sorry/index") || strings.Contains(err.Error(), "consent.youtube.com") {
 			return nil, ErrRateLimited
 		}
 		return nil, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusTooManyRequests {
+	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusForbidden {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 		return nil, ErrRateLimited
 	}

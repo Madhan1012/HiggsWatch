@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime/debug"
 	"sort"
 	"strconv"
 	"strings"
@@ -107,20 +108,21 @@ type ProviderAvailability struct {
 
 // StatusPayload is returned by GET /api/v1/scanner/status.
 type StatusPayload struct {
-	Running        bool                 `json:"running"`
-	Mode           string               `json:"mode,omitempty"`
-	StartedAt      string               `json:"startedAt,omitempty"`
-	FinishedAt     string               `json:"finishedAt,omitempty"`
-	NextRunAt      string               `json:"nextRunAt,omitempty"`
-	Processed      int                  `json:"processed"`
-	Total          int                  `json:"total"`
-	CurrentTitle   string               `json:"currentTitle,omitempty"`
-	ReviewCount    int                  `json:"reviewCount"`
-	ChangeLog      []string             `json:"changeLog"`
-	Config         Config               `json:"config"`
-	Providers      ProviderAvailability `json:"providers"`
-	LastSummary    Summary              `json:"lastSummary"`
-	FlaggedEntries []FlaggedEntry       `json:"flaggedEntries"`
+	Running           bool                 `json:"running"`
+	Mode              string               `json:"mode,omitempty"`
+	StartedAt         string               `json:"startedAt,omitempty"`
+	FinishedAt        string               `json:"finishedAt,omitempty"`
+	NextRunAt         string               `json:"nextRunAt,omitempty"`
+	Processed         int                  `json:"processed"`
+	Total             int                  `json:"total"`
+	CurrentTitle      string               `json:"currentTitle,omitempty"`
+	ReviewCount       int                  `json:"reviewCount"`
+	ChangeLog         []string             `json:"changeLog"`
+	Config            Config               `json:"config"`
+	Providers         ProviderAvailability `json:"providers"`
+	ProviderCooldowns map[string]string    `json:"providerCooldowns,omitempty"`
+	LastSummary       Summary              `json:"lastSummary"`
+	FlaggedEntries    []FlaggedEntry       `json:"flaggedEntries"`
 }
 
 // Options configures a Scanner instance.
@@ -143,7 +145,7 @@ type Scanner struct {
 	overrideForce bool
 	overridePrio  string
 
-	mu           sync.Mutex
+	mu           sync.RWMutex
 	running      bool
 	mode         string
 	startedAt    string
@@ -409,8 +411,8 @@ func (s *Scanner) Status() (StatusPayload, error) {
 	var reviewCount int
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM scanner_review_queue`).Scan(&reviewCount)
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	nextRun := ""
 	if !s.nextRunAt.IsZero() {
 		nextRun = s.nextRunAt.UTC().Format(time.RFC3339)
@@ -433,34 +435,107 @@ func (s *Scanner) Status() (StatusPayload, error) {
 			TMDBConfigured:   s.lookup.HasTMDBKey(),
 			FanartConfigured: s.lookup.HasFanartKey(),
 		},
-		LastSummary:    s.lastSummary,
-		FlaggedEntries: flagged,
+		ProviderCooldowns: s.activeProviderCooldowns(),
+		LastSummary:       s.lastSummary,
+		FlaggedEntries:    flagged,
 	}, nil
 }
 
+var trackedCooldownProviders = []string{"anilist", "mangadex", "tmdb", "fanart", "youtube"}
+
+func cooldownPrefKey(provider string) string {
+	return "provider_cooldown_" + strings.ToLower(strings.TrimSpace(provider))
+}
+
+// IsProviderInCooldown reports whether a provider's persisted circuit breaker is active.
+func (s *Scanner) IsProviderInCooldown(provider string) (bool, time.Time) {
+	raw := strings.TrimSpace(s.prefGet(cooldownPrefKey(provider), ""))
+	if raw == "" {
+		return false, time.Time{}
+	}
+	until, err := time.Parse(time.RFC3339, raw)
+	if err != nil {
+		return false, time.Time{}
+	}
+	if time.Now().UTC().Before(until) {
+		return true, until
+	}
+	return false, time.Time{}
+}
+
+// TripProviderCooldown persists a hard circuit-breaker cooldown in preferences
+// (>= 30m for metadata providers, >= 60m for YouTube, or Retry-After if larger).
+func (s *Scanner) TripProviderCooldown(provider string, retryAfterSec int) time.Time {
+	p := strings.ToLower(strings.TrimSpace(provider))
+	if p == "" || p == "upstream" {
+		p = "anilist"
+	}
+	minDur := lookup.ProviderMinCooldown(p)
+	dur := time.Duration(retryAfterSec) * time.Second
+	if dur < minDur {
+		dur = minDur
+	}
+	until := time.Now().UTC().Add(dur)
+	_ = s.prefSet(cooldownPrefKey(p), until.Format(time.RFC3339))
+	return until
+}
+
+func (s *Scanner) activeProviderCooldowns() map[string]string {
+	out := map[string]string{}
+	now := time.Now().UTC()
+	for _, p := range trackedCooldownProviders {
+		raw := strings.TrimSpace(s.prefGet(cooldownPrefKey(p), ""))
+		if raw == "" {
+			continue
+		}
+		if until, err := time.Parse(time.RFC3339, raw); err == nil && now.Before(until) {
+			out[p] = until.Format(time.RFC3339)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 func (s *Scanner) listFlaggedEntries() ([]FlaggedEntry, error) {
-	boot, err := s.svc.Bootstrap()
+	// Lightweight targeted query (avoids full Bootstrap() heap allocation on every 1.5s status poll).
+	rows, err := s.db.Query(`
+		SELECT id, title, category, cover_url, banner_url, cover_source, banner_source, artwork_flags
+		FROM media
+		WHERE cover_url = '' OR banner_url = '' OR (artwork_flags != '' AND artwork_flags != '[]')
+		ORDER BY title ASC
+	`)
 	if err != nil {
 		return nil, err
 	}
+	defer rows.Close()
+
 	out := []FlaggedEntry{}
-	for _, e := range boot.Entries {
-		flags := e.ArtworkFlags
+	for rows.Next() {
+		var id, title, cat, coverURL, bannerURL, coverSrc, bannerSrc, rawFlags string
+		if err := rows.Scan(&id, &title, &cat, &coverURL, &bannerURL, &coverSrc, &bannerSrc, &rawFlags); err != nil {
+			return nil, err
+		}
+		var flags []string
+		if rawFlags != "" && rawFlags != "[]" {
+			_ = json.Unmarshal([]byte(rawFlags), &flags)
+		}
 		if len(flags) == 0 {
-			flags = models.ComputeArtworkFlags(e.CoverURL, e.BannerURL)
+			flags = models.ComputeArtworkFlags(coverURL, bannerURL)
 		}
 		if len(flags) > 0 {
 			out = append(out, FlaggedEntry{
-				ID:           e.ID,
-				Title:        e.Title,
-				Category:     e.Category,
+				ID:           id,
+				Title:        title,
+				Category:     models.MainCategory(cat),
 				Flags:        flags,
-				CoverSource:  e.CoverSource,
-				BannerSource: e.BannerSource,
+				CoverSource:  coverSrc,
+				BannerSource: bannerSrc,
 			})
 		}
 	}
-	return out, nil
+	return out, rows.Err()
 }
 
 // Start launches an asynchronous scan using legacy mode string ("missing_only" | "all").
@@ -553,21 +628,52 @@ func (s *Scanner) paceForProvider(ctx context.Context, provider string) {
 	if s.disablePacing {
 		return
 	}
-	d := 450 * time.Millisecond
-	switch strings.ToLower(provider) {
-	case "anilist":
-		d = 2000 * time.Millisecond
-	case "mangadex":
-		d = 450 * time.Millisecond
-	case "tmdb", "fanart":
-		d = 300 * time.Millisecond
-	}
+	d := lookup.ProviderMinInterval(provider)
 	timer := time.NewTimer(d)
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
 	case <-timer.C:
 	}
+}
+
+const entryScanCooldown = 7 * 24 * time.Hour
+
+func isCompletedSection(sectionID string) bool {
+	switch sectionID {
+	case "anime-completed", "anime-bitter", "manga-completed", "movie-completed":
+		return true
+	default:
+		return false
+	}
+}
+
+func isEntryMetadataPopulated(e models.MediaEntry) bool {
+	if !hasPinnedID(e) {
+		return false
+	}
+	if strings.TrimSpace(e.Synopsis) == "" || e.ReleaseYear == nil || *e.ReleaseYear <= 0 {
+		return false
+	}
+	if e.Category == models.CategoryAnime && len(e.AltTitles) == 0 {
+		return false
+	}
+	return true
+}
+
+func scannedWithinCooldown(lastScannedAt string, window time.Duration) bool {
+	raw := strings.TrimSpace(lastScannedAt)
+	if raw == "" {
+		return false
+	}
+	ts, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		ts, err = time.Parse(time.RFC3339, raw)
+		if err != nil {
+			return false
+		}
+	}
+	return time.Since(ts) < window
 }
 
 func isActiveSectionForSmartScan(sectionID string, isRewatch bool) bool {
@@ -601,8 +707,18 @@ func (s *Scanner) selectTargets(entries []models.MediaEntry, req RunRequest) []m
 
 	targets := make([]models.MediaEntry, 0, len(entries))
 	for _, e := range entries {
-		if req.SmartActiveOnly {
+		// Strict skip-if-populated for completed/finished entries (unless user explicitly selected custom IDs).
+		if scope.Type != "custom" && isCompletedSection(e.SectionID) && isEntryMetadataPopulated(e) {
+			continue
+		}
+
+		if req.SmartActiveOnly || strings.EqualFold(req.Mode, "smart_routine") {
 			if !isActiveSectionForSmartScan(e.SectionID, e.IsRewatch) || !hasPinnedID(e) {
+				continue
+			}
+			// Skip entries already scanned within the last 7 days unless missing synopsis/year.
+			missingCore := strings.TrimSpace(e.Synopsis) == "" || e.ReleaseYear == nil || *e.ReleaseYear <= 0
+			if !missingCore && scannedWithinCooldown(e.LastScannedAt, entryScanCooldown) {
 				continue
 			}
 			targets = append(targets, e)
@@ -625,11 +741,14 @@ func (s *Scanner) selectTargets(entries []models.MediaEntry, req RunRequest) []m
 				continue
 			}
 		case "all":
-			// include all
+			// include all non-skipped entries
 		default: // missing_only
 			needsCover := strings.TrimSpace(e.CoverURL) == ""
 			needsBanner := strings.TrimSpace(e.BannerURL) == ""
-			needsMeta := len(e.Labels) == 0 || (e.Category != models.CategoryMovie && len(e.Parts) == 0)
+			needsMeta := len(e.Labels) == 0 ||
+				strings.TrimSpace(e.Synopsis) == "" ||
+				e.ReleaseYear == nil ||
+				(e.Category != models.CategoryMovie && len(e.Parts) == 0)
 			if !needsCover && !needsBanner && !needsMeta {
 				continue
 			}
@@ -683,9 +802,99 @@ func (s *Scanner) runScan(ctx context.Context, req RunRequest) {
 	s.total = len(targets)
 	s.mu.Unlock()
 
+	// Track providers tripped during this run so we immediately abort that provider (0 retries).
+	tripped := map[string]bool{}
+	for _, p := range trackedCooldownProviders {
+		if inCD, _ := s.IsProviderInCooldown(p); inCD {
+			tripped[p] = true
+		}
+	}
+
+	// Fast AniList GraphQL id_in batch pass (<= 50 IDs per request) when running
+	// lightweight metadata backfill (synopsis/release_year/altTitles/airing only).
+	batchHandled := map[string]bool{}
+	isLightweightBackfill := !fields.Cover && !fields.Banner && !fields.Parts && !fields.Subcategory && !fields.Labels && !fields.Related
+	if isLightweightBackfill && !tripped["anilist"] {
+		for _, cat := range []models.MainCategory{models.CategoryAnime, models.CategoryManga} {
+			if ctx.Err() != nil || tripped["anilist"] {
+				break
+			}
+			var batchEntries []models.MediaEntry
+			var batchIDs []int
+			for _, e := range targets {
+				if e.Category == cat && e.AniListID != nil && *e.AniListID > 0 {
+					batchEntries = append(batchEntries, e)
+					batchIDs = append(batchIDs, *e.AniListID)
+				}
+			}
+			if len(batchIDs) == 0 {
+				continue
+			}
+			mt := "ANIME"
+			if cat == models.CategoryManga {
+				mt = "MANGA"
+			}
+			s.mu.Lock()
+			s.currentTitle = fmt.Sprintf("Batching %d %s entries via AniList", len(batchIDs), string(cat))
+			s.mu.Unlock()
+
+			metaByID, berr := s.lookup.FetchAniListBatchByIDs(ctx, batchIDs, mt)
+			var rl *lookup.RateLimitError
+			if errors.As(berr, &rl) {
+				until := s.TripProviderCooldown("anilist", rl.RetryAfter)
+				tripped["anilist"] = true
+				s.addChangeLog(fmt.Sprintf("AniList rate-limited: paused until %s (0 retries)", until.Format("15:04 UTC")))
+			} else if berr != nil {
+				summary.Errors++
+			}
+			now := models.NowISO()
+			for _, e := range batchEntries {
+				batchHandled[e.ID] = true
+				meta, ok := metaByID[*e.AniListID]
+				if ok {
+					patch := service.UpdateMediaInput{LastScannedAt: &now}
+					changed := false
+					if meta.Synopsis != "" && meta.Synopsis != e.Synopsis {
+						syn := meta.Synopsis
+						patch.Synopsis = &syn
+						changed = true
+					}
+					if meta.Year > 0 && (e.ReleaseYear == nil || *e.ReleaseYear != meta.Year) {
+						yr := meta.Year
+						patch.ReleaseYear = &yr
+						changed = true
+					}
+					if len(meta.AltTitles) > 0 && len(e.AltTitles) == 0 {
+						alts := meta.AltTitles
+						patch.AltTitles = &alts
+						changed = true
+					}
+					if e.Category == models.CategoryAnime {
+						if meta.NextAiringEp != nil && meta.NextAiringAt != nil && *meta.NextAiringEp > 0 {
+							ep := *meta.NextAiringEp
+							at := *meta.NextAiringAt
+							patch.NextAiringEp = &ep
+							patch.NextAiringAt = &at
+						} else if e.NextAiringEp != nil {
+							patch.ClearNextAiring = true
+						}
+					}
+					if _, uerr := s.svc.UpdateMedia(e.ID, patch); uerr == nil && changed {
+						summary.Updated++
+					}
+				}
+				s.bumpProcessed()
+			}
+			debug.FreeOSMemory()
+		}
+	}
+
 	for _, e := range targets {
 		if ctx.Err() != nil {
 			return
+		}
+		if batchHandled[e.ID] {
+			continue
 		}
 		s.mu.Lock()
 		s.currentTitle = e.Title
@@ -697,26 +906,50 @@ func (s *Scanner) runScan(ctx context.Context, req RunRequest) {
 			PreferVol1: cfg.MangaDexPreferVol1,
 		}
 
-		// Pinned ID fast path: fetch directly by external ID!
+		// Determine primary provider for cooldown check.
+		primaryProv := "anilist"
+		if e.AniListID != nil && *e.AniListID > 0 {
+			primaryProv = "anilist"
+		} else if strings.TrimSpace(e.MangaDexID) != "" {
+			primaryProv = "mangadex"
+		} else if e.TMDBID != nil && *e.TMDBID > 0 {
+			primaryProv = "tmdb"
+		} else if len(prio) > 0 {
+			primaryProv = strings.ToLower(prio[0])
+		}
+		if tripped[primaryProv] {
+			s.bumpProcessed()
+			continue
+		}
+
+		// Pinned ID fast path: fetch directly by external ID (0 blind retries on 429/403).
 		var detail lookup.Detail
 		var fetchedDirect bool
+		var directErr error
 		if e.AniListID != nil && *e.AniListID > 0 {
-			d, err := s.lookup.GetDetailWithOptions(ctx, e.Category, "anilist", strconv.Itoa(*e.AniListID), opts)
-			if err == nil {
-				detail = d
-				fetchedDirect = true
-			}
+			detail, directErr = s.lookup.GetDetailWithOptions(ctx, e.Category, "anilist", strconv.Itoa(*e.AniListID), opts)
+			fetchedDirect = directErr == nil
 		} else if strings.TrimSpace(e.MangaDexID) != "" {
-			d, err := s.lookup.GetDetailWithOptions(ctx, e.Category, "mangadex", e.MangaDexID, opts)
-			if err == nil {
-				detail = d
-				fetchedDirect = true
-			}
+			detail, directErr = s.lookup.GetDetailWithOptions(ctx, e.Category, "mangadex", e.MangaDexID, opts)
+			fetchedDirect = directErr == nil
 		} else if e.TMDBID != nil && *e.TMDBID > 0 {
-			d, err := s.lookup.GetDetailWithOptions(ctx, e.Category, "tmdb", strconv.Itoa(*e.TMDBID), opts)
-			if err == nil {
-				detail = d
-				fetchedDirect = true
+			detail, directErr = s.lookup.GetDetailWithOptions(ctx, e.Category, "tmdb", strconv.Itoa(*e.TMDBID), opts)
+			fetchedDirect = directErr == nil
+		}
+
+		if directErr != nil {
+			var rl *lookup.RateLimitError
+			if errors.As(directErr, &rl) {
+				prov := rl.Provider
+				if prov == "" || prov == "upstream" {
+					prov = primaryProv
+				}
+				until := s.TripProviderCooldown(prov, rl.RetryAfter)
+				tripped[prov] = true
+				s.addChangeLog(fmt.Sprintf("%s rate-limited/blocked: paused until %s (0 retries)", prov, until.Format("15:04 UTC")))
+				summary.Errors++
+				s.bumpProcessed()
+				continue
 			}
 		}
 
@@ -724,18 +957,16 @@ func (s *Scanner) runScan(ctx context.Context, req RunRequest) {
 			results, err := s.lookup.SearchWithOptions(ctx, e.Category, e.Title, opts)
 			var rl *lookup.RateLimitError
 			if errors.As(err, &rl) {
-				wait := time.Duration(rl.RetryAfter) * time.Second
-				if wait > 90*time.Second {
-					wait = 90 * time.Second
+				prov := rl.Provider
+				if prov == "" || prov == "upstream" {
+					prov = primaryProv
 				}
-				timer := time.NewTimer(wait)
-				select {
-				case <-ctx.Done():
-					timer.Stop()
-					return
-				case <-timer.C:
-				}
-				results, err = s.lookup.SearchWithOptions(ctx, e.Category, e.Title, opts)
+				until := s.TripProviderCooldown(prov, rl.RetryAfter)
+				tripped[prov] = true
+				s.addChangeLog(fmt.Sprintf("%s rate-limited/blocked: paused until %s (0 retries)", prov, until.Format("15:04 UTC")))
+				summary.Errors++
+				s.bumpProcessed()
+				continue
 			}
 
 			if err != nil {
@@ -790,6 +1021,16 @@ func (s *Scanner) runScan(ctx context.Context, req RunRequest) {
 			s.paceForProvider(ctx, best.Provider)
 			d, err := s.lookup.GetDetailWithOptions(ctx, e.Category, best.Provider, best.ID, opts)
 			if err != nil {
+				var rl *lookup.RateLimitError
+				if errors.As(err, &rl) {
+					prov := rl.Provider
+					if prov == "" || prov == "upstream" {
+						prov = strings.ToLower(best.Provider)
+					}
+					until := s.TripProviderCooldown(prov, rl.RetryAfter)
+					tripped[prov] = true
+					s.addChangeLog(fmt.Sprintf("%s rate-limited/blocked: paused until %s (0 retries)", prov, until.Format("15:04 UTC")))
+				}
 				summary.Errors++
 				s.bumpProcessed()
 				continue
@@ -818,8 +1059,12 @@ func (s *Scanner) runScan(ctx context.Context, req RunRequest) {
 			summary.MissingOfficialBanner++
 		}
 		s.bumpProcessed()
+		if summary.Updated > 0 && summary.Updated%5 == 0 {
+			debug.FreeOSMemory()
+		}
 		s.paceForProvider(ctx, detail.Provider)
 	}
+	debug.FreeOSMemory()
 
 	// Stage 2: run local YouTube catalog discovery on unlinked active Anime,
 	// then politely re-sync already-linked YouTube playlists for airing shows.

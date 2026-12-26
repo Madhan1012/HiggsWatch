@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"runtime/debug"
 	"sort"
 	"strconv"
 	"strings"
@@ -31,13 +32,17 @@ const (
 	maxChainHops       = 10
 )
 
-// RateLimitError signals an upstream HTTP 429 response.
+// RateLimitError signals an upstream HTTP 429/403 rate limit or block response.
 type RateLimitError struct {
 	Provider   string
 	RetryAfter int // seconds
+	StatusCode int
 }
 
 func (e *RateLimitError) Error() string {
+	if e.StatusCode == http.StatusForbidden {
+		return fmt.Sprintf("%s blocked/forbidden HTTP 403 (cooldown %ds)", e.Provider, e.RetryAfter)
+	}
 	return fmt.Sprintf("%s rate limited (retry after %ds)", e.Provider, e.RetryAfter)
 }
 
@@ -128,30 +133,33 @@ type QueryOptions struct {
 
 // Client queries only approved official artwork providers with a shared low-RAM http.Client.
 type Client struct {
-	http            *http.Client
-	validator       *artwork.Validator
-	aniListURL      string
-	mangaDexURL     string
-	mangaUpdatesURL string
-	tmdbURL         string
-	tmdbToken       string
-	fanartURL       string
-	fanartKey       string
+	http             *http.Client
+	validator        *artwork.Validator
+	aniListURL       string
+	mangaDexURL      string
+	mangaUpdatesURL  string
+	tmdbURL          string
+	tmdbToken        string
+	fanartURL        string
+	fanartKey        string
+	disableRateLimit bool
 }
 
 // Options allows overriding provider URLs (used in tests) and setting optional API keys.
 type Options struct {
-	AniListURL      string
-	MangaDexURL     string
-	MangaUpdatesURL string
-	TMDBURL         string
-	TMDBToken       string
-	FanartURL       string
-	FanartKey       string
-	HTTPClient      *http.Client
-	Validator       *artwork.Validator
-	AllowTestHosts  map[string]bool
-	SkipValidation  bool
+	AniListURL       string
+	MangaDexURL      string
+	MangaUpdatesURL  string
+	TMDBURL          string
+	TMDBToken        string
+	FanartURL        string
+	FanartKey        string
+	HTTPClient       *http.Client
+	Validator        *artwork.Validator
+	AllowTestHosts   map[string]bool
+	SkipValidation   bool
+	DisableRateLimit bool
+	ForceRateLimit   bool
 }
 
 // NewClient constructs a lookup Client reusing a single http.Client.
@@ -190,16 +198,44 @@ func NewClient(opts Options) *Client {
 	if faURL == "" {
 		faURL = defaultFanartURL
 	}
+	isLocalTest := strings.HasPrefix(aniURL, "http://127.0.0.1") ||
+		strings.HasPrefix(mdURL, "http://127.0.0.1") ||
+		strings.HasPrefix(tmdbURL, "http://127.0.0.1")
+	disableRL := opts.DisableRateLimit || (isLocalTest && !opts.ForceRateLimit)
 	return &Client{
-		http:            hc,
-		validator:       v,
-		aniListURL:      aniURL,
-		mangaDexURL:     mdURL,
-		mangaUpdatesURL: muURL,
-		tmdbURL:         tmdbURL,
-		tmdbToken:       strings.TrimSpace(opts.TMDBToken),
-		fanartURL:       faURL,
-		fanartKey:       strings.TrimSpace(opts.FanartKey),
+		http:             hc,
+		validator:        v,
+		aniListURL:       aniURL,
+		mangaDexURL:      mdURL,
+		mangaUpdatesURL:  muURL,
+		tmdbURL:          tmdbURL,
+		tmdbToken:        strings.TrimSpace(opts.TMDBToken),
+		fanartURL:        faURL,
+		fanartKey:        strings.TrimSpace(opts.FanartKey),
+		disableRateLimit: disableRL,
+	}
+}
+
+func (c *Client) waitProvider(ctx context.Context, provider string) error {
+	if c.disableRateLimit {
+		return nil
+	}
+	return SharedLimiter(provider).Wait(ctx)
+}
+
+func inferProviderFromURL(rawURL string) string {
+	u := strings.ToLower(rawURL)
+	switch {
+	case strings.Contains(u, "mangadex"):
+		return "mangadex"
+	case strings.Contains(u, "mangaupdates"):
+		return "mangaupdates"
+	case strings.Contains(u, "themoviedb"):
+		return "tmdb"
+	case strings.Contains(u, "fanart"):
+		return "fanart"
+	default:
+		return "upstream"
 	}
 }
 
@@ -558,6 +594,9 @@ type aniListMedia struct {
 }
 
 func (c *Client) postAniList(ctx context.Context, query string, variables map[string]any, dst any) error {
+	if err := c.waitProvider(ctx, "anilist"); err != nil {
+		return err
+	}
 	body, err := json.Marshal(map[string]any{
 		"query":     query,
 		"variables": variables,
@@ -579,10 +618,12 @@ func (c *Client) postAniList(ctx context.Context, query string, variables map[st
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode == http.StatusTooManyRequests {
+	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusForbidden {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 		return &RateLimitError{
 			Provider:   "anilist",
 			RetryAfter: parseRetryAfter(resp.Header.Get("Retry-After")),
+			StatusCode: resp.StatusCode,
 		}
 	}
 	data, err := readBodyLimited(resp)
@@ -596,6 +637,113 @@ func (c *Client) postAniList(ctx context.Context, query string, variables map[st
 		return fmt.Errorf("decode anilist response: %w", err)
 	}
 	return nil
+}
+
+// BatchMediaMeta holds lightweight metadata returned by AniList Page.media(id_in: [...]).
+type BatchMediaMeta struct {
+	ID           int
+	Title        string
+	AltTitles    []string
+	Synopsis     string
+	Year         int
+	Status       string
+	NextAiringEp *int
+	NextAiringAt *int64
+}
+
+const aniListBatchByIDsQuery = `
+query ($ids: [Int], $type: MediaType, $perPage: Int) {
+  Page(perPage: $perPage) {
+    media(id_in: $ids, type: $type) {
+      id
+      title { english romaji native }
+      synonyms
+      description(asHtml: false)
+      seasonYear
+      startDate { year }
+      status
+      nextAiringEpisode { episode airingAt }
+    }
+  }
+}`
+
+// FetchAniListBatchByIDs fetches synopsis, release_year, altTitles, status, and
+// nextAiringEpisode for up to N pinned AniList IDs in <= ceil(N/50) GraphQL calls.
+func (c *Client) FetchAniListBatchByIDs(ctx context.Context, ids []int, mediaType string) (map[int]BatchMediaMeta, error) {
+	out := make(map[int]BatchMediaMeta, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	// Deduplicate positive IDs while preserving order.
+	seen := make(map[int]bool, len(ids))
+	clean := make([]int, 0, len(ids))
+	for _, id := range ids {
+		if id > 0 && !seen[id] {
+			seen[id] = true
+			clean = append(clean, id)
+		}
+	}
+	if len(clean) == 0 {
+		return out, nil
+	}
+	mt := strings.ToUpper(strings.TrimSpace(mediaType))
+	if mt != "MANGA" {
+		mt = "ANIME"
+	}
+
+	const batchSize = 50
+	for start := 0; start < len(clean); start += batchSize {
+		end := start + batchSize
+		if end > len(clean) {
+			end = len(clean)
+		}
+		chunk := clean[start:end]
+		var raw struct {
+			Data struct {
+				Page struct {
+					Media []aniListMedia `json:"media"`
+				} `json:"Page"`
+			} `json:"data"`
+		}
+		if err := c.postAniList(ctx, aniListBatchByIDsQuery, map[string]any{
+			"ids":     chunk,
+			"type":    mt,
+			"perPage": batchSize,
+		}, &raw); err != nil {
+			return out, err
+		}
+		for _, m := range raw.Data.Page.Media {
+			if m.ID <= 0 {
+				continue
+			}
+			year := 0
+			if m.SeasonYear != nil && *m.SeasonYear > 0 {
+				year = *m.SeasonYear
+			} else if m.StartDate.Year != nil && *m.StartDate.Year > 0 {
+				year = *m.StartDate.Year
+			}
+			var nextEp *int
+			var nextAt *int64
+			if m.NextAiringEpisode != nil && m.NextAiringEpisode.Episode > 0 && m.NextAiringEpisode.AiringAt > 0 {
+				ep := m.NextAiringEpisode.Episode
+				at := m.NextAiringEpisode.AiringAt
+				nextEp = &ep
+				nextAt = &at
+			}
+			out[m.ID] = BatchMediaMeta{
+				ID:           m.ID,
+				Title:        pickTitle(m.Title.English, m.Title.Romaji),
+				AltTitles:    appendUniqueStrings(collectAltTitles(m.Title.English, m.Title.Romaji, m.Title.Native), m.Synonyms),
+				Synopsis:     CleanSynopsis(m.Description),
+				Year:         year,
+				Status:       m.Status,
+				NextAiringEp: nextEp,
+				NextAiringAt: nextAt,
+			}
+		}
+		debug.FreeOSMemory()
+	}
+	return out, nil
 }
 
 const aniListSearchQuery = `
@@ -1086,6 +1234,10 @@ func PickMangaDexCoverFilename(covers []mangaDexCoverItem, preferVol1 bool) stri
 }
 
 func (c *Client) getJSON(ctx context.Context, rawURL, bearer string, dst any) error {
+	provider := inferProviderFromURL(rawURL)
+	if err := c.waitProvider(ctx, provider); err != nil {
+		return err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return err
@@ -1100,8 +1252,13 @@ func (c *Client) getJSON(ctx context.Context, rawURL, bearer string, dst any) er
 		return err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusTooManyRequests {
-		return &RateLimitError{Provider: "upstream", RetryAfter: parseRetryAfter(resp.Header.Get("Retry-After"))}
+	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusForbidden {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		return &RateLimitError{
+			Provider:   provider,
+			RetryAfter: parseRetryAfter(resp.Header.Get("Retry-After")),
+			StatusCode: resp.StatusCode,
+		}
 	}
 	if resp.StatusCode == http.StatusNotFound {
 		return &NotFoundError{Msg: "not found"}

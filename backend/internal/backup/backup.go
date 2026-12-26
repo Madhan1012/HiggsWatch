@@ -48,7 +48,7 @@ type Manager struct {
 	db        *sql.DB
 	backupDir string
 
-	mu           sync.Mutex
+	mu           sync.RWMutex
 	running      bool
 	nextBackupAt time.Time
 	stopCh       chan struct{}
@@ -305,12 +305,12 @@ func (m *Manager) Status() (StatusPayload, error) {
 		})
 	}
 
-	m.mu.Lock()
+	m.mu.RLock()
 	nextStr := ""
 	if !m.nextBackupAt.IsZero() {
 		nextStr = m.nextBackupAt.UTC().Format(time.RFC3339)
 	}
-	m.mu.Unlock()
+	m.mu.RUnlock()
 
 	return StatusPayload{
 		Config:       cfg,
