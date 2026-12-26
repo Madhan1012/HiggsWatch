@@ -602,7 +602,16 @@ func writeLookupError(w http.ResponseWriter, err error) {
 func (h *Handler) handleLookup(w http.ResponseWriter, r *http.Request) {
 	cat := models.MainCategory(strings.ToLower(strings.TrimSpace(r.URL.Query().Get("category"))))
 	q := r.URL.Query().Get("q")
-	results, err := h.lookup.Search(r.Context(), cat, q)
+	fuzzy := r.URL.Query().Get("fuzzy") == "1" || strings.EqualFold(r.URL.Query().Get("fuzzy"), "true")
+	var (
+		results []lookup.Candidate
+		err     error
+	)
+	if fuzzy {
+		results, err = h.lookup.SearchFuzzy(r.Context(), cat, q)
+	} else {
+		results, err = h.lookup.Search(r.Context(), cat, q)
+	}
 	if err != nil {
 		writeLookupError(w, err)
 		return
