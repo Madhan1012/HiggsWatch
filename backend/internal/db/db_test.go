@@ -46,8 +46,8 @@ func TestOpenFreshDBAndSeeding(t *testing.T) {
 	if err := conn.QueryRow("PRAGMA user_version;").Scan(&userVer); err != nil {
 		t.Fatalf("user_version query: %v", err)
 	}
-	if userVer != 7 {
-		t.Errorf("expected user_version=7, got %d", userVer)
+	if userVer != 8 {
+		t.Errorf("expected user_version=8, got %d", userVer)
 	}
 
 	// Verify default sections (7 anime + 7 manga + 4 movie = 18).
@@ -112,6 +112,22 @@ func TestOpenFreshDBAndSeeding(t *testing.T) {
 		if _, err := conn.Exec(q); err != nil {
 			t.Errorf("migration 007 column check failed for %q: %v", q, err)
 		}
+	}
+
+	// Verify migration 008 music preferences and Jellyfin indexes.
+	var musicEnabled string
+	if err := conn.QueryRow("SELECT value FROM preferences WHERE key = 'music_enabled'").Scan(&musicEnabled); err != nil {
+		t.Fatalf("read music_enabled pref: %v", err)
+	}
+	if musicEnabled != "false" {
+		t.Errorf("expected music_enabled='false', got %q", musicEnabled)
+	}
+	var bitrate string
+	if err := conn.QueryRow("SELECT value FROM preferences WHERE key = 'music_default_bitrate'").Scan(&bitrate); err != nil {
+		t.Fatalf("read music_default_bitrate pref: %v", err)
+	}
+	if bitrate != "192000" {
+		t.Errorf("expected music_default_bitrate='192000', got %q", bitrate)
 	}
 
 	// Re-open to verify migrations & seeding are idempotent.

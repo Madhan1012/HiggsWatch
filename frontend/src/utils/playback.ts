@@ -121,11 +121,18 @@ export function targetEpisodeFor(entry: MediaEntry, part: MediaPart | null): num
   if (entry.category === 'movie') return null;
   if (!part) return 1;
   const current = Math.floor(part.current || 0);
-  let target = current + 1;
-  if (part.total && part.total > 0 && current >= part.total) {
-    target = part.total;
+  const maxEp =
+    part.total && part.total > 0
+      ? part.total
+      : part.episodes && part.episodes.length > 0
+      ? Math.max(...part.episodes.map((e) => e.episodeNum))
+      : 0;
+  // On 100%-completed parts, never overshoot past total_eps (e.g. S1 E25 on 24/24);
+  // fall back to E01 for rewatch.
+  if (maxEp > 0 && current >= maxEp) {
+    return 1;
   }
-  return Math.max(1, target);
+  return Math.max(1, current + 1);
 }
 
 export function resolvePlaybackForEpisode(

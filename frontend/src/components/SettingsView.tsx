@@ -100,6 +100,7 @@ interface SettingsViewProps {
   onResetSeed: () => void;
   onOpenEntry?: (entryId: string) => void;
   onEntryUpdated?: (entry: HiggsWatchState['entries'][number]) => void;
+  onRefreshLibrary?: () => void;
 }
 
 const SETTINGS_TABS: ReadonlyArray<{
@@ -287,6 +288,7 @@ export function SettingsView({
   onResetSeed,
   onOpenEntry,
   onEntryUpdated,
+  onRefreshLibrary,
 }: SettingsViewProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -1550,8 +1552,12 @@ export function SettingsView({
               {/* 4. Automated Rotating Backups */}
               <AutomatedBackupsCard />
 
-              {/* 4b. Unified Playback Sources (YouTube theater + local Jellyfin) */}
-              <PlaybackSourcesCard />
+              {/* 4b. Unified Playback Sources (YouTube theater + local Jellyfin + Music) */}
+              <PlaybackSourcesCard
+                preferences={userPrefs}
+                onUpdatePreferences={onChangeUserPrefs}
+                onLibraryChanged={onRefreshLibrary}
+              />
 
               {/* 5. Danger Zone Card */}
               <div

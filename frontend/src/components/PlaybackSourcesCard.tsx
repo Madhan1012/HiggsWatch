@@ -1,19 +1,42 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Check, Loader2, MonitorPlay, RefreshCw, Sparkles, X } from 'lucide-react';
+import { Check, Loader2, MonitorPlay, Music, Plus, RefreshCw, Sparkles, X } from 'lucide-react';
 import {
   apiClient,
+  type JellyfinCandidate,
   type JellyfinConfig,
   type YouTubeCandidate,
   type YouTubeCatalogStatus,
 } from '../services/api';
+import type { UserPreferences } from '../types/media';
 import { getYouTubeMode, setYouTubeMode, type YouTubeMode } from '../utils/playback';
+import { MonochromeSelect } from './MonochromeSelect';
 
-export function PlaybackSourcesCard() {
+interface PlaybackSourcesCardProps {
+  preferences?: UserPreferences;
+  onUpdatePreferences?: (patch: Partial<UserPreferences>) => void;
+  onLibraryChanged?: () => void;
+}
+
+const BITRATE_OPTIONS = [
+  { value: '0', label: 'Original (Direct Stream)' },
+  { value: '320000', label: '320 kbps (High)' },
+  { value: '192000', label: '192 kbps (Balanced)' },
+  { value: '128000', label: '128 kbps (Mobile / Tailscale)' },
+];
+
+export function PlaybackSourcesCard({
+  preferences,
+  onUpdatePreferences,
+  onLibraryChanged,
+}: PlaybackSourcesCardProps = {}) {
   const [config, setConfig] = useState<JellyfinConfig | null>(null);
   const [enabled, setEnabled] = useState(false);
   const [internalUrl, setInternalUrl] = useState('http://127.0.0.1:8096');
   const [publicUrl, setPublicUrl] = useState('');
   const [apiKeyDraft, setApiKeyDraft] = useState('');
+  const [localDirDraft, setLocalDirDraft] = useState(preferences?.musicLocalDir ?? '');
+  const [musicMsg, setMusicMsg] = useState<string | null>(null);
+  const [unmatchedJf, setUnmatchedJf] = useState<JellyfinCandidate[]>([]);
   const [ytMode, setYtMode] = useState<YouTubeMode>(() => getYouTubeMode());
   const [ytStatus, setYtStatus] = useState<YouTubeCatalogStatus | null>(null);
   const [ytCandidates, setYtCandidates] = useState<YouTubeCandidate[]>([]);
@@ -21,6 +44,10 @@ export function PlaybackSourcesCard() {
   const [ytMsg, setYtMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    setLocalDirDraft(preferences?.musicLocalDir ?? '');
+  }, [preferences?.musicLocalDir]);
 
   const load = useCallback(async () => {
     try {
@@ -164,10 +191,21 @@ export function PlaybackSourcesCard() {
         ...(apiKeyDraft.trim() ? { apiKey: apiKeyDraft.trim() } : {}),
       });
       if (res.ok) {
+        const parts: string[] = [];
+        if (typeof res.seriesCount === 'number' && res.seriesCount > 0) {
+          parts.push(`${res.seriesCount} Series`);
+        }
+        if (typeof res.moviesCount === 'number' && res.moviesCount > 0) {
+          parts.push(`${res.moviesCount} Movies`);
+        }
+        if (typeof res.musicPlaylistsCount === 'number' && res.musicPlaylistsCount > 0) {
+          parts.push(`${res.musicPlaylistsCount} Music Playlists`);
+        }
+        if (parts.length === 0) {
+          parts.push(`${res.librariesCount} libraries`);
+        }
         setMessage(
-          `Connected to ${res.serverName || 'Jellyfin'} · ${res.librariesCount} libraries${
-            res.serverId ? ` · ${res.serverId.slice(0, 8)}…` : ''
-          }`
+          `Connected to ${res.serverName || 'Jellyfin'} · ${parts.join(' · ')}`
         );
         void load();
       } else {
@@ -185,14 +223,107 @@ export function PlaybackSourcesCard() {
     setMessage(null);
     try {
       const res = await apiClient.syncJellyfin();
+      setUnmatchedJf(res.unmatchedItems ?? []);
       setMessage(
         `Synced library: ${res.matchedEntries} matched, ${res.matchedEpisodes} episodes${
-          res.lastSyncAt ? ` · ${res.lastSyncAt}` : ''
+          res.unmatchedLocalItems ? ` · ${res.unmatchedLocalItems} not in library yet` : ''
         }`
       );
+      if (res.matchedEntries > 0) {
+        onLibraryChanged?.();
+      }
       void load();
     } catch (err) {
       setMessage(err instanceof Error ? err.message : 'Sync failed.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleImportJellyfinItem = async (item: JellyfinCandidate) => {
+    setBusy(`import-${item.id}`);
+    setMessage(null);
+    try {
+      const isMovie = item.type.toLowerCase() === 'movie';
+      const category: 'movie' | 'anime' = isMovie ? 'movie' : 'anime';
+      let title = item.name;
+      let coverUrl = '';
+      let bannerUrl = '';
+      let coverSource = '';
+      let bannerSource = '';
+      let synopsis = '';
+      let releaseYear: number | null = item.year ?? null;
+      let labels: string[] = [];
+      let altTitles: string[] = [];
+
+      // Fetch official metadata (4-domain CDN artwork, title, synopsis, year) when possible.
+      try {
+        if (isMovie && item.tmdbId) {
+          const detail = await apiClient.lookupDetail('movie', 'tmdb', item.tmdbId);
+          if (detail.title) title = detail.title;
+          coverUrl = detail.coverUrl || '';
+          bannerUrl = detail.bannerUrl || '';
+          coverSource = detail.coverSource || '';
+          bannerSource = detail.bannerSource || '';
+          synopsis = detail.synopsis || '';
+          if (detail.year) releaseYear = detail.year;
+          labels = detail.labels ?? [];
+        } else if (!isMovie && item.anilistId) {
+          const detail = await apiClient.lookupDetail('anime', 'anilist', item.anilistId);
+          if (detail.title) title = detail.title;
+          coverUrl = detail.coverUrl || '';
+          bannerUrl = detail.bannerUrl || '';
+          coverSource = detail.coverSource || '';
+          bannerSource = detail.bannerSource || '';
+          synopsis = detail.synopsis || '';
+          if (detail.year) releaseYear = detail.year;
+          labels = detail.labels ?? [];
+          altTitles = detail.altTitles ?? [];
+        } else {
+          const searchRes = await apiClient.lookup(category, item.name);
+          const first = searchRes.results?.[0];
+          if (first) {
+            const detail = await apiClient.lookupDetail(category, first.provider, first.id);
+            if (detail.title) title = detail.title;
+            coverUrl = detail.coverUrl || '';
+            bannerUrl = detail.bannerUrl || '';
+            coverSource = detail.coverSource || '';
+            bannerSource = detail.bannerSource || '';
+            synopsis = detail.synopsis || '';
+            if (detail.year) releaseYear = detail.year;
+            labels = detail.labels ?? [];
+            altTitles = detail.altTitles ?? [];
+          }
+        }
+      } catch {
+        // Fallback to Jellyfin title/year if metadata provider is unreachable.
+      }
+
+      const created = await apiClient.createMedia({
+        title,
+        category,
+        subcategory: isMovie ? 'Anime' : 'Default',
+        sectionId: isMovie ? 'movie-to-watch' : 'anime-to-watch',
+        isHome: false,
+        isBanner: false,
+        isRewatch: false,
+        labels,
+        rating: 'Unrated',
+        coverUrl: coverUrl || undefined,
+        bannerUrl: bannerUrl || undefined,
+        coverSource: coverSource || undefined,
+        bannerSource: bannerSource || undefined,
+        synopsis: synopsis || undefined,
+        releaseYear,
+        altTitles: altTitles.length > 0 ? altTitles : undefined,
+        jellyfinItemId: item.id,
+      });
+      await apiClient.linkJellyfin(created.id, item.id);
+      setUnmatchedJf((prev) => prev.filter((x) => x.id !== item.id));
+      setMessage(`Added "${created.title}" to ${isMovie ? 'Movies' : 'Anime'} and linked Jellyfin.`);
+      onLibraryChanged?.();
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : 'Import failed.');
     } finally {
       setBusy(null);
     }
@@ -454,9 +585,26 @@ export function PlaybackSourcesCard() {
             </p>
             <button
               type="button"
+              data-testid="jellyfin-enabled-toggle"
+              disabled={busy !== null}
               aria-pressed={enabled}
-              onClick={() => setEnabled((v) => !v)}
-              className="h-8 rounded-full px-4 text-[12.5px] font-semibold cursor-pointer transition-colors"
+              onClick={async () => {
+                const next = !enabled;
+                setEnabled(next);
+                setBusy('toggle-jf');
+                setMessage(null);
+                try {
+                  const cfg = await apiClient.updateJellyfinConfig({ enabled: next });
+                  setConfig(cfg);
+                  setEnabled(cfg.enabled);
+                } catch (err) {
+                  setEnabled(!next);
+                  setMessage(err instanceof Error ? err.message : 'Update failed.');
+                } finally {
+                  setBusy(null);
+                }
+              }}
+              className="h-8 rounded-full px-4 text-[12.5px] font-semibold cursor-pointer transition-colors disabled:opacity-60"
               style={{
                 backgroundColor: enabled ? 'var(--cta-primary-bg)' : 'var(--surface-2)',
                 color: enabled ? 'var(--cta-primary-fg)' : 'var(--label-2)',
@@ -551,9 +699,223 @@ export function PlaybackSourcesCard() {
               ) : (
                 <RefreshCw className="h-3.5 w-3.5" />
               )}
-              <span>Sync Local Library</span>
+              <span>Sync Local Anime &amp; Movies</span>
             </button>
           </div>
+
+          {unmatchedJf.length > 0 && (
+            <div
+              data-testid="jellyfin-unmatched-items"
+              className="space-y-2 rounded-[12px] p-3"
+              style={{
+                backgroundColor: 'var(--surface-2)',
+                boxShadow: 'inset 0 0 0 1px var(--hairline)',
+              }}
+            >
+              <p className="text-[12.5px] font-semibold" style={{ color: 'var(--label)' }}>
+                Found on Jellyfin, Not in Your Library ({unmatchedJf.length})
+              </p>
+              <div className="space-y-2">
+                {unmatchedJf.map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex flex-wrap items-center justify-between gap-2 border-t pt-2 first:border-t-0 first:pt-0"
+                    style={{ borderColor: 'var(--hairline)' }}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-[13px] font-semibold" style={{ color: 'var(--label)' }}>
+                        {item.name}
+                      </p>
+                      <p className="text-[11.5px]" style={{ color: 'var(--label-3)' }}>
+                        {[item.type, item.year, item.tmdbId ? `TMDB ${item.tmdbId}` : null]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy !== null}
+                      onClick={() => void handleImportJellyfinItem(item)}
+                      className="tv-btn-primary inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-[12px] font-semibold cursor-pointer disabled:opacity-60"
+                    >
+                      {busy === `import-${item.id}` ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Plus className="h-3.5 w-3.5" />
+                      )}
+                      <span>Add &amp; Link</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Music Module */}
+        <div
+          data-testid="music-settings-section"
+          className="space-y-3 border-t pt-4"
+          style={{ borderColor: 'var(--hairline)' }}
+        >
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <p className="flex items-center gap-2 text-[13.5px] font-semibold" style={{ color: 'var(--label)' }}>
+                <Music className="h-4 w-4" />
+                <span>Music Tab</span>
+              </p>
+              <p className="mt-0.5 text-[12px]" style={{ color: 'var(--label-3)' }}>
+                Optional continuous-playback audio module (Jellyfin Music Playlists + Local Folder).
+              </p>
+            </div>
+            <button
+              type="button"
+              data-testid="music-enabled-toggle"
+              aria-pressed={Boolean(preferences?.musicEnabled)}
+              onClick={() => {
+                onUpdatePreferences?.({ musicEnabled: !preferences?.musicEnabled });
+                setMusicMsg(null);
+              }}
+              className="h-8 shrink-0 rounded-full px-4 text-[12.5px] font-semibold cursor-pointer transition-colors"
+              style={{
+                backgroundColor: preferences?.musicEnabled ? 'var(--cta-primary-bg)' : 'var(--surface-2)',
+                color: preferences?.musicEnabled ? 'var(--cta-primary-fg)' : 'var(--label-2)',
+                boxShadow: preferences?.musicEnabled ? undefined : 'inset 0 0 0 1px var(--hairline)',
+              }}
+            >
+              {preferences?.musicEnabled ? 'On' : 'Off'}
+            </button>
+          </div>
+
+          {preferences?.musicEnabled && (
+            <div className="space-y-3 pt-1">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-[13px] font-medium" style={{ color: 'var(--label)' }}>
+                    Jellyfin Music Library
+                  </p>
+                  <p className="text-[12px]" style={{ color: 'var(--label-3)' }}>
+                    Stream Playlists, Albums, Artists, and Tracks from your local Jellyfin server.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  data-testid="music-jellyfin-toggle"
+                  aria-pressed={preferences.musicJellyfinEnabled ?? true}
+                  onClick={() =>
+                    onUpdatePreferences?.({
+                      musicJellyfinEnabled: !(preferences.musicJellyfinEnabled ?? true),
+                    })
+                  }
+                  className="h-8 shrink-0 rounded-full px-4 text-[12.5px] font-semibold cursor-pointer transition-colors"
+                  style={{
+                    backgroundColor:
+                      (preferences.musicJellyfinEnabled ?? true)
+                        ? 'var(--cta-primary-bg)'
+                        : 'var(--surface-2)',
+                    color:
+                      (preferences.musicJellyfinEnabled ?? true)
+                        ? 'var(--cta-primary-fg)'
+                        : 'var(--label-2)',
+                    boxShadow:
+                      (preferences.musicJellyfinEnabled ?? true)
+                        ? undefined
+                        : 'inset 0 0 0 1px var(--hairline)',
+                  }}
+                >
+                  {(preferences.musicJellyfinEnabled ?? true) ? 'On' : 'Off'}
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-[13px] font-medium" style={{ color: 'var(--label)' }}>
+                    Local Music Folder
+                  </p>
+                  <p className="text-[12px]" style={{ color: 'var(--label-3)' }}>
+                    Read-only direct folder streamer (.mp3, .m4a, .opus, .flac, .ogg, .wav).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  data-testid="music-local-toggle"
+                  aria-pressed={Boolean(preferences.musicLocalEnabled)}
+                  onClick={() =>
+                    onUpdatePreferences?.({
+                      musicLocalEnabled: !preferences.musicLocalEnabled,
+                    })
+                  }
+                  className="h-8 shrink-0 rounded-full px-4 text-[12.5px] font-semibold cursor-pointer transition-colors"
+                  style={{
+                    backgroundColor: preferences.musicLocalEnabled
+                      ? 'var(--cta-primary-bg)'
+                      : 'var(--surface-2)',
+                    color: preferences.musicLocalEnabled
+                      ? 'var(--cta-primary-fg)'
+                      : 'var(--label-2)',
+                    boxShadow: preferences.musicLocalEnabled
+                      ? undefined
+                      : 'inset 0 0 0 1px var(--hairline)',
+                  }}
+                >
+                  {preferences.musicLocalEnabled ? 'On' : 'Off'}
+                </button>
+              </div>
+
+              {preferences.musicLocalEnabled && (
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="music-local-dir"
+                    className="block text-[12.5px] font-medium"
+                    style={{ color: 'var(--label-2)' }}
+                  >
+                    Local Folder Path
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      id="music-local-dir"
+                      type="text"
+                      value={localDirDraft}
+                      onChange={(e) => setLocalDirDraft(e.target.value)}
+                      placeholder="/home/user/Music"
+                      className={inputClass}
+                      style={inputStyle}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onUpdatePreferences?.({ musicLocalDir: localDirDraft.trim() });
+                        setMusicMsg('Local music folder saved.');
+                      }}
+                      className="tv-btn-glass h-10 shrink-0 rounded-full px-4 text-[13px] font-semibold cursor-pointer"
+                    >
+                      Save
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <label className="block text-[12.5px] font-medium" style={{ color: 'var(--label-2)' }}>
+                  Streaming Bitrate (Jellyfin Audio)
+                </label>
+                <MonochromeSelect
+                  value={String(preferences.musicDefaultBitrate ?? 192000)}
+                  options={BITRATE_OPTIONS}
+                  onChange={(val) =>
+                    onUpdatePreferences?.({ musicDefaultBitrate: Number(val) })
+                  }
+                  ariaLabel="Streaming bitrate"
+                />
+              </div>
+
+              {musicMsg && (
+                <p className="text-[12.5px] font-medium" style={{ color: 'var(--label-2)' }}>
+                  {musicMsg}
+                </p>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </section>

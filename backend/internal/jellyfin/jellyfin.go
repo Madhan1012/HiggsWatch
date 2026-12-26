@@ -26,13 +26,15 @@ type Config struct {
 	PublicURL   string
 	APIKey      string
 	ServerID    string
+	UserID      string
 }
 
-// Item is a Jellyfin Series/Movie/Episode.
+// Item is a Jellyfin Series/Movie/Episode/Season.
 type Item struct {
 	ID             string            `json:"Id"`
 	Name           string            `json:"Name"`
 	Type           string            `json:"Type"`
+	Path           string            `json:"Path"`
 	ProductionYear *int              `json:"ProductionYear"`
 	ProviderIDs    map[string]string `json:"ProviderIds"`
 	IndexNumber    *int              `json:"IndexNumber"`
@@ -41,6 +43,14 @@ type Item struct {
 	SeasonID       string            `json:"SeasonId"`
 	SeriesID       string            `json:"SeriesId"`
 	RunTimeTicks   *int64            `json:"RunTimeTicks"`
+}
+
+// SeasonGroup is one Jellyfin season/specials/named folder with its episodes.
+type SeasonGroup struct {
+	SeasonNum *int
+	SeasonID  string
+	Name      string
+	Episodes  []Episode
 }
 
 // Candidate is a clean search result for the frontend.
@@ -133,14 +143,21 @@ type PublicInfo struct {
 
 // TestResult is the outcome of a connection test.
 type TestResult struct {
-	OK             bool   `json:"ok"`
-	ServerName     string `json:"serverName"`
-	ServerID       string `json:"serverId"`
-	LibrariesCount int    `json:"librariesCount"`
-	Error          string `json:"error,omitempty"`
+	OK                  bool   `json:"ok"`
+	ServerName          string `json:"serverName"`
+	ServerID            string `json:"serverId"`
+	UserID              string `json:"userId,omitempty"`
+	LibrariesCount      int    `json:"librariesCount"`
+	SeriesCount         int    `json:"seriesCount"`
+	MoviesCount         int    `json:"moviesCount"`
+	MusicPlaylistsCount int    `json:"musicPlaylistsCount"`
+	MusicAlbumsCount    int    `json:"musicAlbumsCount"`
+	MusicTracksCount    int    `json:"musicTracksCount"`
+	Error               string `json:"error,omitempty"`
 }
 
-// TestConnection verifies public info then the API key via VirtualFolders.
+// TestConnection verifies public info then the API key via VirtualFolders,
+// and best-effort collects library and music playlist counts.
 func (c *Client) TestConnection(ctx context.Context, cfg Config) TestResult {
 	var info PublicInfo
 	if err := c.get(ctx, cfg, "/System/Info/Public", &info, false); err != nil {
@@ -150,7 +167,33 @@ func (c *Client) TestConnection(ctx context.Context, cfg Config) TestResult {
 	if err := c.get(ctx, cfg, "/Library/VirtualFolders", &folders, true); err != nil {
 		return TestResult{OK: false, ServerName: info.ServerName, ServerID: info.ID, Error: "Jellyfin API key rejected or server error: " + err.Error()}
 	}
-	return TestResult{OK: true, ServerName: info.ServerName, ServerID: info.ID, LibrariesCount: len(folders)}
+	res := TestResult{
+		OK:             true,
+		ServerName:     info.ServerName,
+		ServerID:       info.ID,
+		LibrariesCount: len(folders),
+	}
+	if uid, err := c.ResolveUserID(ctx, cfg); err == nil && uid != "" {
+		res.UserID = uid
+		cfg.UserID = uid
+	}
+	// Best-effort counts via /Items/Counts (Jellyfin 10.8+ / 12+).
+	var counts struct {
+		MovieCount  int `json:"MovieCount"`
+		SeriesCount int `json:"SeriesCount"`
+		AlbumCount  int `json:"AlbumCount"`
+		SongCount   int `json:"SongCount"`
+	}
+	if err := c.get(ctx, cfg, "/Items/Counts", &counts, true); err == nil {
+		res.MoviesCount = counts.MovieCount
+		res.SeriesCount = counts.SeriesCount
+		res.MusicAlbumsCount = counts.AlbumCount
+		res.MusicTracksCount = counts.SongCount
+	}
+	if playlists, err := c.ListMusicPlaylists(ctx, cfg); err == nil {
+		res.MusicPlaylistsCount = len(playlists)
+	}
+	return res
 }
 
 func providerID(item Item, wanted string) string {
@@ -198,9 +241,15 @@ func (c *Client) ListLibraryItems(ctx context.Context, cfg Config) ([]Item, erro
 	return resp.Items, nil
 }
 
-// GetItem fetches one item by ID.
+// GetItem fetches one item by ID, preferring /Users/{userId}/Items/{id} for Jellyfin 10.9+/12+.
 func (c *Client) GetItem(ctx context.Context, cfg Config, id string) (Item, error) {
 	var it Item
+	if uid, err := c.ResolveUserID(ctx, cfg); err == nil && uid != "" {
+		path := "/Users/" + url.PathEscape(uid) + "/Items/" + url.PathEscape(id) + "?Fields=ProviderIds,ProductionYear"
+		if err := c.get(ctx, cfg, path, &it, true); err == nil {
+			return it, nil
+		}
+	}
 	err := c.get(ctx, cfg, "/Items/"+url.PathEscape(id)+"?Fields=ProviderIds,ProductionYear", &it, true)
 	return it, err
 }
@@ -230,16 +279,124 @@ func (c *Client) GetEpisodes(ctx context.Context, cfg Config, seriesID string) (
 	return out, nil
 }
 
+// GetSeriesSeasons fetches all season folders (including Specials and named spin-off/OVA
+// folders like "Slime Diaries" or "Vision of Coleus") and their episodes, deduplicating
+// virtual cross-folder items using each season's filesystem Path when available.
+func (c *Client) GetSeriesSeasons(ctx context.Context, cfg Config, seriesID string) ([]SeasonGroup, error) {
+	uid, _ := c.ResolveUserID(ctx, cfg)
+	seasonsPath := "/Shows/" + url.PathEscape(seriesID) + "/Seasons?Fields=IndexNumber,Path&EnableImages=false"
+	if uid != "" {
+		seasonsPath += "&UserId=" + url.QueryEscape(uid)
+	}
+	var seasonsResp itemsResponse
+	if err := c.get(ctx, cfg, seasonsPath, &seasonsResp, true); err != nil || len(seasonsResp.Items) == 0 {
+		// Fallback to flat /Shows/{id}/Episodes for servers/tests without /Seasons.
+		eps, epErr := c.GetEpisodes(ctx, cfg, seriesID)
+		if epErr != nil {
+			return nil, epErr
+		}
+		byNum := map[int]*SeasonGroup{}
+		var order []int
+		for _, ep := range eps {
+			g, ok := byNum[ep.SeasonNum]
+			if !ok {
+				n := ep.SeasonNum
+				g = &SeasonGroup{SeasonNum: &n, SeasonID: ep.SeasonID, Name: fmt.Sprintf("Season %d", n)}
+				byNum[ep.SeasonNum] = g
+				order = append(order, ep.SeasonNum)
+			}
+			g.Episodes = append(g.Episodes, ep)
+		}
+		out := make([]SeasonGroup, 0, len(order))
+		for _, n := range order {
+			out = append(out, *byNum[n])
+		}
+		return out, nil
+	}
+
+	itemsPrefix := "/Items"
+	if uid != "" {
+		itemsPrefix = "/Users/" + url.PathEscape(uid) + "/Items"
+	}
+
+	var groups []SeasonGroup
+	for _, s := range seasonsResp.Items {
+		epPath := itemsPrefix + "?ParentId=" + url.QueryEscape(s.ID) +
+			"&IncludeItemTypes=Episode,Video&SortBy=IndexNumber,SortName&Fields=IndexNumber,ParentIndexNumber,Path,RunTimeTicks&EnableImages=false"
+		var epResp itemsResponse
+		if err := c.get(ctx, cfg, epPath, &epResp, true); err != nil {
+			continue
+		}
+		if len(epResp.Items) == 0 {
+			continue
+		}
+
+		seasonDir := strings.TrimRight(strings.TrimSpace(s.Path), "/")
+		var eps []Episode
+		seenEpNum := map[int]bool{}
+		nextSeq := 1
+		for _, it := range epResp.Items {
+			// If both season and episode paths are known, ensure the file actually lives
+			// inside this season's directory (prevents Jellyfin's virtual Season 1 from
+			// duplicating named folders like Slime Diaries / Vision of Coleus).
+			if seasonDir != "" && strings.TrimSpace(it.Path) != "" {
+				if !strings.HasPrefix(it.Path, seasonDir+"/") && it.Path != seasonDir {
+					continue
+				}
+			}
+			epNum := 0
+			if it.IndexNumber != nil && *it.IndexNumber > 0 && !seenEpNum[*it.IndexNumber] {
+				epNum = *it.IndexNumber
+			} else {
+				for seenEpNum[nextSeq] {
+					nextSeq++
+				}
+				epNum = nextSeq
+				nextSeq++
+			}
+			seenEpNum[epNum] = true
+
+			sn := 0
+			if s.IndexNumber != nil {
+				sn = *s.IndexNumber
+			}
+			ep := Episode{
+				SeasonNum:  sn,
+				EpisodeNum: epNum,
+				ItemID:     it.ID,
+				SeasonID:   s.ID,
+				Title:      it.Name,
+			}
+			if it.RunTimeTicks != nil && *it.RunTimeTicks > 0 {
+				secs := int(*it.RunTimeTicks / 10_000_000)
+				ep.DurationSec = &secs
+			}
+			eps = append(eps, ep)
+		}
+		if len(eps) == 0 {
+			continue
+		}
+		groups = append(groups, SeasonGroup{
+			SeasonNum: s.IndexNumber,
+			SeasonID:  s.ID,
+			Name:      strings.TrimSpace(s.Name),
+			Episodes:  eps,
+		})
+	}
+	return groups, nil
+}
+
 // EntryCandidate is the minimal HiggsWatch entry shape needed for matching.
 type EntryCandidate struct {
 	ID        string
 	Title     string
+	AltTitles []string
 	TMDBID    *int
 	AniListID *int
 }
 
 // MatchItem finds an entry for a Jellyfin item: exact provider IDs first,
-// then normalized title similarity >= 0.85.
+// then normalized title (or alt title) similarity >= 0.85.
 func MatchItem(item Item, entries []EntryCandidate) (string, bool) {
 	tmdb := providerID(item, "tmdb")
 	ani := providerID(item, "anilist")
@@ -265,6 +422,11 @@ func MatchItem(item Item, entries []EntryCandidate) (string, bool) {
 	bestID := ""
 	for _, e := range entries {
 		score := TitleSimilarity(e.Title, item.Name)
+		for _, alt := range e.AltTitles {
+			if s := TitleSimilarity(alt, item.Name); s > score {
+				score = s
+			}
+		}
 		if score > best {
 			best, bestID = score, e.ID
 		}

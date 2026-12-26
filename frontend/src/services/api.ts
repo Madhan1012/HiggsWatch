@@ -19,6 +19,11 @@ export interface BackendPreferences {
   sidebarCollapsed: boolean;
   lastExportedAt?: string;
   homeLayoutJson?: string;
+  musicEnabled?: boolean;
+  musicJellyfinEnabled?: boolean;
+  musicLocalEnabled?: boolean;
+  musicLocalDir?: string;
+  musicDefaultBitrate?: number;
 }
 
 export interface BootstrapResponse extends HiggsWatchState {
@@ -291,8 +296,79 @@ export interface JellyfinTestResult {
   ok: boolean;
   serverName: string;
   serverId: string;
+  userId?: string;
   librariesCount: number;
+  seriesCount?: number;
+  moviesCount?: number;
+  musicPlaylistsCount?: number;
+  musicAlbumsCount?: number;
+  musicTracksCount?: number;
   error?: string;
+}
+
+export interface JellyfinMediaStream {
+  index: number;
+  type: string;
+  language?: string;
+  displayTitle?: string;
+  codec?: string;
+  channels?: number;
+  isDefault?: boolean;
+  isExternal?: boolean;
+}
+
+export interface JellyfinPlaybackInfo {
+  itemId: string;
+  mediaSourceId: string;
+  durationSec?: number;
+  container?: string;
+  audioTracks: JellyfinMediaStream[];
+  subtitleTracks: JellyfinMediaStream[];
+}
+
+export type MusicSourceKind = 'jellyfin' | 'local';
+
+export interface MusicPlaylist {
+  id: string;
+  source: MusicSourceKind;
+  name: string;
+  trackCount: number;
+  durationSec?: number;
+  artworkUrl?: string;
+  overview?: string;
+}
+
+export interface MusicAlbum {
+  id: string;
+  source: MusicSourceKind;
+  name: string;
+  artist?: string;
+  year?: number;
+  trackCount: number;
+  durationSec?: number;
+  artworkUrl?: string;
+}
+
+export interface MusicArtist {
+  id: string;
+  source: MusicSourceKind;
+  name: string;
+  albumCount?: number;
+  trackCount?: number;
+  artworkUrl?: string;
+}
+
+export interface MusicTrack {
+  id: string;
+  source: MusicSourceKind;
+  title: string;
+  artist?: string;
+  album?: string;
+  albumId?: string;
+  trackNumber?: number;
+  durationSec?: number;
+  streamUrl: string;
+  artworkUrl?: string;
 }
 
 export interface JellyfinCandidate {
@@ -308,6 +384,7 @@ export interface JellyfinSyncResult {
   matchedEntries: number;
   matchedEpisodes: number;
   unmatchedLocalItems: number;
+  unmatchedItems?: JellyfinCandidate[];
   lastSyncAt?: string;
 }
 
@@ -769,6 +846,61 @@ export const apiClient = {
     return requestJson<MediaEntry>(`/api/v1/media/${encodeURIComponent(mediaId)}/jellyfin`, {
       method: 'DELETE',
     });
+  },
+
+  jellyfinVideoInfo(itemId: string): Promise<JellyfinPlaybackInfo> {
+    return requestJson<JellyfinPlaybackInfo>(
+      `/api/v1/jellyfin/video/${encodeURIComponent(itemId)}/info`
+    );
+  },
+
+  musicPlaylists(source?: string): Promise<{ playlists: MusicPlaylist[]; warnings?: string[] }> {
+    const qs = source && source !== 'all' ? `?source=${encodeURIComponent(source)}` : '';
+    return requestJson<{ playlists: MusicPlaylist[]; warnings?: string[] }>(
+      `/api/v1/music/playlists${qs}`
+    );
+  },
+
+  musicPlaylistTracks(source: MusicSourceKind, id: string): Promise<{ tracks: MusicTrack[] }> {
+    return requestJson<{ tracks: MusicTrack[] }>(
+      `/api/v1/music/playlists/${encodeURIComponent(source)}/${encodeURIComponent(id)}`
+    );
+  },
+
+  musicAlbums(q?: string, source?: string): Promise<{ albums: MusicAlbum[] }> {
+    const params = new URLSearchParams();
+    if (q) params.set('q', q);
+    if (source && source !== 'all') params.set('source', source);
+    const qs = params.toString();
+    return requestJson<{ albums: MusicAlbum[] }>(`/api/v1/music/albums${qs ? `?${qs}` : ''}`);
+  },
+
+  musicAlbumTracks(source: MusicSourceKind, id: string): Promise<{ tracks: MusicTrack[] }> {
+    return requestJson<{ tracks: MusicTrack[] }>(
+      `/api/v1/music/albums/${encodeURIComponent(source)}/${encodeURIComponent(id)}`
+    );
+  },
+
+  musicArtists(q?: string, source?: string): Promise<{ artists: MusicArtist[] }> {
+    const params = new URLSearchParams();
+    if (q) params.set('q', q);
+    if (source && source !== 'all') params.set('source', source);
+    const qs = params.toString();
+    return requestJson<{ artists: MusicArtist[] }>(`/api/v1/music/artists${qs ? `?${qs}` : ''}`);
+  },
+
+  musicArtistTracks(source: MusicSourceKind, id: string): Promise<{ tracks: MusicTrack[] }> {
+    return requestJson<{ tracks: MusicTrack[] }>(
+      `/api/v1/music/artists/${encodeURIComponent(source)}/${encodeURIComponent(id)}`
+    );
+  },
+
+  musicTracks(q?: string, source?: string): Promise<{ tracks: MusicTrack[] }> {
+    const params = new URLSearchParams();
+    if (q) params.set('q', q);
+    if (source && source !== 'all') params.set('source', source);
+    const qs = params.toString();
+    return requestJson<{ tracks: MusicTrack[] }>(`/api/v1/music/tracks${qs ? `?${qs}` : ''}`);
   },
 
   linkYouTube(

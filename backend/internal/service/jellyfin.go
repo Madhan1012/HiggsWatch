@@ -16,6 +16,7 @@ type JellyfinConfig struct {
 	HasAPIKey   bool   `json:"hasApiKey"`
 	APIKeyHint  string `json:"apiKeyHint,omitempty"`
 	ServerID    string `json:"serverId,omitempty"`
+	UserID      string `json:"userId,omitempty"`
 	LastSyncAt  string `json:"lastSyncAt,omitempty"`
 }
 
@@ -26,6 +27,7 @@ type JellyfinRawConfig struct {
 	PublicURL   string
 	APIKey      string
 	ServerID    string
+	UserID      string
 	LastSyncAt  string
 }
 
@@ -37,6 +39,7 @@ func (s *Service) GetJellyfinRawConfig() JellyfinRawConfig {
 		PublicURL:   s.PreferenceValue("jellyfin_public_url", ""),
 		APIKey:      s.PreferenceValue("jellyfin_api_key", ""),
 		ServerID:    s.PreferenceValue("jellyfin_server_id", ""),
+		UserID:      s.PreferenceValue("jellyfin_user_id", ""),
 		LastSyncAt:  s.PreferenceValue("jellyfin_last_sync_at", ""),
 	}
 }
@@ -52,7 +55,7 @@ func (s *Service) GetJellyfinConfig() JellyfinConfig {
 	}
 	return JellyfinConfig{
 		Enabled: raw.Enabled, InternalURL: raw.InternalURL, PublicURL: raw.PublicURL,
-		HasAPIKey: raw.APIKey != "", APIKeyHint: hint, ServerID: raw.ServerID, LastSyncAt: raw.LastSyncAt,
+		HasAPIKey: raw.APIKey != "", APIKeyHint: hint, ServerID: raw.ServerID, UserID: raw.UserID, LastSyncAt: raw.LastSyncAt,
 	}
 }
 
@@ -62,6 +65,7 @@ type JellyfinConfigPatch struct {
 	InternalURL *string `json:"internalUrl"`
 	PublicURL   *string `json:"publicUrl"`
 	APIKey      *string `json:"apiKey"`
+	UserID      *string `json:"userId"`
 	ClearAPIKey bool    `json:"clearApiKey"`
 }
 
@@ -114,18 +118,50 @@ func (s *Service) UpdateJellyfinConfig(patch JellyfinConfigPatch) (JellyfinConfi
 			return JellyfinConfig{}, err
 		}
 	}
+	if patch.UserID != nil {
+		uid, err := models.ValidateJellyfinID(*patch.UserID)
+		if err != nil {
+			return JellyfinConfig{}, badRequest("invalid userId")
+		}
+		if err := s.SetPreferenceValue("jellyfin_user_id", uid); err != nil {
+			return JellyfinConfig{}, err
+		}
+	}
 	return s.GetJellyfinConfig(), nil
 }
 
-// JellyfinSeasonEpisodes groups mapped episodes by Jellyfin season.
+// JellyfinSeasonEpisodes groups mapped episodes by Jellyfin season, specials, or named folder.
 type JellyfinSeasonEpisodes struct {
 	SeasonNum int
+	HasNum    bool // true for numbered Season 1/2/3; false for Specials (0) or named folders
 	SeasonID  string
+	Label     string
 	Episodes  []models.PartEpisode
 }
 
+type existingPartRow struct {
+	ID               string
+	Label            string
+	Total            int
+	Order            int
+	JellyfinSeasonID string
+}
+
+func partMatchesSeasonNum(label string, seasonNum int) bool {
+	low := strings.ToLower(strings.TrimSpace(label))
+	prefix := fmt.Sprintf("season %d", seasonNum)
+	if low == prefix {
+		return true
+	}
+	if strings.HasPrefix(low, prefix+" ") || strings.HasPrefix(low, prefix+":") || strings.HasPrefix(low, prefix+"-") {
+		return true
+	}
+	return false
+}
+
 // LinkJellyfinItem links a Jellyfin Series/Movie to an entry and upserts episode
-// mappings, preserving any existing youtube_video_id on those rows.
+// mappings (including Specials, named spin-off/OVA folders, and split-cour parts),
+// preserving any existing youtube_video_id, current_ep, total_eps, and artwork.
 func (s *Service) LinkJellyfinItem(mediaID, itemID string, seasons []JellyfinSeasonEpisodes) (models.MediaEntry, int, error) {
 	itemID, err := models.ValidateJellyfinID(itemID)
 	if err != nil || itemID == "" {
@@ -145,37 +181,154 @@ func (s *Service) LinkJellyfinItem(mediaID, itemID string, seasons []JellyfinSea
 	if _, err := tx.Exec(`UPDATE media SET jellyfin_item_id = ?, updated_at = ? WHERE id = ?`, itemID, now, mediaID); err != nil {
 		return models.MediaEntry{}, 0, err
 	}
+
+	// Load existing parts once so we can match named folders and split-cour seasons cleanly.
+	loadParts := func() ([]existingPartRow, error) {
+		rows, err := tx.Query(`SELECT id, label, COALESCE(total_eps, 0), sort_order, COALESCE(jellyfin_season_id, '') FROM parts WHERE media_id = ? ORDER BY sort_order, id`, mediaID)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		var out []existingPartRow
+		for rows.Next() {
+			var p existingPartRow
+			if err := rows.Scan(&p.ID, &p.Label, &p.Total, &p.Order, &p.JellyfinSeasonID); err != nil {
+				return nil, err
+			}
+			out = append(out, p)
+		}
+		return out, rows.Err()
+	}
+
+	upsertEp := func(partID string, epNum int, ep models.PartEpisode) error {
+		if epNum <= 0 || strings.TrimSpace(ep.JellyfinEpisodeID) == "" {
+			return nil
+		}
+		var dur any
+		if ep.DurationSec != nil {
+			dur = *ep.DurationSec
+		}
+		// youtube_video_id deliberately omitted from DO UPDATE (preserved).
+		_, err := tx.Exec(`
+			INSERT INTO part_episodes (part_id, episode_num, title, youtube_video_id, jellyfin_episode_id, duration_sec, updated_at)
+			VALUES (?, ?, ?, '', ?, ?, ?)
+			ON CONFLICT(part_id, episode_num) DO UPDATE SET
+				title = CASE WHEN excluded.title != '' THEN excluded.title ELSE part_episodes.title END,
+				jellyfin_episode_id = excluded.jellyfin_episode_id,
+				duration_sec = COALESCE(excluded.duration_sec, part_episodes.duration_sec),
+				updated_at = excluded.updated_at`,
+			partID, epNum, strings.TrimSpace(ep.Title), strings.TrimSpace(ep.JellyfinEpisodeID), dur, now)
+		return err
+	}
+
 	matchedEpisodes := 0
 	for _, season := range seasons {
-		if season.SeasonNum < 1 {
+		if len(season.Episodes) == 0 {
 			continue
 		}
 		seasonID, err := models.ValidateJellyfinID(season.SeasonID)
 		if err != nil {
 			continue
 		}
-		// Find part: by jellyfin_season_id, else by ordinal position (season N -> part order N-1).
+		isNumbered := season.HasNum || (season.SeasonNum >= 1 && strings.TrimSpace(season.Label) == "")
+		label := strings.TrimSpace(season.Label)
+		if label == "" {
+			if season.SeasonNum >= 1 {
+				label = fmt.Sprintf("Season %d", season.SeasonNum)
+			} else {
+				label = "Specials"
+			}
+		}
+
+		parts, err := loadParts()
+		if err != nil {
+			return models.MediaEntry{}, 0, err
+		}
+
+		// Split-cour check: e.g. Jellyfin "Season 2" (24 eps) -> HiggsWatch "Season 2 Part 1" (12) + "Season 2 Part 2" (12).
+		if isNumbered && season.SeasonNum >= 1 {
+			var courParts []existingPartRow
+			for _, p := range parts {
+				if partMatchesSeasonNum(p.Label, season.SeasonNum) {
+					courParts = append(courParts, p)
+				}
+			}
+			if len(courParts) > 1 {
+				offset := 0
+				for idx, cp := range courParts {
+					capEps := cp.Total
+					if capEps <= 0 || idx == len(courParts)-1 {
+						capEps = len(season.Episodes) - offset
+					}
+					if capEps <= 0 {
+						break
+					}
+					end := offset + capEps
+					if end > len(season.Episodes) {
+						end = len(season.Episodes)
+					}
+					if seasonID != "" {
+						_, _ = tx.Exec(`UPDATE parts SET jellyfin_season_id = ? WHERE id = ?`, seasonID, cp.ID)
+					}
+					for localIdx, ep := range season.Episodes[offset:end] {
+						if err := upsertEp(cp.ID, localIdx+1, ep); err != nil {
+							return models.MediaEntry{}, 0, err
+						}
+						matchedEpisodes++
+					}
+					offset = end
+					if offset >= len(season.Episodes) {
+						break
+					}
+				}
+				continue
+			}
+		}
+
+		// Find single target part:
+		// 1) exact jellyfin_season_id
+		// 2) exact label match (case-insensitive)
+		// 3) for numbered seasons, part matching "Season N" or ordinal position N-1
 		var partID string
 		if seasonID != "" {
-			_ = tx.QueryRow(`SELECT id FROM parts WHERE media_id = ? AND jellyfin_season_id = ? ORDER BY sort_order LIMIT 1`, mediaID, seasonID).Scan(&partID)
+			for _, p := range parts {
+				if p.JellyfinSeasonID == seasonID {
+					partID = p.ID
+					break
+				}
+			}
 		}
 		if partID == "" {
-			_ = tx.QueryRow(`SELECT id FROM parts WHERE media_id = ? ORDER BY sort_order, id LIMIT 1 OFFSET ?`, mediaID, season.SeasonNum-1).Scan(&partID)
+			for _, p := range parts {
+				if strings.EqualFold(strings.TrimSpace(p.Label), label) {
+					partID = p.ID
+					break
+				}
+			}
 		}
+		if partID == "" && isNumbered && season.SeasonNum >= 1 {
+			for _, p := range parts {
+				if partMatchesSeasonNum(p.Label, season.SeasonNum) {
+					partID = p.ID
+					break
+				}
+			}
+			if partID == "" && season.SeasonNum-1 < len(parts) {
+				partID = parts[season.SeasonNum-1].ID
+			}
+		}
+
 		if partID == "" && category != string(models.CategoryMovie) {
 			partID = models.GenerateID("part")
-			maxEp := 0
+			maxEp := len(season.Episodes)
 			for _, ep := range season.Episodes {
 				if ep.EpisodeNum > maxEp {
 					maxEp = ep.EpisodeNum
 				}
 			}
-			var total any
-			if maxEp > 0 {
-				total = maxEp
-			}
+			nextOrder := len(parts)
 			if _, err := tx.Exec(`INSERT INTO parts (id, media_id, label, current_ep, total_eps, stream_url, sort_order, jellyfin_season_id) VALUES (?, ?, ?, 0, ?, '', ?, ?)`,
-				partID, mediaID, fmt.Sprintf("Season %d", season.SeasonNum), total, season.SeasonNum-1, seasonID); err != nil {
+				partID, mediaID, label, maxEp, nextOrder, seasonID); err != nil {
 				return models.MediaEntry{}, 0, err
 			}
 		}
@@ -188,23 +341,7 @@ func (s *Service) LinkJellyfinItem(mediaID, itemID string, seasons []JellyfinSea
 			}
 		}
 		for _, ep := range season.Episodes {
-			if ep.EpisodeNum <= 0 || strings.TrimSpace(ep.JellyfinEpisodeID) == "" {
-				continue
-			}
-			var dur any
-			if ep.DurationSec != nil {
-				dur = *ep.DurationSec
-			}
-			// youtube_video_id deliberately omitted from DO UPDATE (preserved).
-			if _, err := tx.Exec(`
-				INSERT INTO part_episodes (part_id, episode_num, title, youtube_video_id, jellyfin_episode_id, duration_sec, updated_at)
-				VALUES (?, ?, ?, '', ?, ?, ?)
-				ON CONFLICT(part_id, episode_num) DO UPDATE SET
-					title = CASE WHEN excluded.title != '' THEN excluded.title ELSE part_episodes.title END,
-					jellyfin_episode_id = excluded.jellyfin_episode_id,
-					duration_sec = COALESCE(excluded.duration_sec, part_episodes.duration_sec),
-					updated_at = excluded.updated_at`,
-				partID, ep.EpisodeNum, strings.TrimSpace(ep.Title), strings.TrimSpace(ep.JellyfinEpisodeID), dur, now); err != nil {
+			if err := upsertEp(partID, ep.EpisodeNum, ep); err != nil {
 				return models.MediaEntry{}, 0, err
 			}
 			matchedEpisodes++

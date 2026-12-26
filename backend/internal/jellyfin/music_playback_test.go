@@ -1,0 +1,85 @@
+package jellyfin
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestPlaybackInfoAndMusicPlaylists(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/Users":
+			w.Write([]byte(`[{"Id":"user-1","Name":"Madhan"}]`))
+		case r.URL.Path == "/Items/ep99/PlaybackInfo":
+			w.Write([]byte(`{
+				"MediaSources": [{
+					"Id": "ms-99",
+					"Container": "mkv",
+					"RunTimeTicks": 14400000000,
+					"MediaStreams": [
+						{"Index": 0, "Type": "Video", "Codec": "hevc"},
+						{"Index": 1, "Type": "Audio", "Language": "jpn", "DisplayTitle": "Japanese Stereo", "Codec": "aac", "Channels": 2, "IsDefault": true},
+						{"Index": 2, "Type": "Subtitle", "Language": "eng", "DisplayTitle": "English ASS", "Codec": "ass", "IsDefault": true}
+					]
+				}]
+			}`))
+		case r.URL.Path == "/Users/user-1/Items" && strings.Contains(r.URL.RawQuery, "IncludeItemTypes=Playlist"):
+			w.Write([]byte(`{"Items":[
+				{"Id":"pl-music","Name":"Anime OSTs","Type":"Playlist","MediaType":"Audio","ChildCount":12,"RunTimeTicks":24000000000,"ImageTags":{"Primary":"tag1"}},
+				{"Id":"pl-video","Name":"Movies Night","Type":"Playlist","MediaType":"Video","ChildCount":3}
+			]}`))
+		case r.URL.Path == "/Playlists/pl-music/Items":
+			w.Write([]byte(`{"Items":[
+				{"Id":"tr-1","Name":"Idol","Type":"Audio","MediaType":"Audio","Artists":["YOASOBI"],"Album":"THE BOOK","AlbumId":"alb-1","IndexNumber":1,"RunTimeTicks":2130000000,"ImageTags":{"Primary":"t1"}}
+			]}`))
+		case r.URL.Path == "/Items/Counts":
+			w.Write([]byte(`{"MovieCount":12,"SeriesCount":18,"AlbumCount":20,"SongCount":250}`))
+		case r.URL.Path == "/System/Info/Public":
+			w.Write([]byte(`{"Id":"srv-1","ServerName":"LocalJF"}`))
+		case r.URL.Path == "/Library/VirtualFolders":
+			w.Write([]byte(`[{"Name":"Anime"},{"Name":"Movies"},{"Name":"Music"}]`))
+		default:
+			w.Write([]byte(`{"Items":[]}`))
+		}
+	}))
+	defer srv.Close()
+
+	c := NewClient()
+	cfg := Config{InternalURL: srv.URL, APIKey: "secret-key"}
+
+	res := c.TestConnection(context.Background(), cfg)
+	if !res.OK || res.SeriesCount != 18 || res.MoviesCount != 12 || res.MusicPlaylistsCount != 1 || res.UserID != "user-1" {
+		t.Fatalf("TestConnection = %+v", res)
+	}
+
+	info, err := c.GetPlaybackInfo(context.Background(), cfg, "ep99")
+	if err != nil {
+		t.Fatalf("GetPlaybackInfo: %v", err)
+	}
+	if info.MediaSourceID != "ms-99" || info.DurationSec != 1440 || len(info.AudioTracks) != 1 || len(info.SubtitleTracks) != 1 {
+		t.Fatalf("unexpected playback info: %+v", info)
+	}
+
+	pls, err := c.ListMusicPlaylists(context.Background(), cfg)
+	if err != nil || len(pls) != 1 || pls[0].ID != "pl-music" || pls[0].TrackCount != 12 || !pls[0].HasArtwork {
+		t.Fatalf("ListMusicPlaylists = %+v, err=%v", pls, err)
+	}
+
+	tracks, err := c.GetPlaylistTracks(context.Background(), cfg, "pl-music")
+	if err != nil || len(tracks) != 1 || tracks[0].Title != "Idol" || tracks[0].Artist != "YOASOBI" || tracks[0].DurationSec != 213 {
+		t.Fatalf("GetPlaylistTracks = %+v, err=%v", tracks, err)
+	}
+}
+
+func TestMatchItemWithAltTitles(t *testing.T) {
+	entries := []EntryCandidate{
+		{ID: "e1", Title: "Sousou no Frieren", AltTitles: []string{"Frieren: Beyond Journey's End"}},
+	}
+	got, ok := MatchItem(Item{Name: "Frieren Beyond Journey's End"}, entries)
+	if !ok || got != "e1" {
+		t.Fatalf("alt title match = %q, %v; want e1, true", got, ok)
+	}
+}

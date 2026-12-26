@@ -6,6 +6,9 @@ import { HomeCustomizeDrawer } from './components/HomeCustomizeDrawer';
 import { HomeView } from './components/HomeView';
 import { SectionManagerModal } from './components/SectionManagerModal';
 import { SettingsView } from './components/SettingsView';
+import { MusicView } from './components/MusicView';
+import { MusicMiniPlayer } from './components/MusicMiniPlayer';
+import { useAudioPlayer } from './contexts/AudioPlayerContext';
 import { Sidebar } from './components/Sidebar';
 import { SpotlightSearchModal } from './components/SpotlightSearchModal';
 import { TopBar } from './components/TopBar';
@@ -190,6 +193,11 @@ export default function App() {
           defaultCategoryFilterRailOpen: Boolean(
             boot.preferences.defaultCategoryFilterRailOpen
           ),
+          musicEnabled: Boolean(boot.preferences.musicEnabled),
+          musicJellyfinEnabled: boot.preferences.musicJellyfinEnabled ?? true,
+          musicLocalEnabled: Boolean(boot.preferences.musicLocalEnabled),
+          musicLocalDir: boot.preferences.musicLocalDir ?? '',
+          musicDefaultBitrate: boot.preferences.musicDefaultBitrate ?? 192000,
         };
         setUserPrefs(nextUserPrefs);
         setHomeLayout(parseHomeLayout(boot.preferences.homeLayoutJson));
@@ -1346,11 +1354,16 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
   // TopBar Title & Contextual Flags
   // ============================================================
 
+  const { currentTrack } = useAudioPlayer();
+  const hasMiniPlayer = Boolean(userPrefs.musicEnabled && currentTrack);
+
   const topBarTitle =
     route.view === 'home'
       ? 'Home'
       : route.view === 'category'
       ? CATEGORY_LABELS[route.category].plural
+      : route.view === 'music'
+      ? 'Music'
       : route.view === 'settings'
       ? 'Account & Settings'
       : '';
@@ -1409,6 +1422,7 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
         route={route}
         collapsed={sidebarCollapsed}
         mobileOpen={mobileMenuOpen}
+        musicEnabled={Boolean(userPrefs.musicEnabled)}
         counts={counts}
         onNavigate={navigate}
         onOpenAdd={() => openAddModal()}
@@ -1420,7 +1434,9 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
       <main
         ref={mainScrollRef}
         data-testid="main-scroll-pane"
-        className="tv-main-scroll relative flex h-full min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden"
+        className={`tv-main-scroll relative flex h-full min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden ${
+          hasMiniPlayer ? 'pb-24' : ''
+        }`}
       >
         {route.view !== 'detail' && (
           <TopBar
@@ -1521,6 +1537,13 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
             />
           )}
 
+          {route.view === 'music' && userPrefs.musicEnabled && (
+            <MusicView
+              preferences={userPrefs}
+              onOpenSettings={() => navigate({ view: 'settings' })}
+            />
+          )}
+
           {route.view === 'settings' && (
             <SettingsView
               state={state}
@@ -1543,6 +1566,7 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
               onImportState={handleImportState}
               onResetSeed={handleResetSeed}
               onOpenEntry={openEntryDetail}
+              onRefreshLibrary={() => void hydrateFromServer()}
               onEntryUpdated={(updated) =>
                 setState((prev) => ({
                   ...prev,
@@ -1646,6 +1670,7 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
           {notice}
         </div>
       )}
+      {userPrefs.musicEnabled && <MusicMiniPlayer />}
     </div>
   );
 }

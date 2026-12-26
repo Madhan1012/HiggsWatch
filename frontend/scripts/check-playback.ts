@@ -78,9 +78,11 @@ const entry = {
   updatedAt: '',
 } as MediaEntry;
 
-// Target episode: current+1 capped at total, min 1.
+// Target episode: current+1 on unfinished parts, E01 rewatch on 100%-completed parts (never overshoots past total_eps).
 check('target current=2 -> 3', targetEpisodeFor(entry, part) === 3);
-check('target capped at total', targetEpisodeFor(entry, { ...part, current: 12 }) === 12);
+check('target completed 12/12 falls back to E01', targetEpisodeFor(entry, { ...part, current: 12 }) === 1);
+check('target completed 24/24 falls back to E01 (never E25)', targetEpisodeFor(entry, { ...part, current: 24, total: 24 }) === 1);
+check('target completed without total falls back to E01 using episodes', targetEpisodeFor(entry, { ...part, current: 3, total: null, episodes: [{ episodeNum: 3, youtubeVideoId: 'abcdefghijk' }] }) === 1);
 check('target min 1', targetEpisodeFor(entry, { ...part, current: 0 }) === 1);
 check('target movie null', targetEpisodeFor({ ...entry, category: 'movie' }, null) === null);
 
@@ -90,10 +92,44 @@ check('jellyfin disabled primary=youtube', disabled.primary?.kind === 'youtube')
 check('jellyfin disabled sources exclude jellyfin', !disabled.sources.some((s) => s.kind === 'jellyfin'));
 const enabled = resolvePlayback(entry, part, { enabled: true, internalUrl: 'http://127.0.0.1:8096' });
 check('jellyfin enabled primary=jellyfin', enabled.primary?.kind === 'jellyfin');
+check('jellyfin enabled keeps youtube secondary', enabled.sources.some((s) => s.kind === 'youtube'));
 check(
   'youtube url carries playlist',
   disabled.primary?.url.includes('list=PL1234567890abc') === true
 );
+
+// Dual-source fallback: Jellyfin enabled but episode/series unlinked -> falls back to YouTube.
+const ytOnlyEntry = { ...entry, jellyfinItemId: '' };
+const ytOnlyPart = {
+  ...part,
+  episodes: [{ episodeNum: 3, youtubeVideoId: 'abcdefghijk' }],
+};
+const ytFallback = resolvePlayback(ytOnlyEntry, ytOnlyPart, {
+  enabled: true,
+  internalUrl: 'http://127.0.0.1:8096',
+});
+check('unlinked jellyfin falls back to youtube', ytFallback.primary?.kind === 'youtube');
+
+// Movies: Jellyfin priority when enabled, excluded when disabled.
+const movieEntry: MediaEntry = {
+  ...entry,
+  id: 'm1',
+  category: 'movie',
+  jellyfinItemId: 'jfmovie1',
+  youtubeVideoId: 'mv123456789',
+  parts: [],
+};
+const movieJfOn = resolvePlayback(movieEntry, null, {
+  enabled: true,
+  internalUrl: 'http://127.0.0.1:8096',
+});
+check('movie jellyfin on primary=jellyfin', movieJfOn.primary?.kind === 'jellyfin' && movieJfOn.primary.jellyfinItemId === 'jfmovie1');
+const movieJfOff = resolvePlayback(movieEntry, null, {
+  enabled: false,
+  internalUrl: 'http://127.0.0.1:8096',
+});
+check('movie jellyfin off primary=youtube', movieJfOff.primary?.kind === 'youtube');
+check('movie jellyfin off excludes jellyfin', !movieJfOff.sources.some((s) => s.kind === 'jellyfin'));
 
 // iOS PWA default external vs desktop default inline; stored preference wins.
 local.clear();

@@ -3,6 +3,7 @@ import {
   BookOpen,
   Film,
   Home,
+  Music,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
@@ -16,6 +17,7 @@ interface SidebarProps {
   route: AppRoute;
   collapsed: boolean;
   mobileOpen: boolean;
+  musicEnabled?: boolean;
   counts: {
     home: number;
     anime: number;
@@ -39,6 +41,7 @@ export function Sidebar({
   route,
   collapsed,
   mobileOpen,
+  musicEnabled = false,
   counts,
   onNavigate,
   onOpenAdd,
@@ -48,12 +51,13 @@ export function Sidebar({
   const isHomeActive = route.view === 'home';
   const isCatActive = (cat: MainCategory) =>
     route.view === 'category' && route.category === cat;
+  const isMusicActive = route.view === 'music';
   const isSettingsActive = route.view === 'settings';
 
   const navItems: Array<{
     key: string;
     label: string;
-    count: number;
+    count?: number;
     active: boolean;
     icon: React.ReactNode;
     onClick: () => void;
@@ -102,6 +106,20 @@ export function Sidebar({
         onCloseMobile();
       },
     },
+    ...(musicEnabled
+      ? [
+          {
+            key: 'music',
+            label: 'Music',
+            active: isMusicActive,
+            icon: <Music className="h-[17px] w-[17px]" strokeWidth={1.85} />,
+            onClick: () => {
+              onNavigate({ view: 'music' });
+              onCloseMobile();
+            },
+          },
+        ]
+      : []),
   ];
 
   const renderContent = (isRail: boolean) => (
@@ -244,7 +262,7 @@ export function Sidebar({
               )}
             </span>
 
-            {!isRail && (
+            {!isRail && item.count !== undefined && (
               <span
                 className="tabular-nums text-[12px]"
                 style={{

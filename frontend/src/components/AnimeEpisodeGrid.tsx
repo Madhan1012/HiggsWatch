@@ -5,6 +5,7 @@ import type { MediaPart, PartEpisode } from '../types/media';
 interface AnimeEpisodeGridProps {
   part: MediaPart;
   seriesTitle?: string;
+  jellyfinEnabled?: boolean;
   onPlayEpisode: (episodeNum: number, ep?: PartEpisode) => void;
   onJumpToEpisode: (episodeNum: number) => void;
 }
@@ -68,6 +69,7 @@ function formatDuration(sec?: number): string {
 export function AnimeEpisodeGrid({
   part,
   seriesTitle,
+  jellyfinEnabled = false,
   onPlayEpisode,
   onJumpToEpisode,
 }: AnimeEpisodeGridProps) {
@@ -131,11 +133,20 @@ export function AnimeEpisodeGrid({
             {Math.min(Math.floor(part.current), count)}/{count}
           </span>
         </div>
-        {part.youtubeChannel && (
+        {(jellyfinEnabled && part.episodes?.some((e) => e.jellyfinEpisodeId)) ||
+        part.youtubeChannel ? (
           <span className="text-[12px] font-medium" style={{ color: 'var(--label-2)' }}>
-            Click an episode to play on {part.youtubeChannel}
+            Click an episode to play on{' '}
+            {[
+              jellyfinEnabled && part.episodes?.some((e) => e.jellyfinEpisodeId)
+                ? 'Jellyfin'
+                : null,
+              part.youtubeChannel || null,
+            ]
+              .filter(Boolean)
+              .join(' / ')}
           </span>
-        )}
+        ) : null}
       </div>
 
       <div
@@ -149,7 +160,9 @@ export function AnimeEpisodeGrid({
           const ep = epMap.get(epNum);
           const watched = epNum <= part.current;
           const isNext = epNum === nextEp && epNum <= count;
-          const playable = Boolean(ep?.youtubeVideoId || ep?.jellyfinEpisodeId);
+          const playable = Boolean(
+            ep?.youtubeVideoId || (jellyfinEnabled && ep?.jellyfinEpisodeId)
+          );
           const dur = formatDuration(ep?.durationSec);
           const numStr = String(epNum).padStart(2, '0');
 

@@ -18,6 +18,15 @@ func (h *Handler) registerJellyfinRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/jellyfin/sync", h.handleJellyfinSync)
 	mux.HandleFunc("POST /api/v1/media/{id}/jellyfin", h.handleJellyfinLink)
 	mux.HandleFunc("DELETE /api/v1/media/{id}/jellyfin", h.handleJellyfinUnlink)
+	mux.HandleFunc("POST /api/v1/media/{id}/jellyfin/link", h.handleJellyfinLink)
+	mux.HandleFunc("DELETE /api/v1/media/{id}/jellyfin/link", h.handleJellyfinUnlink)
+
+	// Zero-buffering server-side Jellyfin streaming proxy routes.
+	mux.HandleFunc("GET /api/v1/jellyfin/video/{itemId}/info", h.handleJellyfinVideoInfo)
+	mux.HandleFunc("GET /api/v1/jellyfin/video/{itemId}/master.m3u8", h.handleJellyfinHLSMaster)
+	mux.HandleFunc("GET /api/v1/jellyfin/video/{itemId}/hls/{subpath...}", h.handleJellyfinHLSSubpath)
+	mux.HandleFunc("GET /api/v1/jellyfin/audio/{itemId}/stream", h.handleJellyfinAudioStream)
+	mux.HandleFunc("GET /api/v1/jellyfin/music/image/{itemId}", h.handleJellyfinMusicImage)
 }
 
 func (h *Handler) jellyClient() *jellyfin.Client {
@@ -29,7 +38,14 @@ func (h *Handler) jellyClient() *jellyfin.Client {
 
 func (h *Handler) jellyCfg() jellyfin.Config {
 	raw := h.svc.GetJellyfinRawConfig()
-	return jellyfin.Config{Enabled: raw.Enabled, InternalURL: raw.InternalURL, PublicURL: raw.PublicURL, APIKey: raw.APIKey, ServerID: raw.ServerID}
+	return jellyfin.Config{
+		Enabled:     raw.Enabled,
+		InternalURL: raw.InternalURL,
+		PublicURL:   raw.PublicURL,
+		APIKey:      raw.APIKey,
+		ServerID:    raw.ServerID,
+		UserID:      raw.UserID,
+	}
 }
 
 func (h *Handler) handleJellyfinConfigGet(w http.ResponseWriter, _ *http.Request) {
@@ -72,6 +88,9 @@ func (h *Handler) handleJellyfinTest(w http.ResponseWriter, r *http.Request) {
 	if res.OK && res.ServerID != "" {
 		_ = h.svc.SetPreferenceValue("jellyfin_server_id", res.ServerID)
 	}
+	if res.OK && res.UserID != "" && cfg.UserID == "" {
+		_ = h.svc.SetPreferenceValue("jellyfin_user_id", res.UserID)
+	}
 	writeJSON(w, http.StatusOK, res)
 }
 
@@ -81,7 +100,11 @@ func (h *Handler) handleJellyfinSearch(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "q is required"})
 		return
 	}
-	cands, err := h.jellyClient().Search(r.Context(), h.jellyCfg(), q, r.URL.Query().Get("category"))
+	cat := r.URL.Query().Get("category")
+	if cat == "" {
+		cat = r.URL.Query().Get("type")
+	}
+	cands, err := h.jellyClient().Search(r.Context(), h.jellyCfg(), q, cat)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
@@ -117,21 +140,55 @@ func groupEpisodes(eps []jellyfin.Episode) []service.JellyfinSeasonEpisodes {
 	return out
 }
 
+func mapSeasonGroups(groups []jellyfin.SeasonGroup) []service.JellyfinSeasonEpisodes {
+	out := make([]service.JellyfinSeasonEpisodes, 0, len(groups))
+	for _, g := range groups {
+		sn := 0
+		hasNum := false
+		if g.SeasonNum != nil && *g.SeasonNum >= 1 {
+			sn = *g.SeasonNum
+			hasNum = true
+		}
+		eps := make([]models.PartEpisode, 0, len(g.Episodes))
+		for _, e := range g.Episodes {
+			eps = append(eps, models.PartEpisode{
+				EpisodeNum:        e.EpisodeNum,
+				Title:             e.Title,
+				JellyfinEpisodeID: e.ItemID,
+				DurationSec:       e.DurationSec,
+			})
+		}
+		out = append(out, service.JellyfinSeasonEpisodes{
+			SeasonNum: sn,
+			HasNum:    hasNum,
+			SeasonID:  g.SeasonID,
+			Label:     g.Name,
+			Episodes:  eps,
+		})
+	}
+	return out
+}
+
+func (h *Handler) linkJellyfinItemObj(r *http.Request, mediaID string, item jellyfin.Item) (models.MediaEntry, int, error) {
+	cfg := h.jellyCfg()
+	var seasons []service.JellyfinSeasonEpisodes
+	if strings.EqualFold(item.Type, "Series") {
+		groups, err := h.jellyClient().GetSeriesSeasons(r.Context(), cfg, item.ID)
+		if err != nil {
+			return models.MediaEntry{}, 0, err
+		}
+		seasons = mapSeasonGroups(groups)
+	}
+	return h.svc.LinkJellyfinItem(mediaID, item.ID, seasons)
+}
+
 func (h *Handler) linkJellyfinForEntry(r *http.Request, mediaID, itemID string) (models.MediaEntry, int, error) {
 	cfg := h.jellyCfg()
 	item, err := h.jellyClient().GetItem(r.Context(), cfg, itemID)
 	if err != nil {
 		return models.MediaEntry{}, 0, err
 	}
-	var seasons []service.JellyfinSeasonEpisodes
-	if strings.EqualFold(item.Type, "Series") {
-		eps, err := h.jellyClient().GetEpisodes(r.Context(), cfg, itemID)
-		if err != nil {
-			return models.MediaEntry{}, 0, err
-		}
-		seasons = groupEpisodes(eps)
-	}
-	return h.svc.LinkJellyfinItem(mediaID, itemID, seasons)
+	return h.linkJellyfinItemObj(r, mediaID, item)
 }
 
 func (h *Handler) handleJellyfinLink(w http.ResponseWriter, r *http.Request) {
@@ -191,7 +248,13 @@ func (h *Handler) handleJellyfinSync(w http.ResponseWriter, r *http.Request) {
 		if e.Category == models.CategoryManga {
 			continue
 		}
-		candidates = append(candidates, jellyfin.EntryCandidate{ID: e.ID, Title: e.Title, TMDBID: e.TMDBID, AniListID: e.AniListID})
+		candidates = append(candidates, jellyfin.EntryCandidate{
+			ID:        e.ID,
+			Title:     e.Title,
+			AltTitles: e.AltTitles,
+			TMDBID:    e.TMDBID,
+			AniListID: e.AniListID,
+		})
 	}
 	items, err := h.jellyClient().ListLibraryItems(r.Context(), cfg)
 	if err != nil {
@@ -201,13 +264,22 @@ func (h *Handler) handleJellyfinSync(w http.ResponseWriter, r *http.Request) {
 	matchedEntries := 0
 	matchedEpisodes := 0
 	unmatched := 0
+	unmatchedItems := []jellyfin.Candidate{}
 	for _, item := range items {
 		mediaID, ok := jellyfin.MatchItem(item, candidates)
 		if !ok {
 			unmatched++
+			unmatchedItems = append(unmatchedItems, jellyfin.Candidate{
+				ID:        item.ID,
+				Name:      item.Name,
+				Year:      item.ProductionYear,
+				Type:      item.Type,
+				TMDBID:    item.ProviderIDs["Tmdb"],
+				AniListID: item.ProviderIDs["AniList"],
+			})
 			continue
 		}
-		_, eps, err := h.linkJellyfinForEntry(r, mediaID, item.ID)
+		_, eps, err := h.linkJellyfinItemObj(r, mediaID, item)
 		if err != nil {
 			unmatched++
 			continue
@@ -220,6 +292,7 @@ func (h *Handler) handleJellyfinSync(w http.ResponseWriter, r *http.Request) {
 		"matchedEntries":      matchedEntries,
 		"matchedEpisodes":     matchedEpisodes,
 		"unmatchedLocalItems": unmatched,
+		"unmatchedItems":      unmatchedItems,
 		"lastSyncAt":          h.svc.GetJellyfinConfig().LastSyncAt,
 	})
 }
