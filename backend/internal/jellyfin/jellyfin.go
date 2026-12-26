@@ -26,6 +26,7 @@ type Config struct {
 	PublicURL   string
 	APIKey      string
 	ServerID    string
+	UserID      string
 }
 
 // Item is a Jellyfin Series/Movie/Episode.
@@ -133,14 +134,21 @@ type PublicInfo struct {
 
 // TestResult is the outcome of a connection test.
 type TestResult struct {
-	OK             bool   `json:"ok"`
-	ServerName     string `json:"serverName"`
-	ServerID       string `json:"serverId"`
-	LibrariesCount int    `json:"librariesCount"`
-	Error          string `json:"error,omitempty"`
+	OK                  bool   `json:"ok"`
+	ServerName          string `json:"serverName"`
+	ServerID            string `json:"serverId"`
+	UserID              string `json:"userId,omitempty"`
+	LibrariesCount      int    `json:"librariesCount"`
+	SeriesCount         int    `json:"seriesCount"`
+	MoviesCount         int    `json:"moviesCount"`
+	MusicPlaylistsCount int    `json:"musicPlaylistsCount"`
+	MusicAlbumsCount    int    `json:"musicAlbumsCount"`
+	MusicTracksCount    int    `json:"musicTracksCount"`
+	Error               string `json:"error,omitempty"`
 }
 
-// TestConnection verifies public info then the API key via VirtualFolders.
+// TestConnection verifies public info then the API key via VirtualFolders,
+// and best-effort collects library and music playlist counts.
 func (c *Client) TestConnection(ctx context.Context, cfg Config) TestResult {
 	var info PublicInfo
 	if err := c.get(ctx, cfg, "/System/Info/Public", &info, false); err != nil {
@@ -150,7 +158,33 @@ func (c *Client) TestConnection(ctx context.Context, cfg Config) TestResult {
 	if err := c.get(ctx, cfg, "/Library/VirtualFolders", &folders, true); err != nil {
 		return TestResult{OK: false, ServerName: info.ServerName, ServerID: info.ID, Error: "Jellyfin API key rejected or server error: " + err.Error()}
 	}
-	return TestResult{OK: true, ServerName: info.ServerName, ServerID: info.ID, LibrariesCount: len(folders)}
+	res := TestResult{
+		OK:             true,
+		ServerName:     info.ServerName,
+		ServerID:       info.ID,
+		LibrariesCount: len(folders),
+	}
+	if uid, err := c.ResolveUserID(ctx, cfg); err == nil && uid != "" {
+		res.UserID = uid
+		cfg.UserID = uid
+	}
+	// Best-effort counts via /Items/Counts (Jellyfin 10.8+ / 12+).
+	var counts struct {
+		MovieCount  int `json:"MovieCount"`
+		SeriesCount int `json:"SeriesCount"`
+		AlbumCount  int `json:"AlbumCount"`
+		SongCount   int `json:"SongCount"`
+	}
+	if err := c.get(ctx, cfg, "/Items/Counts", &counts, true); err == nil {
+		res.MoviesCount = counts.MovieCount
+		res.SeriesCount = counts.SeriesCount
+		res.MusicAlbumsCount = counts.AlbumCount
+		res.MusicTracksCount = counts.SongCount
+	}
+	if playlists, err := c.ListMusicPlaylists(ctx, cfg); err == nil {
+		res.MusicPlaylistsCount = len(playlists)
+	}
+	return res
 }
 
 func providerID(item Item, wanted string) string {
@@ -234,12 +268,13 @@ func (c *Client) GetEpisodes(ctx context.Context, cfg Config, seriesID string) (
 type EntryCandidate struct {
 	ID        string
 	Title     string
+	AltTitles []string
 	TMDBID    *int
 	AniListID *int
 }
 
 // MatchItem finds an entry for a Jellyfin item: exact provider IDs first,
-// then normalized title similarity >= 0.85.
+// then normalized title (or alt title) similarity >= 0.85.
 func MatchItem(item Item, entries []EntryCandidate) (string, bool) {
 	tmdb := providerID(item, "tmdb")
 	ani := providerID(item, "anilist")
@@ -265,6 +300,11 @@ func MatchItem(item Item, entries []EntryCandidate) (string, bool) {
 	bestID := ""
 	for _, e := range entries {
 		score := TitleSimilarity(e.Title, item.Name)
+		for _, alt := range e.AltTitles {
+			if s := TitleSimilarity(alt, item.Name); s > score {
+				score = s
+			}
+		}
 		if score > best {
 			best, bestID = score, e.ID
 		}
