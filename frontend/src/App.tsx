@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CategoryView } from './components/CategoryView';
 import { DetailView } from './components/DetailView';
 import { EntryModal, type EntryFormPayload } from './components/EntryModal';
+import { HomeCustomizeDrawer } from './components/HomeCustomizeDrawer';
 import { HomeView } from './components/HomeView';
 import { SectionManagerModal } from './components/SectionManagerModal';
 import { SettingsView } from './components/SettingsView';
@@ -9,6 +10,11 @@ import { Sidebar } from './components/Sidebar';
 import { SpotlightSearchModal } from './components/SpotlightSearchModal';
 import { TopBar } from './components/TopBar';
 import { useTheme } from './hooks/useTheme';
+import {
+  DEFAULT_HOME_LAYOUT,
+  parseHomeLayout,
+  type HomeLayoutConfig,
+} from './utils/homeLayout';
 import { apiClient } from './services/api';
 import {
   createEmptyState,
@@ -52,6 +58,8 @@ export default function App() {
   const [route, setRoute] = useState<AppRoute>({ view: 'home' });
 
   const [userPrefs, setUserPrefs] = useState<UserPreferences>(DEFAULT_USER_PREFS);
+  const [homeLayout, setHomeLayout] = useState<HomeLayoutConfig>(DEFAULT_HOME_LAYOUT);
+  const [homeCustomizeOpen, setHomeCustomizeOpen] = useState(false);
   const [lastExportedAt, setLastExportedAt] = useState<string | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -184,6 +192,7 @@ export default function App() {
           ),
         };
         setUserPrefs(nextUserPrefs);
+        setHomeLayout(parseHomeLayout(boot.preferences.homeLayoutJson));
         setCategoryFilterOpen(nextUserPrefs.defaultCategoryFilterRailOpen);
         setSidebarCollapsed(Boolean(boot.preferences.sidebarCollapsed));
         setLastExportedAt(boot.preferences.lastExportedAt || null);
@@ -234,6 +243,20 @@ export default function App() {
           `Preference sync failed: ${err instanceof Error ? err.message : 'error'}`
         );
       });
+    },
+    [showNotice]
+  );
+
+  const handleUpdateHomeLayout = useCallback(
+    (next: HomeLayoutConfig) => {
+      setHomeLayout(next);
+      void apiClient
+        .updatePreferences({ homeLayoutJson: JSON.stringify(next) })
+        .catch((err) => {
+          showNotice(
+            `Home layout sync failed: ${err instanceof Error ? err.message : 'error'}`
+          );
+        });
     },
     [showNotice]
   );
@@ -1402,14 +1425,16 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
         {route.view !== 'detail' && (
           <TopBar
             title={topBarTitle}
-            overlayHero={hasHeroBanner}
+            overlayHero={hasHeroBanner && homeLayout.heroSource !== 'hidden'}
             resolvedTheme={resolved}
             scrollContainerRef={mainScrollRef}
             showFilterToggle={showFilterToggle}
             filterActive={categoryFilterOpen}
             showSectionManager={showSectionManagerBtn}
+            showHomeCustomize={route.view === 'home'}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
             onOpenSearch={() => setSpotlightOpen(true)}
+            onOpenHomeCustomize={() => setHomeCustomizeOpen(true)}
             onToggleFilter={() => setCategoryFilterOpen((v) => !v)}
             onOpenSectionManager={() => {
               if (route.view === 'category') {
@@ -1425,6 +1450,7 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
               state={state}
               resolvedTheme={resolved}
               defaultQuickSlot={userPrefs.defaultHomeQuickSlot}
+              homeLayout={homeLayout}
               onOpenEntry={openEntryDetail}
               onQuickIncrement={(entryId) => {
                 const target = state.entries.find((e) => e.id === entryId);
@@ -1529,6 +1555,13 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
       </main>
 
       {/* In-Place macOS Spotlight Search Command Palette Overlay */}
+      <HomeCustomizeDrawer
+        open={homeCustomizeOpen}
+        layout={homeLayout}
+        onChange={handleUpdateHomeLayout}
+        onClose={() => setHomeCustomizeOpen(false)}
+      />
+
       <SpotlightSearchModal
         open={spotlightOpen}
         state={state}
