@@ -711,10 +711,12 @@ export const apiClient = {
 
   lookup(
     category: MainCategory,
-    q: string
+    q: string,
+    opts?: { fuzzy?: boolean }
   ): Promise<{ results: LookupCandidate[] }> {
+    const fuzzyParam = opts?.fuzzy ? '&fuzzy=1' : '';
     return requestJson<{ results: LookupCandidate[] }>(
-      `/api/v1/lookup?category=${encodeURIComponent(category)}&q=${encodeURIComponent(q)}`
+      `/api/v1/lookup?category=${encodeURIComponent(category)}&q=${encodeURIComponent(q)}${fuzzyParam}`
     );
   },
 

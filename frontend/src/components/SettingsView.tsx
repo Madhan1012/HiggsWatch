@@ -47,6 +47,7 @@ import {
   VisualIconPicker,
 } from './AppleIcons';
 import { AutomatedBackupsCard } from './AutomatedBackupsCard';
+import { BulkAddByNamesCard } from './BulkAddByNamesCard';
 import { PlaybackSourcesCard } from './PlaybackSourcesCard';
 import { ConfirmDialog } from './ConfirmDialog';
 import { MetadataScannerCard } from './MetadataScannerCard';
@@ -1665,6 +1666,12 @@ export function SettingsView({
                   </div>
                 )}
               </div>
+
+              {/* 2b. Bulk Add / Upload by Names (typo-tolerant fuzzy matching) */}
+              <BulkAddByNamesCard
+                state={state}
+                onLibraryChanged={onRefreshLibrary}
+              />
 
               {/* 3. Routine Metadata Scanner + Review Queue */}
               <MetadataScannerCard
