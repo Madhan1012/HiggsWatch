@@ -99,6 +99,9 @@ var (
 	reSeasonWord   = regexp.MustCompile(`(?i)\bseason\s*[-:]?\s*(\d{1,2})\b`)
 	reSeasonOrd    = regexp.MustCompile(`(?i)\b(\d{1,2})(?:nd|rd|th)\s+season\b`)
 	reSeasonShort  = regexp.MustCompile(`(?i)(?:^|[\s(\[|/\-])S(\d{1,2})(?:$|[\s)\]|/\-])`)
+	rePartCour     = regexp.MustCompile(`(?i)\b(?:part|cour)\s*(\d{1,2})\b`)
+	reRomanSeason  = regexp.MustCompile(`(?:^|\s)(II|III|IV|V)(?:$|[\s)\]|/\-:,!])`)
+	reSequelX      = regexp.MustCompile(`\s+X(?:$|[\s\[\(|])`)
 	reSeasonDate   = regexp.MustCompile(`(?i)\[\s*20\d{2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\s*\]`)
 	reBracketTags  = regexp.MustCompile(`(?i)[\[\(]\s*(?:english\s+sub|en\s+sub|eng\s+sub|multi-?sub|full\s+series|all\s+seasons|en\s+sub\s*/\s*jp\s+dub|jp\s+dub|muse\s+(?:in|asia)|ani-?one\s*(?:asia|india)?|s\d{1,2}|season\s*\d{1,2})\s*[\]\)]`)
 	reChannelTail  = regexp.MustCompile(`(?i)(?:【[^】]*】|\|\s*muse\s*(?:in|asia)\b|\|\s*ani-?one\s*(?:asia|india)?\b)`)
@@ -142,6 +145,32 @@ func NormalizePlaylistTitle(raw string) NormalizedPlaylist {
 					v := n
 					seasonHint = &v
 					break
+				}
+			}
+		}
+		if seasonHint == nil {
+			if m := rePartCour.FindStringSubmatch(raw); m != nil {
+				if n, err := strconv.Atoi(m[1]); err == nil && n > 0 && n <= 20 {
+					v := n
+					seasonHint = &v
+				}
+			}
+		}
+		if seasonHint == nil {
+			if m := reRomanSeason.FindStringSubmatch(raw); m != nil {
+				switch m[1] {
+				case "II":
+					v := 2
+					seasonHint = &v
+				case "III":
+					v := 3
+					seasonHint = &v
+				case "IV":
+					v := 4
+					seasonHint = &v
+				case "V":
+					v := 5
+					seasonHint = &v
 				}
 			}
 		}
@@ -197,6 +226,13 @@ func NormalizePlaylistTitle(raw string) NormalizedPlaylist {
 	s = reSeasonWord.ReplaceAllString(s, " ")
 	s = reSeasonOrd.ReplaceAllString(s, " ")
 	s = reSeasonShort.ReplaceAllString(s, " ")
+	s = rePartCour.ReplaceAllString(s, " ")
+	s = reRomanSeason.ReplaceAllString(s, " ")
+	if !isMega && seasonHint == nil && reSequelX.MatchString(s) {
+		v := 2
+		seasonHint = &v
+		s = reSequelX.ReplaceAllString(s, " ")
+	}
 	s = reCJK.ReplaceAllString(s, " ")
 	s = strings.NewReplacer("×", " x ", "✕", " x ").Replace(s)
 	s = strings.TrimSpace(reMultiSpace.ReplaceAllString(s, " "))

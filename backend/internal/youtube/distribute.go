@@ -98,7 +98,8 @@ func DistributeEpisodes(in []Episode, parts []PartInfo) []PlaylistGroup {
 
 	groups := map[string]*PlaylistGroup{}
 	seen := map[string]map[int]bool{}
-	add := func(partIdx, local int, ep Episode) {
+	explicitSeasonTagged := map[string]bool{}
+	add := func(partIdx, local int, ep Episode, explicitTag bool) {
 		if local <= 0 {
 			return
 		}
@@ -110,6 +111,9 @@ func DistributeEpisodes(in []Episode, parts []PartInfo) []PlaylistGroup {
 			return
 		}
 		seen[pid][local] = true
+		if explicitTag {
+			explicitSeasonTagged[pid] = true
+		}
 		g := groups[pid]
 		if g == nil {
 			g = &PlaylistGroup{PartID: pid}
@@ -189,7 +193,7 @@ func DistributeEpisodes(in []Episode, parts []PartInfo) []PlaylistGroup {
 		// splits labeled Season 1..4 map cleanly without dropping seasons.
 		if isCumulative && overall > 0 {
 			if idx, local, ok := rangePart(overall); ok {
-				add(idx, local, ep)
+				add(idx, local, ep, seasonTag > 0)
 				continue
 			}
 		}
@@ -203,34 +207,52 @@ func DistributeEpisodes(in []Episode, parts []PartInfo) []PlaylistGroup {
 				if local <= 0 && overall > 0 {
 					local = overall - offsets[cands[0]]
 				}
-				add(cands[0], local, ep)
+				add(cands[0], local, ep, true)
 				continue
 			}
 			// Split season (multiple parts share a season number): use overall ranges.
 			if idx, local, ok := rangePart(overall); ok {
-				add(idx, local, ep)
+				add(idx, local, ep, true)
 				continue
 			}
-			add(cands[0], seasonEp, ep)
+			add(cands[0], seasonEp, ep, true)
 			continue
 		}
 		if overall > 0 {
 			if idx, local, ok := rangePart(overall); ok {
-				add(idx, local, ep)
+				add(idx, local, ep, false)
 				continue
 			}
 			if len(sorted) == 1 {
-				add(0, overall, ep)
+				add(0, overall, ep, false)
 			}
 			continue
 		}
 		// Unnumbered entries are skipped in distribution mode.
 	}
 
+	// Block minor cross-season spillover (e.g. 3 extra specials numbered 23-25
+	// spilling into Season 2 of a 25-ep season) unless explicit S#E# tags were
+	// present or the spilled episodes meet the minimum coverage floor.
+	hasLaterFullPart := false
+	for i := 1; i < len(sorted); i++ {
+		if g, ok := groups[sorted[i].ID]; ok {
+			if okFloor, _ := CheckCoverageFloor(len(g.Episodes), sorted[i].Total); okFloor {
+				hasLaterFullPart = true
+				break
+			}
+		}
+	}
+
 	out := make([]PlaylistGroup, 0, len(groups))
-	for _, p := range sorted {
+	for i, p := range sorted {
 		if g, ok := groups[p.ID]; ok {
-			sort.Slice(g.Episodes, func(i, j int) bool { return g.Episodes[i].EpisodeNum < g.Episodes[j].EpisodeNum })
+			if i > 0 && !explicitSeasonTagged[p.ID] && !hasLaterFullPart && len(explicitSeasonTagged) == 0 {
+				if okFloor, _ := CheckCoverageFloor(len(g.Episodes), p.Total); !okFloor {
+					continue
+				}
+			}
+			sort.Slice(g.Episodes, func(a, b int) bool { return g.Episodes[a].EpisodeNum < g.Episodes[b].EpisodeNum })
 			out = append(out, *g)
 		}
 	}
