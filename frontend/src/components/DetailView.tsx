@@ -1842,14 +1842,20 @@ export function DetailView({
               className="font-display text-[19px] font-bold"
               style={{ color: 'var(--label)' }}
             >
-              {partModalMode === 'add' ? 'Add Season / Part' : 'Edit Part'}
+              {partModalMode === 'add'
+                ? entry.category === 'manga'
+                  ? 'Add Part / Arc'
+                  : 'Add Season / Part'
+                : entry.category === 'manga'
+                ? 'Edit Part / Arc'
+                : 'Edit Part'}
             </h3>
 
             {partError && (
               <p
                 role="alert"
                 className="text-[13px] font-medium"
-                style={{ color: 'var(--red)' }}
+                style={{ color: 'var(--label-2)' }}
               >
                 {partError}
               </p>
@@ -1869,8 +1875,8 @@ export function DetailView({
                 autoFocus
                 value={partLabelDraft}
                 onChange={(e) => setPartLabelDraft(e.target.value)}
-                placeholder="Season 5"
-                className="h-10 w-full rounded-[11px] px-3 text-[14px]"
+                placeholder={entry.category === 'manga' ? 'e.g. Volume 1 / Arc 2' : 'Season 5'}
+                className="h-10 w-full rounded-[11px] px-3 text-base sm:text-[14px]"
                 style={{
                   backgroundColor: 'var(--surface-2)',
                   color: 'var(--label)',
@@ -1895,7 +1901,7 @@ export function DetailView({
                 value={partTotalDraft}
                 onChange={(e) => setPartTotalDraft(e.target.value)}
                 placeholder="Ongoing"
-                className="tabular-nums h-10 w-full rounded-[11px] px-3 text-[14px]"
+                className="tabular-nums h-10 w-full rounded-[11px] px-3 text-base sm:text-[14px]"
                 style={{
                   backgroundColor: 'var(--surface-2)',
                   color: 'var(--label)',
@@ -1904,28 +1910,30 @@ export function DetailView({
               />
             </div>
 
-            <div className="space-y-1.5">
-              <label
-                htmlFor="part-url-input"
-                className="block text-[12.5px] font-medium"
-                style={{ color: 'var(--label-2)' }}
-              >
-                Season / Part Stream URL (optional)
-              </label>
-              <input
-                id="part-url-input"
-                type="url"
-                value={partUrlDraft}
-                onChange={(e) => setPartUrlDraft(e.target.value)}
-                placeholder="https://…"
-                className="h-10 w-full rounded-[11px] px-3 text-[14px]"
-                style={{
-                  backgroundColor: 'var(--surface-2)',
-                  color: 'var(--label)',
-                  boxShadow: 'inset 0 0 0 1px var(--hairline)',
-                }}
-              />
-            </div>
+            {entry.category !== 'manga' && (
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="part-url-input"
+                  className="block text-[12.5px] font-medium"
+                  style={{ color: 'var(--label-2)' }}
+                >
+                  Season / Part Stream URL (optional)
+                </label>
+                <input
+                  id="part-url-input"
+                  type="url"
+                  value={partUrlDraft}
+                  onChange={(e) => setPartUrlDraft(e.target.value)}
+                  placeholder="https://…"
+                  className="h-10 w-full rounded-[11px] px-3 text-base sm:text-[14px]"
+                  style={{
+                    backgroundColor: 'var(--surface-2)',
+                    color: 'var(--label)',
+                    boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                  }}
+                />
+              </div>
+            )}
 
             <div className="flex justify-end gap-2 pt-2">
               <button

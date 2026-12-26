@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Image as ImageIcon, Loader2, Plus, Sparkles, X } from 'lucide-react';
+import { ChevronDown, Image as ImageIcon, Loader2, Plus, Sparkles, X } from 'lucide-react';
 import { apiClient, type LookupCandidate, type LookupDetailPart } from '../services/api';
 import {
   getCategorySections,
@@ -110,6 +110,7 @@ export function EntryModal({
   const [lookupOpen, setLookupOpen] = useState(false);
   const [lookupError, setLookupError] = useState<string | null>(null);
 
+  const [linksOpen, setLinksOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const catSubcategories = useMemo(
@@ -117,15 +118,43 @@ export function EntryModal({
     [state.subcategories, category]
   );
 
-  const catSections = useMemo(
-    () => getCategorySections(state, category),
-    [state, category]
-  );
+  // Exclude isRewatchColumn from the section dropdown so Rewatch/Reread lives solely in the flag control.
+  // Also place To Watch / To Read first logically (especially for Movies).
+  const catSections = useMemo(() => {
+    const raw = getCategorySections(state, category);
+    const filtered = raw.filter(
+      (s) => !s.isRewatchColumn || (mode === 'edit' && editingEntry?.sectionId === s.id)
+    );
+    return [...filtered].sort((a, b) => {
+      const aToWatch = a.quickSlot === 'to_watch' ? 0 : 1;
+      const bToWatch = b.quickSlot === 'to_watch' ? 0 : 1;
+      if (aToWatch !== bToWatch) return aToWatch - bToWatch;
+      return a.order - b.order;
+    });
+  }, [state, category, mode, editingEntry?.sectionId]);
+
+  const titlePlaceholder =
+    category === 'manga'
+      ? 'e.g. Vagabond'
+      : category === 'movie'
+      ? 'e.g. Spirited Away'
+      : 'e.g. Overlord';
+
+  const linksSetCount = useMemo(() => {
+    let count = 0;
+    if (coverUrl.trim()) count++;
+    if (bannerUrl.trim()) count++;
+    if (streamUrl.trim()) count++;
+    if (category !== 'manga' && youtubeVideoDraft.trim()) count++;
+    if (category !== 'manga' && jellyfinItemId.trim()) count++;
+    return count;
+  }, [coverUrl, bannerUrl, streamUrl, category, youtubeVideoDraft, jellyfinItemId]);
 
   // Initialize fields on open
   useEffect(() => {
     if (!open) return;
     setError(null);
+    setLinksOpen(false);
     setCoverBroken(false);
     setLabelDraft('');
     setOverwriteManual(false);
@@ -139,7 +168,12 @@ export function EntryModal({
     setDetailLoadingId(null);
 
     if (mode === 'edit' && editingEntry) {
-      const effSec = getEffectiveSectionId(editingEntry, state.sections);
+      // Keep the entry's underlying non-rewatch sectionId selected; isRewatch is edited via the flag pill.
+      const allCatSecs = getCategorySections(state, editingEntry.category);
+      const rawSec = allCatSecs.find((s) => s.id === editingEntry.sectionId);
+      const effSec = rawSec && !rawSec.isRewatchColumn
+        ? rawSec.id
+        : allCatSecs.find((s) => !s.isRewatchColumn)?.id ?? getEffectiveSectionId(editingEntry, state.sections);
       setTitle(editingEntry.title);
       setCategory(editingEntry.category);
       setSubcategory(editingEntry.subcategory);
@@ -167,7 +201,7 @@ export function EntryModal({
       const subs = state.subcategories[cat] ?? [];
       const secs = getCategorySections(state, cat);
       const defaultSec =
-        secs.find((s) => s.quickSlot === 'watching') ??
+        secs.find((s) => s.quickSlot === 'to_watch') ??
         secs.find((s) => !s.isRewatchColumn) ??
         secs[0];
 
@@ -205,7 +239,7 @@ export function EntryModal({
     }
     if (!catSections.some((s) => s.id === sectionId)) {
       const defaultSec =
-        catSections.find((s) => s.quickSlot === 'watching') ??
+        catSections.find((s) => s.quickSlot === 'to_watch') ??
         catSections.find((s) => !s.isRewatchColumn) ??
         catSections[0];
       setSectionId(defaultSec?.id ?? '');
@@ -274,22 +308,31 @@ export function EntryModal({
       return;
     }
     if (!isValidOptionalUrl(coverUrl, true)) {
+      setLinksOpen(true);
       setError('Cover URL must be a valid http(s) URL.');
       return;
     }
     if (!isValidOptionalUrl(bannerUrl, true)) {
+      setLinksOpen(true);
       setError('Banner URL must be a valid http(s) URL.');
       return;
     }
     if (!isValidOptionalUrl(streamUrl, false)) {
+      setLinksOpen(true);
       setError('Streaming/Site URL must be a valid http(s) URL.');
       return;
     }
-    if (jellyfinItemId.trim() && !/^[A-Za-z0-9_-]{1,64}$/.test(jellyfinItemId.trim())) {
+    if (
+      category !== 'manga' &&
+      jellyfinItemId.trim() &&
+      !/^[A-Za-z0-9_-]{1,64}$/.test(jellyfinItemId.trim())
+    ) {
+      setLinksOpen(true);
       setError('Jellyfin Item ID must contain only letters, numbers, "-" or "_".');
       return;
     }
     const parsedYouTubeVideoId = (() => {
+      if (category === 'manga') return '';
       const raw = youtubeVideoDraft.trim();
       if (!raw) return '';
       const watch = raw.match(/[?&]v=([A-Za-z0-9_-]{11})/);
@@ -300,7 +343,12 @@ export function EntryModal({
       if (shorts) return shorts[1];
       return raw;
     })();
-    if (parsedYouTubeVideoId && !/^[A-Za-z0-9_-]{11}$/.test(parsedYouTubeVideoId)) {
+    if (
+      category !== 'manga' &&
+      parsedYouTubeVideoId &&
+      !/^[A-Za-z0-9_-]{11}$/.test(parsedYouTubeVideoId)
+    ) {
+      setLinksOpen(true);
       setError('YouTube video must be a valid 11-character video ID or URL.');
       return;
     }
@@ -361,8 +409,12 @@ export function EntryModal({
       coverSource: coverUrl.trim() ? coverSource || 'manual' : '',
       bannerSource: bannerUrl.trim() ? bannerSource || 'manual' : '',
       streamUrl: streamUrl.trim() || undefined,
-      jellyfinItemId: jellyfinItemId.trim() || undefined,
-      youtubeVideoId: parsedYouTubeVideoId || undefined,
+      ...(category !== 'manga'
+        ? {
+            jellyfinItemId: jellyfinItemId.trim() || undefined,
+            youtubeVideoId: parsedYouTubeVideoId || undefined,
+          }
+        : {}),
       ...(altTitles.length > 0 ? { altTitles } : {}),
       clearAniListId,
       clearTmdbId,
@@ -558,7 +610,7 @@ export function EntryModal({
                     void handleTriggerLookup();
                   }
                 }}
-                placeholder="e.g. Overlord"
+                placeholder={titlePlaceholder}
                 className="h-11 min-w-0 flex-1 rounded-[12px] px-3.5 text-base font-medium sm:text-[15px]"
                 style={{
                   backgroundColor: 'var(--surface-2)',
@@ -792,7 +844,7 @@ export function EntryModal({
                     type="button"
                     aria-pressed={selected}
                     onClick={() => setCategory(cat)}
-                    className="h-10 rounded-[11px] text-base sm:text-[13.5px] font-semibold transition-all cursor-pointer"
+                    className="min-h-[44px] sm:min-h-0 h-10 rounded-[11px] text-base sm:text-[13.5px] font-semibold transition-all cursor-pointer"
                     style={{
                       backgroundColor: selected
                         ? 'var(--cta-primary-bg)'
@@ -840,13 +892,11 @@ export function EntryModal({
               </label>
               <MonochromeSelect
                 id="entry-section-select"
+                testId="entry-section-select"
                 value={sectionId}
                 options={catSections.map((sec) => ({ value: sec.id, label: sec.name }))}
                 onChange={(nextId) => {
                   setSectionId(nextId);
-                  const sec = catSections.find((s) => s.id === nextId);
-                  if (sec?.isRewatchColumn) setIsRewatch(true);
-                  else setIsRewatch(false);
                 }}
               />
             </div>
@@ -892,7 +942,7 @@ export function EntryModal({
                     type="button"
                     aria-pressed={tag.active}
                     onClick={tag.toggle}
-                    className="flex-1 rounded-full py-1.5 text-[12px] font-semibold transition-colors cursor-pointer"
+                    className="flex-1 min-h-[38px] sm:min-h-0 rounded-full py-1.5 text-[12px] font-semibold transition-colors cursor-pointer"
                     style={{
                       backgroundColor: tag.active
                         ? 'var(--active-pill-bg)'
@@ -912,6 +962,53 @@ export function EntryModal({
             </div>
           </div>
 
+          {/* Collapsible Links & Artwork section (collapsed by default in Add & Edit) */}
+          <div
+            className="rounded-[14px]"
+            style={{
+              backgroundColor: 'var(--surface-2)',
+              boxShadow: 'inset 0 0 0 1px var(--hairline)',
+            }}
+          >
+            <button
+              type="button"
+              data-testid="links-artwork-toggle"
+              aria-expanded={linksOpen}
+              onClick={() => setLinksOpen((v) => !v)}
+              className="flex min-h-[44px] w-full items-center justify-between gap-2 px-4 py-2.5 text-left cursor-pointer"
+            >
+              <span className="flex items-center gap-2">
+                <span
+                  className="text-[12.5px] font-semibold"
+                  style={{ color: 'var(--label)' }}
+                >
+                  Links &amp; Artwork
+                </span>
+                {linksSetCount > 0 && (
+                  <span
+                    className="tabular-nums rounded-full px-2 py-0.5 text-[10.5px] font-semibold"
+                    style={{
+                      backgroundColor: 'var(--surface)',
+                      color: 'var(--label-2)',
+                      boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                    }}
+                  >
+                    {linksSetCount} set
+                  </span>
+                )}
+              </span>
+              <ChevronDown
+                aria-hidden="true"
+                className={`h-4 w-4 transition-transform ${linksOpen ? 'rotate-180' : ''}`}
+                style={{ color: 'var(--label-3)' }}
+              />
+            </button>
+
+            {linksOpen && (
+              <div
+                className="space-y-4 border-t px-4 pt-3.5 pb-4"
+                style={{ borderColor: 'var(--hairline)' }}
+              >
           {/* Optional Cover Image URL (Portrait) + Banner URL (Landscape) with Provenance Pills */}
           <div className="space-y-3">
             <div className="space-y-1.5">
@@ -927,7 +1024,7 @@ export function EntryModal({
                   <span
                     className="rounded-full px-2 py-0.5 text-[10.5px] font-semibold capitalize"
                     style={{
-                      backgroundColor: 'var(--surface-2)',
+                      backgroundColor: 'var(--surface)',
                       color: 'var(--label-2)',
                       boxShadow: 'inset 0 0 0 1px var(--hairline)',
                     }}
@@ -943,7 +1040,7 @@ export function EntryModal({
                     aria-hidden="true"
                     className="flex aspect-[2/3] w-11 shrink-0 items-center justify-center rounded-[8px]"
                     style={{
-                      backgroundColor: 'var(--surface-2)',
+                      backgroundColor: 'var(--surface)',
                       color: 'var(--label-3)',
                       boxShadow: 'inset 0 0 0 1px var(--hairline)',
                     }}
@@ -988,7 +1085,7 @@ export function EntryModal({
                   placeholder="https://… (portrait official poster)"
                   className="h-10 flex-1 rounded-[11px] px-3 text-base sm:text-[13.5px]"
                   style={{
-                    backgroundColor: 'var(--surface-2)',
+                    backgroundColor: 'var(--surface)',
                     color: 'var(--label)',
                     boxShadow: 'inset 0 0 0 1px var(--hairline)',
                   }}
@@ -1014,7 +1111,7 @@ export function EntryModal({
                   <span
                     className="rounded-full px-2 py-0.5 text-[10.5px] font-semibold capitalize"
                     style={{
-                      backgroundColor: 'var(--surface-2)',
+                      backgroundColor: 'var(--surface)',
                       color: 'var(--label-2)',
                       boxShadow: 'inset 0 0 0 1px var(--hairline)',
                     }}
@@ -1029,7 +1126,7 @@ export function EntryModal({
                     aria-hidden="true"
                     className="flex aspect-[16/9] w-[76px] shrink-0 items-center justify-center rounded-[8px]"
                     style={{
-                      backgroundColor: 'var(--surface-2)',
+                      backgroundColor: 'var(--surface)',
                       color: 'var(--label-3)',
                       boxShadow: 'inset 0 0 0 1px var(--hairline)',
                     }}
@@ -1059,7 +1156,7 @@ export function EntryModal({
                   placeholder="https://… (widescreen hero banner)"
                   className="h-10 flex-1 rounded-[11px] px-3 text-base sm:text-[13.5px]"
                   style={{
-                    backgroundColor: 'var(--surface-2)',
+                    backgroundColor: 'var(--surface)',
                     color: 'var(--label)',
                     boxShadow: 'inset 0 0 0 1px var(--hairline)',
                   }}
@@ -1085,7 +1182,7 @@ export function EntryModal({
                   <span
                     className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium"
                     style={{
-                      backgroundColor: 'var(--surface-2)',
+                      backgroundColor: 'var(--surface)',
                       color: 'var(--label-2)',
                       boxShadow: 'inset 0 0 0 1px var(--hairline)',
                     }}
@@ -1105,7 +1202,7 @@ export function EntryModal({
                   <span
                     className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium"
                     style={{
-                      backgroundColor: 'var(--surface-2)',
+                      backgroundColor: 'var(--surface)',
                       color: 'var(--label-2)',
                       boxShadow: 'inset 0 0 0 1px var(--hairline)',
                     }}
@@ -1125,7 +1222,7 @@ export function EntryModal({
                   <span
                     className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium"
                     style={{
-                      backgroundColor: 'var(--surface-2)',
+                      backgroundColor: 'var(--surface)',
                       color: 'var(--label-2)',
                       boxShadow: 'inset 0 0 0 1px var(--hairline)',
                     }}
@@ -1141,6 +1238,83 @@ export function EntryModal({
                     </button>
                   </span>
                 )}
+              </div>
+            )}
+          </div>
+
+          {/* Optional Stream / Site URL */}
+          <div className="space-y-1.5">
+            <label
+              htmlFor="entry-stream-url"
+              className="block text-[12.5px] font-semibold"
+              style={{ color: 'var(--label-2)' }}
+            >
+              {category === 'manga' ? 'Reading Site URL (optional)' : 'Streaming / Site URL (optional)'}
+            </label>
+            <input
+              id="entry-stream-url"
+              type="url"
+              value={streamUrl}
+              onChange={(e) => setStreamUrl(e.target.value)}
+              placeholder="https://…"
+              className="h-10 w-full rounded-[11px] px-3 text-base sm:text-[13.5px]"
+              style={{
+                backgroundColor: 'var(--surface)',
+                color: 'var(--label)',
+                boxShadow: 'inset 0 0 0 1px var(--hairline)',
+              }}
+            />
+          </div>
+
+          {/* Optional Playback Sources: strictly hidden for Manga */}
+          {category !== 'manga' && (
+            <div className="space-y-3">
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="entry-youtube-video"
+                  className="block text-[12.5px] font-semibold"
+                  style={{ color: 'var(--label-2)' }}
+                >
+                  Official YouTube Video (Movies / OVAs, optional)
+                </label>
+                <input
+                  id="entry-youtube-video"
+                  type="text"
+                  value={youtubeVideoDraft}
+                  onChange={(e) => setYoutubeVideoDraft(e.target.value)}
+                  placeholder="https://www.youtube.com/watch?v=… or video ID"
+                  className="h-10 w-full rounded-[11px] px-3 text-base sm:text-[13.5px]"
+                  style={{
+                    backgroundColor: 'var(--surface)',
+                    color: 'var(--label)',
+                    boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                  }}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="entry-jellyfin-item"
+                  className="block text-[12.5px] font-semibold"
+                  style={{ color: 'var(--label-2)' }}
+                >
+                  Jellyfin Item ID (optional)
+                </label>
+                <input
+                  id="entry-jellyfin-item"
+                  type="text"
+                  value={jellyfinItemId}
+                  onChange={(e) => setJellyfinItemId(e.target.value)}
+                  placeholder="Local Series/Movie ID from Jellyfin (link via Detail → Sources)"
+                  className="h-10 w-full rounded-[11px] px-3 text-base sm:text-[13.5px]"
+                  style={{
+                    backgroundColor: 'var(--surface)',
+                    color: 'var(--label)',
+                    boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                  }}
+                />
+              </div>
+            </div>
+          )}
               </div>
             )}
           </div>
@@ -1189,78 +1363,6 @@ export function EntryModal({
               />
             </div>
           )}
-
-          {/* Optional Stream / Site URL */}
-          <div className="space-y-1.5">
-            <label
-              htmlFor="entry-stream-url"
-              className="block text-[12.5px] font-semibold"
-              style={{ color: 'var(--label-2)' }}
-            >
-              Streaming / Reading Site URL (optional)
-            </label>
-            <input
-              id="entry-stream-url"
-              type="url"
-              value={streamUrl}
-              onChange={(e) => setStreamUrl(e.target.value)}
-              placeholder="https://…"
-              className="h-10 w-full rounded-[11px] px-3 text-base sm:text-[13.5px]"
-              style={{
-                backgroundColor: 'var(--surface-2)',
-                color: 'var(--label)',
-                boxShadow: 'inset 0 0 0 1px var(--hairline)',
-              }}
-            />
-          </div>
-
-          {/* Optional Playback Sources: Jellyfin item + standalone YouTube video */}
-          <div className="space-y-3">
-            <div className="space-y-1.5">
-              <label
-                htmlFor="entry-youtube-video"
-                className="block text-[12.5px] font-semibold"
-                style={{ color: 'var(--label-2)' }}
-              >
-                Official YouTube Video (Movies / OVAs, optional)
-              </label>
-              <input
-                id="entry-youtube-video"
-                type="text"
-                value={youtubeVideoDraft}
-                onChange={(e) => setYoutubeVideoDraft(e.target.value)}
-                placeholder="https://www.youtube.com/watch?v=… or video ID"
-                className="h-10 w-full rounded-[11px] px-3 text-base sm:text-[13.5px]"
-                style={{
-                  backgroundColor: 'var(--surface-2)',
-                  color: 'var(--label)',
-                  boxShadow: 'inset 0 0 0 1px var(--hairline)',
-                }}
-              />
-            </div>
-            <div className="space-y-1.5">
-              <label
-                htmlFor="entry-jellyfin-item"
-                className="block text-[12.5px] font-semibold"
-                style={{ color: 'var(--label-2)' }}
-              >
-                Jellyfin Item ID (optional)
-              </label>
-              <input
-                id="entry-jellyfin-item"
-                type="text"
-                value={jellyfinItemId}
-                onChange={(e) => setJellyfinItemId(e.target.value)}
-                placeholder="Local Series/Movie ID from Jellyfin (link via Detail → Sources)"
-                className="h-10 w-full rounded-[11px] px-3 text-base sm:text-[13.5px]"
-                style={{
-                  backgroundColor: 'var(--surface-2)',
-                  color: 'var(--label)',
-                  boxShadow: 'inset 0 0 0 1px var(--hairline)',
-                }}
-              />
-            </div>
-          </div>
 
           {/* Optional Labels (Genre / Custom Chips) */}
           <div className="space-y-2">
