@@ -235,6 +235,9 @@ func (s *Scanner) syncYouTubeCatalogInternal(ctx context.Context, full bool) err
 	if s.yt == nil || s.svc == nil {
 		return nil
 	}
+	if inCD, until := s.IsProviderInCooldown("youtube"); inCD {
+		return fmt.Errorf("youtube paused until %s", until.Format("15:04 UTC"))
+	}
 	channels := youtube.ActiveChannels(s.ytIncludeIndia())
 	var anySuccess bool
 	var firstErr error
@@ -261,8 +264,9 @@ func (s *Scanner) syncYouTubeCatalogInternal(ctx context.Context, full bool) err
 			if firstErr == nil {
 				firstErr = fmt.Errorf("%s: %w", ch.Name, err)
 			}
-			// Preserve existing cached rows on error/429.
+			// Preserve existing cached rows on error/429 and trip 60m YouTube cooldown.
 			if errors.Is(err, youtube.ErrRateLimited) {
+				s.TripProviderCooldown("youtube", 3600)
 				break
 			}
 			continue
@@ -287,7 +291,7 @@ func (s *Scanner) paceYouTube(ctx context.Context) {
 	if s.disablePacing {
 		return
 	}
-	t := time.NewTimer(1500 * time.Millisecond)
+	t := time.NewTimer(3500 * time.Millisecond)
 	defer t.Stop()
 	select {
 	case <-ctx.Done():
@@ -486,6 +490,9 @@ func (s *Scanner) DiscoverYouTubeForMediaWithDebug(ctx context.Context, mediaID 
 // runYouTubeDiscoveryStage2 runs after Stage 1 metadata scanning completes.
 func (s *Scanner) runYouTubeDiscoveryStage2(ctx context.Context) {
 	if s.yt == nil || s.svc == nil || !s.ytDiscoveryEnabled() {
+		return
+	}
+	if inCD, _ := s.IsProviderInCooldown("youtube"); inCD {
 		return
 	}
 	if s.catalogIsStale() {
