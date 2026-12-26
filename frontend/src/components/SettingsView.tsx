@@ -13,6 +13,7 @@ import {
   Film,
   GripVertical,
   Layers,
+  Loader2,
   Palette,
   Plus,
   RotateCcw,
@@ -21,6 +22,7 @@ import {
   Tv,
   Upload,
 } from 'lucide-react';
+import { apiClient } from '../services/api';
 import {
   getCategorySections,
   getEffectiveSectionId,
@@ -499,6 +501,71 @@ export function SettingsView({
   };
 
   // Backup Export / Import Helpers
+  const [nameExportBusy, setNameExportBusy] = useState<'anime' | 'manga' | 'movie' | 'music' | null>(null);
+  const [nameExportMsg, setNameExportMsg] = useState<string | null>(null);
+
+  const downloadPlainTextList = (names: string[], filenameSlug: string) => {
+    const cleaned = names
+      .map((n) => n.replace(/\r?\n/g, ' ').trim())
+      .filter(Boolean);
+    const content = cleaned.join('\n') + (cleaned.length > 0 ? '\n' : '');
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `higgswatch-${filenameSlug}-${new Date().toISOString().slice(0, 10)}.txt`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    return cleaned.length;
+  };
+
+  const handleExportNamesOnly = async (target: 'anime' | 'manga' | 'movie' | 'music') => {
+    setNameExportBusy(target);
+    setNameExportMsg(null);
+    try {
+      if (target === 'music') {
+        const allNames: string[] = [];
+        const pageSize = 200;
+        let offset = 0;
+        for (let page = 0; page < 50; page++) {
+          const res = await apiClient.musicTracks(undefined, 'all', {
+            limit: pageSize,
+            offset,
+          });
+          const batch = res.tracks ?? [];
+          for (const t of batch) {
+            if (t.title) allNames.push(t.title);
+          }
+          offset += batch.length;
+          if (batch.length < pageSize || (res.total !== undefined && offset >= res.total)) {
+            break;
+          }
+        }
+        const count = downloadPlainTextList(allNames, 'music-names');
+        setNameExportMsg(
+          count > 0
+            ? `Exported ${count} Music track names.`
+            : 'No Music tracks found to export.'
+        );
+      } else {
+        const names = state.entries
+          .filter((e) => e.category === target)
+          .map((e) => e.title)
+          .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+        const slug = target === 'movie' ? 'movies-names' : `${target}-names`;
+        const label = target === 'movie' ? 'Movie' : target === 'anime' ? 'Anime' : 'Manga';
+        const count = downloadPlainTextList(names, slug);
+        setNameExportMsg(`Exported ${count} ${label} names.`);
+      }
+    } catch (err) {
+      setNameExportMsg(err instanceof Error ? err.message : 'Name export failed.');
+    } finally {
+      setNameExportBusy(null);
+    }
+  };
+
   const handleExportJson = () => {
     if (onExportJson) {
       void onExportJson();
@@ -1402,6 +1469,63 @@ export function SettingsView({
                     <Download className="h-4 w-4" />
                     <span>Export JSON</span>
                   </button>
+                </div>
+
+                {/* Names-only plain text list export */}
+                <div
+                  data-testid="export-names-only-section"
+                  className="mt-4 space-y-3 border-t pt-4"
+                  style={{ borderColor: 'var(--hairline)' }}
+                >
+                  <div>
+                    <h4
+                      className="text-[13.5px] font-semibold"
+                      style={{ color: 'var(--label)' }}
+                    >
+                      Export Names Only (.txt)
+                    </h4>
+                    <p
+                      className="mt-0.5 text-[12.5px]"
+                      style={{ color: 'var(--label-2)' }}
+                    >
+                      Download a plain text file with one title per line and nothing else.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {(
+                      [
+                        { id: 'anime' as const, label: 'Anime' },
+                        { id: 'manga' as const, label: 'Manga' },
+                        { id: 'movie' as const, label: 'Movies' },
+                        { id: 'music' as const, label: 'Music' },
+                      ]
+                    ).map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        data-testid={`export-names-${item.id}`}
+                        disabled={nameExportBusy !== null}
+                        onClick={() => void handleExportNamesOnly(item.id)}
+                        className="tv-btn-glass inline-flex min-h-[40px] sm:h-9 items-center gap-1.5 rounded-full px-4 text-[13px] font-semibold cursor-pointer disabled:opacity-60"
+                      >
+                        {nameExportBusy === item.id ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Download className="h-3.5 w-3.5" />
+                        )}
+                        <span>{item.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                  {nameExportMsg && (
+                    <p
+                      data-testid="export-names-status"
+                      className="text-[12.5px] font-medium"
+                      style={{ color: 'var(--label-2)' }}
+                    >
+                      {nameExportMsg}
+                    </p>
+                  )}
                 </div>
               </div>
 

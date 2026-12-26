@@ -895,12 +895,20 @@ export const apiClient = {
     );
   },
 
-  musicTracks(q?: string, source?: string): Promise<{ tracks: MusicTrack[] }> {
+  musicTracks(
+    q?: string,
+    source?: string,
+    opts?: { limit?: number; offset?: number }
+  ): Promise<{ tracks: MusicTrack[]; total?: number }> {
     const params = new URLSearchParams();
     if (q) params.set('q', q);
     if (source && source !== 'all') params.set('source', source);
+    if (opts?.limit !== undefined) params.set('limit', String(opts.limit));
+    if (opts?.offset !== undefined) params.set('offset', String(opts.offset));
     const qs = params.toString();
-    return requestJson<{ tracks: MusicTrack[] }>(`/api/v1/music/tracks${qs ? `?${qs}` : ''}`);
+    return requestJson<{ tracks: MusicTrack[]; total?: number }>(
+      `/api/v1/music/tracks${qs ? `?${qs}` : ''}`
+    );
   },
 
   linkYouTube(
