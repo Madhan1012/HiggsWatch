@@ -62,4 +62,59 @@ func TestLinkJellyfinPreservesYouTubeAndMasksKey(t *testing.T) {
 	}
 }
 
+func TestLinkJellyfinDoesNotMutateProgressOrArtwork(t *testing.T) {
+	conn, err := db.Open(filepath.Join(t.TempDir(), "jf2.db"))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer conn.Close()
+	svc := New(conn)
+	tot := 24
+	anime, err := svc.CreateMedia(CreateMediaInput{
+		Title:       "Frieren",
+		Category:    models.CategoryAnime,
+		Subcategory: "Default",
+		SectionID:   "anime-watching",
+		CoverURL:    "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/frieren.jpg",
+		BannerURL:   "https://s4.anilist.co/file/anilistcdn/media/anime/banner/frieren.jpg",
+		Parts:       []models.MediaPart{{ID: "p1", Label: "Season 1", Current: 9, Total: &tot, Order: 0}},
+	})
+	if err != nil {
+		t.Fatalf("create anime: %v", err)
+	}
+	linked, matched, err := svc.LinkJellyfinItem(anime.ID, "jf-frieren", []JellyfinSeasonEpisodes{{
+		SeasonNum: 1,
+		SeasonID:  "jf-s1",
+		Episodes:  []models.PartEpisode{{EpisodeNum: 1, Title: "Ep 1", JellyfinEpisodeID: "jf-e1"}},
+	}})
+	if err != nil || matched != 1 {
+		t.Fatalf("link anime: %v matched=%d", err, matched)
+	}
+	if linked.Title != "Frieren" || linked.CoverURL != anime.CoverURL || linked.BannerURL != anime.BannerURL {
+		t.Fatalf("anime metadata mutated: %+v", linked)
+	}
+	if linked.Parts[0].Current != 9 || linked.Parts[0].Total == nil || *linked.Parts[0].Total != 24 {
+		t.Fatalf("anime progress mutated: %+v", linked.Parts[0])
+	}
+
+	movie, err := svc.CreateMedia(CreateMediaInput{
+		Title:       "Your Name",
+		Category:    models.CategoryMovie,
+		Subcategory: "Anime",
+		SectionID:   "movie-to-watch",
+		CoverURL:    "https://image.tmdb.org/t/p/w500/yourname.jpg",
+		BannerURL:   "https://image.tmdb.org/t/p/original/yourname-bg.jpg",
+	})
+	if err != nil {
+		t.Fatalf("create movie: %v", err)
+	}
+	linkedMovie, matchedMovie, err := svc.LinkJellyfinItem(movie.ID, "jf-movie-1", nil)
+	if err != nil || matchedMovie != 0 {
+		t.Fatalf("link movie: %v matched=%d", err, matchedMovie)
+	}
+	if linkedMovie.JellyfinItemID != "jf-movie-1" || linkedMovie.CoverURL != movie.CoverURL || linkedMovie.BannerURL != movie.BannerURL {
+		t.Fatalf("movie metadata mutated: %+v", linkedMovie)
+	}
+}
+
 func strPtr(s string) *string { return &s }
