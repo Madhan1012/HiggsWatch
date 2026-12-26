@@ -83,13 +83,22 @@ export function CategoryView({
     [state, category]
   );
 
-  // Movies defaults to 'To Watch' (so seeded Demon Slayer shows immediately); Anime/Manga default to Watching/Reading
+  // Preferred default tab per category (falls back to first non-empty tab when count == 0)
   const defaultQuickSlot: QuickStatusSlot =
     category === 'movie' ? 'to_watch' : 'watching';
+
+  const preferredSlotOrder: QuickStatusSlot[] = useMemo(
+    () =>
+      category === 'movie'
+        ? ['to_watch', 'watching', 'rewatch']
+        : ['watching', 'to_watch', 'rewatch'],
+    [category]
+  );
 
   const [quickSlot, setQuickSlot] = useState<QuickStatusSlot | 'custom' | 'all'>(
     defaultQuickSlot
   );
+  const [userSelectedSlot, setUserSelectedSlot] = useState(false);
   const [selectedCustomSectionIds, setSelectedCustomSectionIds] = useState<string[]>([]);
   const [otherSectionsExpanded, setOtherSectionsExpanded] = useState(false);
 
@@ -113,6 +122,7 @@ export function CategoryView({
   const [draggingSectionId, setDraggingSectionId] = useState<string | null>(null);
 
   useEffect(() => {
+    setUserSelectedSlot(false);
     setQuickSlot(category === 'movie' ? 'to_watch' : 'watching');
     setSelectedCustomSectionIds([]);
     setOtherSectionsExpanded(false);
@@ -221,6 +231,23 @@ export function CategoryView({
     }
     return map;
   }, [filteredEntries, sections]);
+
+  // Auto-select the first non-empty quick tab when the user has not clicked a tab explicitly.
+  useEffect(() => {
+    if (userSelectedSlot || categoryEntries.length === 0) return;
+    const rawCounts = new Map<string, number>();
+    for (const entry of categoryEntries) {
+      const eff = getEffectiveSectionId(entry, sections);
+      rawCounts.set(eff, (rawCounts.get(eff) ?? 0) + 1);
+    }
+    const firstNonEmpty = preferredSlotOrder.find((slot) => {
+      const secId = quickSectionIds[slot];
+      return secId ? (rawCounts.get(secId) ?? 0) > 0 : false;
+    });
+    if (firstNonEmpty && quickSlot !== firstNonEmpty) {
+      setQuickSlot(firstNonEmpty);
+    }
+  }, [userSelectedSlot, categoryEntries, sections, preferredSlotOrder, quickSectionIds, quickSlot]);
 
   const toggleLabel = (lbl: string) => {
     setSelectedLabels((prev) =>
@@ -359,6 +386,7 @@ export function CategoryView({
                         role="tab"
                         aria-selected={active}
                         onClick={() => {
+                          setUserSelectedSlot(true);
                           setQuickSlot(tab.slot);
                           setSelectedCustomSectionIds([]);
                         }}
@@ -427,6 +455,7 @@ export function CategoryView({
                 <button
                   type="button"
                   onClick={() => {
+                    setUserSelectedSlot(true);
                     setQuickSlot(defaultQuickSlot);
                     setSelectedCustomSectionIds([]);
                   }}
@@ -750,6 +779,7 @@ export function CategoryView({
                         key={item.slot}
                         type="button"
                         onClick={() => {
+                          setUserSelectedSlot(true);
                           setQuickSlot(item.slot);
                           setSelectedCustomSectionIds([]);
                         }}

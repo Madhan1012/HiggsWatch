@@ -21,6 +21,7 @@ import {
   formatCardProgress,
   getCategorySections,
   getEffectiveSectionId,
+  isEntryFullyWatched,
   isEntryInCompletedSection,
   sanitizeUrl,
 } from '../services/storage';
@@ -886,6 +887,31 @@ export function DetailView({
       ? Math.min(100, Math.round((activePart.current / progressDenominator) * 100))
       : null;
 
+  const completedSection = useMemo(
+    () =>
+      sections.find(
+        (s) => !s.isRewatchColumn && /^completed$/i.test(s.name.trim())
+      ) ?? sections.find((s) => !s.isRewatchColumn && /completed/i.test(s.name)),
+    [sections]
+  );
+  const currentSectionObj = useMemo(
+    () => sections.find((s) => s.id === effectiveSectionId),
+    [sections, effectiveSectionId]
+  );
+  const showMarkCompletedBar =
+    entry.category !== 'movie' &&
+    !entry.isRewatch &&
+    Boolean(completedSection) &&
+    currentSectionObj?.quickSlot === 'watching' &&
+    isEntryFullyWatched(entry);
+
+  const [completedToast, setCompletedToast] = useState<string | null>(null);
+  useEffect(() => {
+    if (!completedToast) return;
+    const t = window.setTimeout(() => setCompletedToast(null), 4000);
+    return () => window.clearTimeout(t);
+  }, [completedToast]);
+
   const catMeta = CATEGORY_LABELS[entry.category];
   const heroProgress = formatCardProgress(entry, state.sections);
   const inlineMeta = [
@@ -1275,6 +1301,48 @@ export function DetailView({
 
       {/* Main Content Body: Full-Width px-8 lg:px-10 aligned with Hero */}
       <div className="w-full space-y-7 px-8 pt-5 lg:px-10">
+        {completedToast && (
+          <div
+            data-testid="mark-completed-toast"
+            role="status"
+            className="animate-tv-fade rounded-[12px] px-4 py-2.5 text-[13px] font-medium"
+            style={{
+              backgroundColor: 'var(--surface)',
+              color: 'var(--label)',
+              boxShadow: 'inset 0 0 0 1px var(--hairline-strong)',
+            }}
+          >
+            {completedToast}
+          </div>
+        )}
+
+        {showMarkCompletedBar && completedSection && (
+          <div
+            data-testid="mark-completed-bar"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] px-4 py-3"
+            style={{
+              backgroundColor: 'var(--surface)',
+              border: '1px solid var(--hairline-strong)',
+            }}
+          >
+            <span className="text-[13.5px] font-medium" style={{ color: 'var(--label)' }}>
+              All parts finished
+            </span>
+            <button
+              type="button"
+              data-testid="mark-completed-btn"
+              onClick={() => {
+                onMoveToSection(entry.id, completedSection.id);
+                setCompletedToast(`Moved “${entry.title}” to ${completedSection.name}.`);
+              }}
+              className="tv-btn-primary inline-flex min-h-[40px] sm:min-h-0 h-8 items-center gap-1.5 rounded-full px-4 text-[12.5px] font-semibold cursor-pointer whitespace-nowrap"
+            >
+              <Check className="h-3.5 w-3.5" />
+              <span>Mark Completed</span>
+            </button>
+          </div>
+        )}
+
         {/* 2. Compact Seasons / Parts Section (ANIME & MANGA ONLY — hidden for Movies) */}
         {entry.category !== 'movie' && (
           <section

@@ -428,6 +428,22 @@ export function isEntryInCompletedSection(
   return entry.sectionId === `${entry.category}-completed`;
 }
 
+/**
+ * Returns true when an entry has >= 1 parts and every part is finished
+ * (positive known total with current >= total, or current >= 1 for single-item movies).
+ */
+export function isEntryFullyWatched(entry: MediaEntry): boolean {
+  if (entry.parts.length === 0) return false;
+  if (entry.category === 'movie') {
+    return entry.parts.every((p) =>
+      p.total !== null && p.total > 0 ? p.current >= p.total : p.current >= 1
+    );
+  }
+  return entry.parts.every(
+    (p) => p.total !== null && p.total > 0 && p.current >= p.total
+  );
+}
+
 export function formatCardProgress(
   entry: MediaEntry,
   sections?: CategorySection[]

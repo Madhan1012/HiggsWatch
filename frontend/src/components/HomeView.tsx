@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { matchesQuickStatus, sortEntries } from '../services/storage';
+import { isEntryFullyWatched, matchesQuickStatus, sortEntries } from '../services/storage';
 import {
   CATEGORY_LABELS,
   type CategorySection,
@@ -155,9 +155,13 @@ export function HomeView({
   const unifiedActiveEntries = useMemo(
     () =>
       sortEntries(
-        homeEntries.filter((entry) =>
-          matchesQuickStatus(entry, state.sections, quickSlot)
-        ),
+        homeEntries.filter((entry) => {
+          if (!matchesQuickStatus(entry, state.sections, quickSlot)) return false;
+          if (quickSlot === 'watching' && entry.category !== 'movie' && isEntryFullyWatched(entry)) {
+            return false;
+          }
+          return true;
+        }),
         'updated_desc'
       ),
     [homeEntries, state.sections, quickSlot]
@@ -168,8 +172,10 @@ export function HomeView({
       to_watch: homeEntries.filter((e) =>
         matchesQuickStatus(e, state.sections, 'to_watch')
       ).length,
-      watching: homeEntries.filter((e) =>
-        matchesQuickStatus(e, state.sections, 'watching')
+      watching: homeEntries.filter(
+        (e) =>
+          matchesQuickStatus(e, state.sections, 'watching') &&
+          (e.category === 'movie' || !isEntryFullyWatched(e))
       ).length,
       rewatch: homeEntries.filter((e) =>
         matchesQuickStatus(e, state.sections, 'rewatch')
