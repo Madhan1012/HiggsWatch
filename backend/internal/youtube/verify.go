@@ -61,6 +61,15 @@ func isLangPrefix(code, prefix string) bool {
 // page HTML body using minimal typed structs and evaluates playability +
 // JP audio + ENG sub signals.
 func ParsePlayerResponseForVerify(html []byte, playlistHasEnTag bool) (VerifyResult, error) {
+	return ParsePlayerResponseForVerifyWithOpts(html, playlistHasEnTag, false)
+}
+
+// ParsePlayerResponseForVerifyWithOpts decodes ytInitialPlayerResponse and
+// evaluates playability + JP audio + ENG sub signals. When burnedInEnSub is
+// true (e.g. Muse Asia, which hard-subs English directly into the video),
+// ja ASR + playability OK + clean denylist passes without requiring a soft
+// English caption track or literal "[English Sub]" title tag.
+func ParsePlayerResponseForVerifyWithOpts(html []byte, playlistHasEnTag, burnedInEnSub bool) (VerifyResult, error) {
 	js, err := extractBalancedJSON(html, []byte("var ytInitialPlayerResponse ="), []byte("ytInitialPlayerResponse ="))
 	if err != nil {
 		return VerifyResult{}, err
@@ -117,7 +126,7 @@ func ParsePlayerResponseForVerify(html []byte, playlistHasEnTag bool) (VerifyRes
 		}
 	}
 
-	hasJPSubTag := playlistHasEnTag || reEnSubTag.MatchString(title) || strings.Contains(title, "日語原聲")
+	hasJPSubTag := playlistHasEnTag || burnedInEnSub || reEnSubTag.MatchString(title) || strings.Contains(title, "日語原聲")
 	res.HasJaASR = hasJaASR
 	res.HasManualEnSub = hasManualEnSub
 	res.HasJPSubTag = hasJPSubTag
@@ -146,6 +155,12 @@ func ParsePlayerResponseForVerify(html []byte, playlistHasEnTag bool) (VerifyRes
 // VerifyFirstEpisode fetches the Episode 1 watch page and verifies India
 // playability + JP audio + ENG sub signals with bounded memory.
 func (c *Client) VerifyFirstEpisode(ctx context.Context, videoID string, playlistHasEnTag bool) (VerifyResult, error) {
+	return c.VerifyFirstEpisodeWithOpts(ctx, videoID, playlistHasEnTag, false)
+}
+
+// VerifyFirstEpisodeWithOpts fetches the Episode 1 watch page and verifies
+// playability + JP audio + ENG sub signals, honoring burnedInEnSub for Muse Asia.
+func (c *Client) VerifyFirstEpisodeWithOpts(ctx context.Context, videoID string, playlistHasEnTag, burnedInEnSub bool) (VerifyResult, error) {
 	if !validVideoID(videoID) {
 		return VerifyResult{}, fmt.Errorf("invalid video ID %q", videoID)
 	}
@@ -154,7 +169,7 @@ func (c *Client) VerifyFirstEpisode(ctx context.Context, videoID string, playlis
 	if err != nil {
 		return VerifyResult{}, err
 	}
-	res, perr := ParsePlayerResponseForVerify(body, playlistHasEnTag)
+	res, perr := ParsePlayerResponseForVerifyWithOpts(body, playlistHasEnTag, burnedInEnSub)
 	body = nil
 	debug.FreeOSMemory()
 	return res, perr

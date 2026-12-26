@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 	"strconv"
+	"strings"
 
 	"higgswatch/internal/models"
 	"higgswatch/internal/youtube"
@@ -419,7 +420,8 @@ func (h *Handler) handleDiscoverYouTubeForMedia(w http.ResponseWriter, r *http.R
 		return
 	}
 	mediaID := r.PathValue("id")
-	res, err := h.scanner.DiscoverYouTubeForMedia(r.Context(), mediaID)
+	debugMode := r.URL.Query().Get("debug") == "1" || strings.EqualFold(r.URL.Query().Get("debug"), "true")
+	res, err := h.scanner.DiscoverYouTubeForMediaWithDebug(r.Context(), mediaID, debugMode)
 	if err != nil {
 		writeError(w, err)
 		return

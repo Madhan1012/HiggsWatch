@@ -29,11 +29,12 @@ type YouTubeCatalogStatusPayload struct {
 
 // DiscoverMediaResult summarizes Stage 2 YouTube discovery for one Anime entry.
 type DiscoverMediaResult struct {
-	MediaID     string `json:"mediaId"`
-	LinkedParts int    `json:"linkedParts"`
-	LinkedEps   int    `json:"linkedEps"`
-	QueuedCount int    `json:"queuedCount"`
-	Skipped     string `json:"skipped,omitempty"`
+	MediaID     string   `json:"mediaId"`
+	LinkedParts int      `json:"linkedParts"`
+	LinkedEps   int      `json:"linkedEps"`
+	QueuedCount int      `json:"queuedCount"`
+	Skipped     string   `json:"skipped,omitempty"`
+	DebugTrace  []string `json:"debugTrace,omitempty"`
 }
 
 func (s *Scanner) ytDiscoveryEnabled() bool {
@@ -217,6 +218,12 @@ func catalogMatchScore(queryTitles []string, item youtube.CatalogPlaylist) float
 // DiscoverYouTubeForMedia executes Stage 2 local catalog matching + strict
 // Tier 1 (Muse Asia) -> Tier 2 (Ani-One Asia) waterfall verification & routing.
 func (s *Scanner) DiscoverYouTubeForMedia(ctx context.Context, mediaID string) (DiscoverMediaResult, error) {
+	return s.DiscoverYouTubeForMediaWithDebug(ctx, mediaID, false)
+}
+
+// DiscoverYouTubeForMediaWithDebug executes Stage 2 YouTube discovery and
+// optionally attaches a per-tier decision trace when includeDebug is true.
+func (s *Scanner) DiscoverYouTubeForMediaWithDebug(ctx context.Context, mediaID string, includeDebug bool) (DiscoverMediaResult, error) {
 	res := DiscoverMediaResult{MediaID: mediaID}
 	if s.yt == nil || s.svc == nil {
 		res.Skipped = "youtube_unavailable"
@@ -296,6 +303,9 @@ func (s *Scanner) DiscoverYouTubeForMedia(ctx context.Context, mediaID string) (
 	})
 	if err != nil {
 		return res, err
+	}
+	if includeDebug && len(outcome.DebugTrace) > 0 {
+		res.DebugTrace = outcome.DebugTrace
 	}
 
 	convertEps := func(eps []youtube.Episode) []models.PartEpisode {

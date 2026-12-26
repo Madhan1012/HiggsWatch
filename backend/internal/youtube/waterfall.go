@@ -60,6 +60,8 @@ type WaterfallOutcome struct {
 	Queued      []WaterfallQueuedCandidate
 	// Tier1SkipReasons maps partID -> brief reason Muse Asia was skipped when Ani-One fallback won.
 	Tier1SkipReasons map[string]string
+	// DebugTrace records concise per-tier decision steps for ?debug=1 diagnostics.
+	DebugTrace []string
 }
 
 // WaterfallHooks injects pacing, Episode 1 verification, and playlist resolution.
@@ -84,6 +86,30 @@ func isAniOneAsiaChannel(ch string) bool {
 
 func isMuseAsiaChannel(ch string) bool {
 	return strings.EqualFold(strings.TrimSpace(ch), "Muse Asia")
+}
+
+// IsBurnedInEnSubChannel reports whether a catalog playlist comes from Muse Asia,
+// which burns English subtitles into videos by default (no soft EN caption track).
+func IsBurnedInEnSubChannel(item CatalogPlaylist) bool {
+	return item.ChannelID == "UCGbshtvS9t-8CW11W7TooQg" || isMuseAsiaChannel(item.ChannelName)
+}
+
+func traceChannelTag(ch string) string {
+	switch strings.ToLower(strings.TrimSpace(ch)) {
+	case "muse asia":
+		return "muse"
+	case "ani-one asia":
+		return "anione"
+	case "muse india":
+		return "muse_in"
+	case "ani-one india":
+		return "anione_in"
+	default:
+		if strings.TrimSpace(ch) == "" {
+			return "yt"
+		}
+		return strings.ToLower(strings.TrimSpace(ch))
+	}
 }
 
 func classifyRejectReason(vr VerifyResult) string {
@@ -283,14 +309,17 @@ func RunWaterfall(
 				hooks.Pace(ctx)
 			}
 			fetchedWatchCount++
-			vr, err := hooks.VerifyEpisode1(ctx, ev.cand.Item.FirstVideoID, ev.cand.Item.HasEnTag)
+			effectiveEnTag := ev.cand.Item.HasEnTag || IsBurnedInEnSubChannel(ev.cand.Item)
+			vr, err := hooks.VerifyEpisode1(ctx, ev.cand.Item.FirstVideoID, effectiveEnTag)
 			if err != nil {
 				if errors.Is(err, ErrRateLimited) {
 					return out, err
 				}
+				out.DebugTrace = append(out.DebugTrace, traceChannelTag(ev.cand.Item.ChannelName)+": error ("+ev.cand.Item.PlaylistID+")")
 				continue
 			}
 			if vr.Verdict == VerdictRejected {
+				out.DebugTrace = append(out.DebugTrace, traceChannelTag(ev.cand.Item.ChannelName)+": skipped ("+vr.Reason+")")
 				if tier == 1 {
 					reason := classifyRejectReason(vr)
 					if ev.targetPartID != "" {
@@ -305,6 +334,7 @@ func RunWaterfall(
 				}
 				continue
 			}
+			out.DebugTrace = append(out.DebugTrace, traceChannelTag(ev.cand.Item.ChannelName)+": "+string(vr.Verdict)+" ("+ev.cand.Item.PlaylistID+")")
 			ev.verdict = vr.Verdict
 			ev.verifyReason = vr.Reason
 			if tier == 1 && vr.Verdict == VerdictVerified && ev.targetPartID != "" {
