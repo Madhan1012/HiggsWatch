@@ -929,7 +929,7 @@ export function DetailView({
 
   const detailHeroSection = (
     <section
-      className={`relative flex w-full flex-col justify-between overflow-hidden ${
+      className={`relative flex w-full flex-col justify-between ${
         isLight
           ? 'rounded-[20px] shadow-[0_20px_50px_rgba(0,0,0,0.16)]'
           : 'bg-black'
@@ -940,30 +940,53 @@ export function DetailView({
           : 'clamp(320px, 43vh, 440px)',
       }}
     >
-      <div className="absolute inset-0">
-        <CoverArt
-          key={entry.id}
-          entry={{
-            id: entry.id,
-            title: entry.title,
-            coverUrl: entry.bannerUrl,
-            fallbackCoverUrl: undefined,
+      {/* Background backdrop layer holds overflow-hidden so foreground controls/popovers are never clipped */}
+      <div
+        className={`pointer-events-none absolute inset-0 overflow-hidden ${
+          isLight ? 'rounded-[20px]' : ''
+        }`}
+        style={{
+          background:
+            'linear-gradient(145deg, #1C1C1E 0%, #121214 55%, #0A0A0C 100%)',
+        }}
+      >
+        {entry.bannerUrl ? (
+          <CoverArt
+            key={entry.id}
+            entry={{
+              id: entry.id,
+              title: entry.title,
+              coverUrl: entry.bannerUrl,
+              fallbackCoverUrl: undefined,
+            }}
+            size="lg"
+            monogramSize="lg"
+            eager
+          />
+        ) : entry.coverUrl ? (
+          <img
+            src={entry.coverUrl}
+            alt=""
+            aria-hidden="true"
+            data-testid="detail-hero-ambient-backdrop"
+            referrerPolicy="no-referrer"
+            loading="eager"
+            decoding="async"
+            className="h-full w-full scale-110 object-cover object-center opacity-30 blur-2xl"
+          />
+        ) : null}
+
+        {/* Seamless gradient scrim */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0"
+          style={{
+            background: isLight
+              ? 'linear-gradient(to top, rgba(0,0,0,0.88) 0%, rgba(0,0,0,0.52) 38%, rgba(0,0,0,0.16) 72%, rgba(0,0,0,0.34) 100%), radial-gradient(ellipse 65% 85% at 12% 88%, rgba(0,0,0,0.68) 0%, rgba(0,0,0,0) 75%)'
+              : 'linear-gradient(to top, #000000 0%, rgba(0,0,0,0.78) 36%, rgba(0,0,0,0.22) 72%, rgba(0,0,0,0.44) 100%), linear-gradient(to right, rgba(0,0,0,0.78) 0%, rgba(0,0,0,0.28) 55%, rgba(0,0,0,0.36) 100%)',
           }}
-          monogramSize="lg"
-          eager
         />
       </div>
-
-      {/* Seamless gradient scrim */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0"
-        style={{
-          background: isLight
-            ? 'linear-gradient(to top, rgba(0,0,0,0.88) 0%, rgba(0,0,0,0.52) 38%, rgba(0,0,0,0.16) 72%, rgba(0,0,0,0.34) 100%), radial-gradient(ellipse 65% 85% at 12% 88%, rgba(0,0,0,0.68) 0%, rgba(0,0,0,0) 75%)'
-            : 'linear-gradient(to top, #000000 0%, rgba(0,0,0,0.78) 36%, rgba(0,0,0,0.22) 72%, rgba(0,0,0,0.44) 100%), linear-gradient(to right, rgba(0,0,0,0.78) 0%, rgba(0,0,0,0.28) 55%, rgba(0,0,0,0.36) 100%)',
-        }}
-      />
 
       {/* Floating Top Controls: Back (top-left) + Edit & Delete (top-right) */}
       <div className="relative z-10 flex items-center justify-between px-8 pt-5 lg:px-10">

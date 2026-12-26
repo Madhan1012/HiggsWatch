@@ -128,16 +128,14 @@ export function MediaCard({
             eager={false}
           />
         ) : entry.coverUrl ? (
-          <div className="flex h-full w-full items-center justify-center bg-gradient-to-b from-[#F2F2F7] to-[#E5E5EA] p-1.5 dark:from-[#1C1C1E] dark:to-[#111113]">
-            <img
-              src={entry.coverUrl}
-              alt={`${entry.title} artwork`}
-              loading="lazy"
-              decoding="async"
-              referrerPolicy="no-referrer"
-              className="aspect-[2/3] h-full w-auto max-w-full rounded-[6px] object-contain shadow-lg"
-            />
-          </div>
+          <img
+            src={entry.coverUrl}
+            alt={`${entry.title} artwork`}
+            loading="lazy"
+            decoding="async"
+            referrerPolicy="no-referrer"
+            className="block h-full w-full object-cover object-[50%_20%]"
+          />
         ) : (
           <CoverArt entry={entry} size="md" eager={false} />
         )}
