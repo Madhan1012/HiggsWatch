@@ -459,6 +459,9 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
             jellyfinItemId: created.jellyfinItemId,
             youtubeVideoId: created.youtubeVideoId,
             altTitles: payload.altTitles,
+            synopsis: payload.synopsis,
+            releaseYear: payload.releaseYear ?? null,
+            notes: payload.notes,
             parts: created.parts,
           })
           .then((saved) => {
@@ -575,6 +578,9 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
           jellyfinItemId: payload.jellyfinItemId ?? '',
           youtubeVideoId: payload.youtubeVideoId ?? '',
           ...(payload.altTitles && payload.altTitles.length > 0 ? { altTitles: payload.altTitles } : {}),
+          ...(payload.synopsis !== undefined ? { synopsis: payload.synopsis } : {}),
+          ...(payload.releaseYear !== undefined ? { releaseYear: payload.releaseYear } : {}),
+          ...(payload.notes !== undefined ? { notes: payload.notes } : {}),
         })
         .then(async (saved) => {
           // If user clicked Refresh Metadata in Edit mode, non-destructively sync season/episode/chapter totals.

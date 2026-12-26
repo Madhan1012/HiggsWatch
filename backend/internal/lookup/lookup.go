@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -95,6 +97,7 @@ type Detail struct {
 	Category           models.MainCategory `json:"category"`
 	Title              string              `json:"title"`
 	AltTitles          []string            `json:"altTitles,omitempty"`
+	Synopsis           string              `json:"synopsis,omitempty"`
 	Year               int                 `json:"year,omitempty"`
 	Format             string              `json:"format,omitempty"`
 	CountryOfOrigin    string              `json:"countryOfOrigin,omitempty"`
@@ -528,6 +531,7 @@ type aniListMedia struct {
 	Type              string         `json:"type"`
 	Title             aniListTitle   `json:"title"`
 	Synonyms          []string       `json:"synonyms"`
+	Description       string         `json:"description"`
 	NextAiringEpisode *aniListAiring `json:"nextAiringEpisode"`
 	BannerImage       string         `json:"bannerImage"`
 	CoverImage      aniListCover `json:"coverImage"`
@@ -726,6 +730,7 @@ query ($id: Int) {
     type
     title { english romaji native }
     synonyms
+    description(asHtml: false)
     nextAiringEpisode { episode airingAt }
     bannerImage
     coverImage { extraLarge large }
@@ -938,6 +943,7 @@ func (c *Client) getAniListDetail(ctx context.Context, category models.MainCateg
 		Category:           category,
 		Title:              pickTitle(m.Title.English, m.Title.Romaji),
 		AltTitles:          appendUniqueStrings(collectAltTitles(m.Title.English, m.Title.Romaji, m.Title.Native), m.Synonyms),
+		Synopsis:           CleanSynopsis(m.Description),
 		Year:               year,
 		Format:             m.Format,
 		CountryOfOrigin:    m.CountryOfOrigin,
@@ -1160,6 +1166,7 @@ func (c *Client) searchMangaDex(ctx context.Context, q string, preferVol1 bool) 
 			Attributes struct {
 				Title            map[string]string   `json:"title"`
 				AltTitles        []map[string]string `json:"altTitles"`
+				Description      map[string]string   `json:"description"`
 				OriginalLanguage string              `json:"originalLanguage"`
 				Year             int               `json:"year"`
 				Status           string            `json:"status"`
@@ -1244,6 +1251,7 @@ func (c *Client) getMangaDexDetail(ctx context.Context, mangaID string, preferVo
 			Attributes struct {
 				Title            map[string]string   `json:"title"`
 				AltTitles        []map[string]string `json:"altTitles"`
+				Description      map[string]string   `json:"description"`
 				OriginalLanguage string              `json:"originalLanguage"`
 				Year             int               `json:"year"`
 				LastChapter      string            `json:"lastChapter"`
@@ -1277,6 +1285,7 @@ func (c *Client) getMangaDexDetail(ctx context.Context, mangaID string, preferVo
 		ID:              mangaID,
 		Category:        models.CategoryManga,
 		Title:           pickMangaDexTitle(parsed.Data.Attributes.Title),
+		Synopsis:        CleanSynopsis(pickMangaDexLocalized(parsed.Data.Attributes.Description)),
 		Year:            parsed.Data.Attributes.Year,
 		Format:          "MANGA",
 		CountryOfOrigin: cc,
@@ -1480,6 +1489,7 @@ func (c *Client) getTMDBMovieDetail(ctx context.Context, id string) (Detail, err
 	var r struct {
 		ID               int    `json:"id"`
 		Title            string `json:"title"`
+		Overview         string `json:"overview"`
 		OriginalLanguage string `json:"original_language"`
 		ReleaseDate      string `json:"release_date"`
 		Genres           []struct {
@@ -1507,6 +1517,7 @@ func (c *Client) getTMDBMovieDetail(ctx context.Context, id string) (Detail, err
 		ID:              strconv.Itoa(r.ID),
 		Category:        models.CategoryMovie,
 		Title:           r.Title,
+		Synopsis:        CleanSynopsis(r.Overview),
 		Year:            parseYear(r.ReleaseDate),
 		Format:          "MOVIE",
 		CountryOfOrigin: strings.ToUpper(r.OriginalLanguage),
@@ -1527,6 +1538,7 @@ func (c *Client) getTMDBTVDetail(ctx context.Context, id string) (Detail, error)
 	var r struct {
 		ID               int    `json:"id"`
 		Name             string `json:"name"`
+		Overview         string `json:"overview"`
 		OriginalLanguage string `json:"original_language"`
 		FirstAirDate     string `json:"first_air_date"`
 		Genres           []struct {
@@ -1572,6 +1584,7 @@ func (c *Client) getTMDBTVDetail(ctx context.Context, id string) (Detail, error)
 		ID:              strconv.Itoa(r.ID),
 		Category:        models.CategoryAnime,
 		Title:           r.Name,
+		Synopsis:        CleanSynopsis(r.Overview),
 		Year:            parseYear(r.FirstAirDate),
 		Format:          "TV",
 		CountryOfOrigin: strings.ToUpper(r.OriginalLanguage),
@@ -1585,4 +1598,59 @@ func (c *Client) getTMDBTVDetail(ctx context.Context, id string) (Detail, error)
 		Parts:           parts,
 		ArtworkFlags:    models.ComputeArtworkFlags(coverURL, bannerURL),
 	}, nil
+}
+
+var (
+	reBreakTag     = regexp.MustCompile(`(?i)<br\s*/?>|</p\s*>`)
+	reHTMLTag      = regexp.MustCompile(`<[^>]+>`)
+	reMarkdownLink = regexp.MustCompile(`\[([^\]]+)\]\([^)]+\)`)
+	reMarkdownEmph = regexp.MustCompile(`(\*\*|__|~~)`)
+	reMultiBlank   = regexp.MustCompile(`\n{3,}`)
+	reMultiSpace   = regexp.MustCompile(`[ \t]{2,}`)
+)
+
+// CleanSynopsis strips HTML tags, basic markdown, and excess whitespace from
+// provider descriptions so Detail Pages display clean plain text.
+func CleanSynopsis(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	s = reBreakTag.ReplaceAllString(s, "\n")
+	s = reHTMLTag.ReplaceAllString(s, "")
+	s = html.UnescapeString(s)
+	s = reMarkdownLink.ReplaceAllString(s, "$1")
+	s = reMarkdownEmph.ReplaceAllString(s, "")
+	// Trim trailing "(Source: ...)" boilerplate common on AniList/MAL if on its own line or tail.
+	lines := strings.Split(s, "\n")
+	cleaned := make([]string, 0, len(lines))
+	for _, line := range lines {
+		l := strings.TrimSpace(reMultiSpace.ReplaceAllString(line, " "))
+		cleaned = append(cleaned, l)
+	}
+	s = strings.TrimSpace(reMultiBlank.ReplaceAllString(strings.Join(cleaned, "\n"), "\n\n"))
+	const maxLen = 2000
+	if len(s) > maxLen {
+		cut := s[:maxLen]
+		if idx := strings.LastIndex(cut, " "); idx > maxLen-120 {
+			cut = cut[:idx]
+		}
+		s = strings.TrimSpace(cut) + "…"
+	}
+	return s
+}
+
+func pickMangaDexLocalized(m map[string]string) string {
+	for _, key := range []string{"en", "en-us", "en-gb"} {
+		if v := strings.TrimSpace(m[key]); v != "" {
+			return v
+		}
+	}
+	for _, v := range m {
+		if trimmed := strings.TrimSpace(v); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
 }

@@ -35,6 +35,7 @@ export interface LookupCandidate {
   category: MainCategory;
   title: string;
   altTitles?: string[];
+  synopsis?: string;
   year?: number;
   format?: string;
   countryOfOrigin?: string;
@@ -64,6 +65,7 @@ export interface LookupDetail {
   category: MainCategory;
   title: string;
   altTitles?: string[];
+  synopsis?: string;
   year?: number;
   format?: string;
   countryOfOrigin?: string;
@@ -310,6 +312,9 @@ export const apiClient = {
     jellyfinItemId?: string;
     youtubeVideoId?: string;
     altTitles?: string[];
+    synopsis?: string;
+    releaseYear?: number | null;
+    notes?: string;
     parts?: MediaPart[];
   }): Promise<MediaEntry> {
     return requestJson<MediaEntry>('/api/v1/media', {
@@ -345,6 +350,10 @@ export const apiClient = {
       jellyfinItemId: string;
       youtubeVideoId: string;
       altTitles: string[];
+      synopsis: string;
+      releaseYear: number | null;
+      clearReleaseYear: boolean;
+      notes: string;
     }>
   ): Promise<MediaEntry> {
     return requestJson<MediaEntry>(`/api/v1/media/${encodeURIComponent(id)}`, {

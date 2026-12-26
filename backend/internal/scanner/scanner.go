@@ -1029,6 +1029,15 @@ func (s *Scanner) applyDetailToEntry(
 		alts := detail.AltTitles
 		patch.AltTitles = &alts
 	}
+	if syn := strings.TrimSpace(detail.Synopsis); syn != "" && syn != e.Synopsis {
+		patch.Synopsis = &syn
+		notes = append(notes, "synopsis")
+	}
+	if detail.Year > 0 && (e.ReleaseYear == nil || *e.ReleaseYear != detail.Year) {
+		yr := detail.Year
+		patch.ReleaseYear = &yr
+		notes = append(notes, fmt.Sprintf("year %d", yr))
+	}
 
 	flags := models.ComputeArtworkFlags(nextCover, nextBanner)
 	patch.ArtworkFlags = &flags

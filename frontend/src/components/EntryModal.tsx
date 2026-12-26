@@ -35,6 +35,9 @@ export interface EntryFormPayload {
   jellyfinItemId?: string;
   youtubeVideoId?: string;
   altTitles?: string[];
+  synopsis?: string;
+  releaseYear?: number | null;
+  notes?: string;
   clearAniListId?: boolean;
   clearTmdbId?: boolean;
   mangadexId?: string;
@@ -78,6 +81,9 @@ export function EntryModal({
   const [rating, setRating] = useState<RatingTier>('Unrated');
   const [labels, setLabels] = useState<string[]>([]);
   const [altTitles, setAltTitles] = useState<string[]>([]);
+  const [synopsis, setSynopsis] = useState('');
+  const [releaseYear, setReleaseYear] = useState<number | null>(null);
+  const [notes, setNotes] = useState('');
   const [labelDraft, setLabelDraft] = useState('');
   const [coverUrl, setCoverUrl] = useState('');
   const [bannerUrl, setBannerUrl] = useState('');
@@ -184,6 +190,10 @@ export function EntryModal({
       setSectionId(effSec);
       setRating(editingEntry.rating);
       setLabels(editingEntry.labels);
+      setAltTitles(editingEntry.altTitles ?? []);
+      setSynopsis(editingEntry.synopsis ?? '');
+      setReleaseYear(editingEntry.releaseYear ?? null);
+      setNotes(editingEntry.notes ?? '');
       setCoverUrl(editingEntry.coverUrl ?? '');
       setBannerUrl(editingEntry.bannerUrl ?? '');
       setCoverSource(editingEntry.coverSource ?? '');
@@ -213,6 +223,10 @@ export function EntryModal({
       setCategory(cat);
       setSubcategory(subs[0] ?? '');
       setSectionId(defaultSec?.id ?? '');
+      setAltTitles([]);
+      setSynopsis('');
+      setReleaseYear(null);
+      setNotes('');
       setRating('Unrated');
       setLabels([]);
       setCoverUrl('');
@@ -420,6 +434,9 @@ export function EntryModal({
           }
         : {}),
       ...(altTitles.length > 0 ? { altTitles } : {}),
+      ...(synopsis.trim() ? { synopsis: synopsis.trim() } : {}),
+      ...(releaseYear && releaseYear > 0 ? { releaseYear } : {}),
+      ...(notes.trim() ? { notes: notes.trim() } : {}),
       clearAniListId,
       clearTmdbId,
       ...(clearMangaDexId ? { mangadexId: '' } : {}),
@@ -492,6 +509,12 @@ export function EntryModal({
 
       if (detail.altTitles && detail.altTitles.length > 0) {
         setAltTitles(detail.altTitles);
+      }
+      if (detail.synopsis && detail.synopsis.trim()) {
+        setSynopsis(detail.synopsis.trim());
+      }
+      if (detail.year && detail.year > 0) {
+        setReleaseYear(detail.year);
       }
       if (detail.subcategory && catSubcategories.includes(detail.subcategory)) {
         setSubcategory(detail.subcategory);

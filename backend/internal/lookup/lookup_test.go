@@ -260,3 +260,12 @@ func TestAniListRateLimitHandling(t *testing.T) {
 		t.Errorf("expected retry_after=42, got %d", rl.RetryAfter)
 	}
 }
+
+func TestCleanSynopsis(t *testing.T) {
+	raw := "A young <i>wizard</i> learns magic.<br><br>Check [Wiki](https://example.com) &amp; **enjoy**!<br/>  Second   line."
+	got := CleanSynopsis(raw)
+	want := "A young wizard learns magic.\n\nCheck Wiki & enjoy!\nSecond line."
+	if got != want {
+		t.Errorf("CleanSynopsis mismatch:\ngot:  %q\nwant: %q", got, want)
+	}
+}
