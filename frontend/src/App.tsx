@@ -1566,6 +1566,7 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
               onImportState={handleImportState}
               onResetSeed={handleResetSeed}
               onOpenEntry={openEntryDetail}
+              onRefreshLibrary={() => void hydrateFromServer()}
               onEntryUpdated={(updated) =>
                 setState((prev) => ({
                   ...prev,

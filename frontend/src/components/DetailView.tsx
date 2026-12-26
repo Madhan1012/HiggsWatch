@@ -161,6 +161,7 @@ export function DetailView({
 
   // Unified playback (Jellyfin HLS + YouTube theater + return toast).
   const [jellyfinConfig, setJellyfinConfig] = useState<JellyfinConfigLike | null>(null);
+  const [preferredSource, setPreferredSource] = useState<'jellyfin' | 'youtube' | null>(null);
   const [theater, setTheater] = useState<{
     source: 'youtube' | 'jellyfin';
     videoId?: string;
@@ -310,7 +311,17 @@ export function DetailView({
   const safeStreamUrl = sanitizeUrl(entry.streamUrl, false);
   const safePartUrl = activePart ? sanitizeUrl(activePart.streamUrl, false) : '';
   const resolvedPlayback = resolvePlayback(entry, activePart, jellyfinConfig);
-  const watchPrimary = resolvedPlayback.primary;
+  const hasDualSources =
+    Boolean(jellyfinConfig?.enabled) &&
+    resolvedPlayback.sources.some((s) => s.kind === 'jellyfin') &&
+    resolvedPlayback.sources.some((s) => s.kind === 'youtube');
+  const effectiveSourceKind: 'jellyfin' | 'youtube' | null = hasDualSources
+    ? preferredSource ?? 'jellyfin'
+    : null;
+  const watchPrimary =
+    (effectiveSourceKind
+      ? resolvedPlayback.sources.find((s) => s.kind === effectiveSourceKind)
+      : null) ?? resolvedPlayback.primary;
   const watchLabel =
     entry.category === 'movie'
       ? 'Watch Movie'
@@ -377,7 +388,11 @@ export function DetailView({
 
   const launchEpisode = (episodeNum: number) => {
     const resolved = resolvePlaybackForEpisode(entry, activePart, episodeNum, jellyfinConfig);
-    if (resolved.primary) launchSource(resolved.primary, episodeNum);
+    const chosen =
+      (preferredSource
+        ? resolved.sources.find((s) => s.kind === preferredSource)
+        : null) ?? resolved.primary;
+    if (chosen) launchSource(chosen, episodeNum);
   };
 
   const relatedEntries = useMemo(
@@ -1410,18 +1425,54 @@ export function DetailView({
                       </span>
                     )}
                   </button>
-                  {resolvedPlayback.sources.slice(1).map((source) => (
-                    <button
-                      key={source.kind}
-                      type="button"
-                      onClick={() => launchSource(source)}
-                      data-testid={`detail-watch-alt-${source.kind}`}
-                      className="tv-hero-btn-glass inline-flex h-10 items-center gap-1.5 rounded-full px-4 text-[13px] font-semibold whitespace-nowrap shrink-0"
+                  {hasDualSources ? (
+                    <div
+                      data-testid="detail-source-switcher"
+                      className="inline-flex h-10 items-center rounded-full border border-white/20 bg-black/40 p-1 backdrop-blur-md"
+                      role="group"
+                      aria-label="Choose playback source"
                     >
-                      <span>{source.label}</span>
-                      <ExternalLink className="h-3.5 w-3.5 opacity-75" />
-                    </button>
-                  ))}
+                      <button
+                        type="button"
+                        aria-pressed={effectiveSourceKind === 'jellyfin'}
+                        onClick={() => setPreferredSource('jellyfin')}
+                        className={`h-8 rounded-full px-3.5 text-[12.5px] font-semibold cursor-pointer transition-colors ${
+                          effectiveSourceKind === 'jellyfin'
+                            ? 'bg-white text-black'
+                            : 'text-white/80 hover:text-white'
+                        }`}
+                      >
+                        Jellyfin
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={effectiveSourceKind === 'youtube'}
+                        onClick={() => setPreferredSource('youtube')}
+                        className={`h-8 rounded-full px-3.5 text-[12.5px] font-semibold cursor-pointer transition-colors ${
+                          effectiveSourceKind === 'youtube'
+                            ? 'bg-white text-black'
+                            : 'text-white/80 hover:text-white'
+                        }`}
+                      >
+                        YouTube
+                      </button>
+                    </div>
+                  ) : (
+                    resolvedPlayback.sources
+                      .filter((s) => s.kind !== watchPrimary.kind)
+                      .map((source) => (
+                        <button
+                          key={source.kind}
+                          type="button"
+                          onClick={() => launchSource(source)}
+                          data-testid={`detail-watch-alt-${source.kind}`}
+                          className="tv-hero-btn-glass inline-flex h-10 items-center gap-1.5 rounded-full px-4 text-[13px] font-semibold whitespace-nowrap shrink-0"
+                        >
+                          <span>{source.label}</span>
+                          <ExternalLink className="h-3.5 w-3.5 opacity-75" />
+                        </button>
+                      ))
+                  )}
                 </>
               )}
 

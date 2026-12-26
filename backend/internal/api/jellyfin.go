@@ -235,10 +235,19 @@ func (h *Handler) handleJellyfinSync(w http.ResponseWriter, r *http.Request) {
 	matchedEntries := 0
 	matchedEpisodes := 0
 	unmatched := 0
+	unmatchedItems := []jellyfin.Candidate{}
 	for _, item := range items {
 		mediaID, ok := jellyfin.MatchItem(item, candidates)
 		if !ok {
 			unmatched++
+			unmatchedItems = append(unmatchedItems, jellyfin.Candidate{
+				ID:        item.ID,
+				Name:      item.Name,
+				Year:      item.ProductionYear,
+				Type:      item.Type,
+				TMDBID:    item.ProviderIDs["Tmdb"],
+				AniListID: item.ProviderIDs["AniList"],
+			})
 			continue
 		}
 		_, eps, err := h.linkJellyfinItemObj(r, mediaID, item)
@@ -254,6 +263,7 @@ func (h *Handler) handleJellyfinSync(w http.ResponseWriter, r *http.Request) {
 		"matchedEntries":      matchedEntries,
 		"matchedEpisodes":     matchedEpisodes,
 		"unmatchedLocalItems": unmatched,
+		"unmatchedItems":      unmatchedItems,
 		"lastSyncAt":          h.svc.GetJellyfinConfig().LastSyncAt,
 	})
 }

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Check, Loader2, MonitorPlay, Music, RefreshCw, Sparkles, X } from 'lucide-react';
+import { Check, Loader2, MonitorPlay, Music, Plus, RefreshCw, Sparkles, X } from 'lucide-react';
 import {
   apiClient,
+  type JellyfinCandidate,
   type JellyfinConfig,
   type YouTubeCandidate,
   type YouTubeCatalogStatus,
@@ -13,6 +14,7 @@ import { MonochromeSelect } from './MonochromeSelect';
 interface PlaybackSourcesCardProps {
   preferences?: UserPreferences;
   onUpdatePreferences?: (patch: Partial<UserPreferences>) => void;
+  onLibraryChanged?: () => void;
 }
 
 const BITRATE_OPTIONS = [
@@ -25,6 +27,7 @@ const BITRATE_OPTIONS = [
 export function PlaybackSourcesCard({
   preferences,
   onUpdatePreferences,
+  onLibraryChanged,
 }: PlaybackSourcesCardProps = {}) {
   const [config, setConfig] = useState<JellyfinConfig | null>(null);
   const [enabled, setEnabled] = useState(false);
@@ -33,6 +36,7 @@ export function PlaybackSourcesCard({
   const [apiKeyDraft, setApiKeyDraft] = useState('');
   const [localDirDraft, setLocalDirDraft] = useState(preferences?.musicLocalDir ?? '');
   const [musicMsg, setMusicMsg] = useState<string | null>(null);
+  const [unmatchedJf, setUnmatchedJf] = useState<JellyfinCandidate[]>([]);
   const [ytMode, setYtMode] = useState<YouTubeMode>(() => getYouTubeMode());
   const [ytStatus, setYtStatus] = useState<YouTubeCatalogStatus | null>(null);
   const [ytCandidates, setYtCandidates] = useState<YouTubeCandidate[]>([]);
@@ -219,14 +223,107 @@ export function PlaybackSourcesCard({
     setMessage(null);
     try {
       const res = await apiClient.syncJellyfin();
+      setUnmatchedJf(res.unmatchedItems ?? []);
       setMessage(
         `Synced library: ${res.matchedEntries} matched, ${res.matchedEpisodes} episodes${
-          res.lastSyncAt ? ` · ${res.lastSyncAt}` : ''
+          res.unmatchedLocalItems ? ` · ${res.unmatchedLocalItems} not in library yet` : ''
         }`
       );
+      if (res.matchedEntries > 0) {
+        onLibraryChanged?.();
+      }
       void load();
     } catch (err) {
       setMessage(err instanceof Error ? err.message : 'Sync failed.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleImportJellyfinItem = async (item: JellyfinCandidate) => {
+    setBusy(`import-${item.id}`);
+    setMessage(null);
+    try {
+      const isMovie = item.type.toLowerCase() === 'movie';
+      const category: 'movie' | 'anime' = isMovie ? 'movie' : 'anime';
+      let title = item.name;
+      let coverUrl = '';
+      let bannerUrl = '';
+      let coverSource = '';
+      let bannerSource = '';
+      let synopsis = '';
+      let releaseYear: number | null = item.year ?? null;
+      let labels: string[] = [];
+      let altTitles: string[] = [];
+
+      // Fetch official metadata (4-domain CDN artwork, title, synopsis, year) when possible.
+      try {
+        if (isMovie && item.tmdbId) {
+          const detail = await apiClient.lookupDetail('movie', 'tmdb', item.tmdbId);
+          if (detail.title) title = detail.title;
+          coverUrl = detail.coverUrl || '';
+          bannerUrl = detail.bannerUrl || '';
+          coverSource = detail.coverSource || '';
+          bannerSource = detail.bannerSource || '';
+          synopsis = detail.synopsis || '';
+          if (detail.year) releaseYear = detail.year;
+          labels = detail.labels ?? [];
+        } else if (!isMovie && item.anilistId) {
+          const detail = await apiClient.lookupDetail('anime', 'anilist', item.anilistId);
+          if (detail.title) title = detail.title;
+          coverUrl = detail.coverUrl || '';
+          bannerUrl = detail.bannerUrl || '';
+          coverSource = detail.coverSource || '';
+          bannerSource = detail.bannerSource || '';
+          synopsis = detail.synopsis || '';
+          if (detail.year) releaseYear = detail.year;
+          labels = detail.labels ?? [];
+          altTitles = detail.altTitles ?? [];
+        } else {
+          const searchRes = await apiClient.lookup(category, item.name);
+          const first = searchRes.results?.[0];
+          if (first) {
+            const detail = await apiClient.lookupDetail(category, first.provider, first.id);
+            if (detail.title) title = detail.title;
+            coverUrl = detail.coverUrl || '';
+            bannerUrl = detail.bannerUrl || '';
+            coverSource = detail.coverSource || '';
+            bannerSource = detail.bannerSource || '';
+            synopsis = detail.synopsis || '';
+            if (detail.year) releaseYear = detail.year;
+            labels = detail.labels ?? [];
+            altTitles = detail.altTitles ?? [];
+          }
+        }
+      } catch {
+        // Fallback to Jellyfin title/year if metadata provider is unreachable.
+      }
+
+      const created = await apiClient.createMedia({
+        title,
+        category,
+        subcategory: isMovie ? 'Anime' : 'Default',
+        sectionId: isMovie ? 'movie-to-watch' : 'anime-to-watch',
+        isHome: false,
+        isBanner: false,
+        isRewatch: false,
+        labels,
+        rating: 'Unrated',
+        coverUrl: coverUrl || undefined,
+        bannerUrl: bannerUrl || undefined,
+        coverSource: coverSource || undefined,
+        bannerSource: bannerSource || undefined,
+        synopsis: synopsis || undefined,
+        releaseYear,
+        altTitles: altTitles.length > 0 ? altTitles : undefined,
+        jellyfinItemId: item.id,
+      });
+      await apiClient.linkJellyfin(created.id, item.id);
+      setUnmatchedJf((prev) => prev.filter((x) => x.id !== item.id));
+      setMessage(`Added "${created.title}" to ${isMovie ? 'Movies' : 'Anime'} and linked Jellyfin.`);
+      onLibraryChanged?.();
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : 'Import failed.');
     } finally {
       setBusy(null);
     }
@@ -605,6 +702,54 @@ export function PlaybackSourcesCard({
               <span>Sync Local Anime &amp; Movies</span>
             </button>
           </div>
+
+          {unmatchedJf.length > 0 && (
+            <div
+              data-testid="jellyfin-unmatched-items"
+              className="space-y-2 rounded-[12px] p-3"
+              style={{
+                backgroundColor: 'var(--surface-2)',
+                boxShadow: 'inset 0 0 0 1px var(--hairline)',
+              }}
+            >
+              <p className="text-[12.5px] font-semibold" style={{ color: 'var(--label)' }}>
+                Found on Jellyfin, Not in Your Library ({unmatchedJf.length})
+              </p>
+              <div className="space-y-2">
+                {unmatchedJf.map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex flex-wrap items-center justify-between gap-2 border-t pt-2 first:border-t-0 first:pt-0"
+                    style={{ borderColor: 'var(--hairline)' }}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-[13px] font-semibold" style={{ color: 'var(--label)' }}>
+                        {item.name}
+                      </p>
+                      <p className="text-[11.5px]" style={{ color: 'var(--label-3)' }}>
+                        {[item.type, item.year, item.tmdbId ? `TMDB ${item.tmdbId}` : null]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy !== null}
+                      onClick={() => void handleImportJellyfinItem(item)}
+                      className="tv-btn-primary inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-[12px] font-semibold cursor-pointer disabled:opacity-60"
+                    >
+                      {busy === `import-${item.id}` ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Plus className="h-3.5 w-3.5" />
+                      )}
+                      <span>Add &amp; Link</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Music Module */}

@@ -384,6 +384,7 @@ export interface JellyfinSyncResult {
   matchedEntries: number;
   matchedEpisodes: number;
   unmatchedLocalItems: number;
+  unmatchedItems?: JellyfinCandidate[];
   lastSyncAt?: string;
 }
 
