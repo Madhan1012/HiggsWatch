@@ -226,12 +226,30 @@ export interface YouTubeCandidate {
   updatedAt: string;
 }
 
+export interface YouTubeCatalogPreviewMatch {
+  playlistId: string;
+  channelName: string;
+  channelTier: number;
+  rawTitle: string;
+  seasonHint?: number;
+  isMega?: boolean;
+  videoCount: number;
+  score: number;
+}
+
+export interface YouTubeCatalogPreviewResult {
+  primaryChannel?: string;
+  matchedSeasons: number;
+  matches: YouTubeCatalogPreviewMatch[];
+}
+
 export interface YouTubeDiscoverResult {
   mediaId: string;
   linkedParts: number;
   linkedEps: number;
   queuedCount: number;
   skipped?: string;
+  debugTrace?: string[];
 }
 
 export interface JellyfinTestResult {
@@ -741,9 +759,21 @@ export const apiClient = {
     return requestJson<YouTubeCatalogStatus>('/api/v1/youtube/catalog/status');
   },
 
-  youtubeCatalogSync(): Promise<YouTubeCatalogStatus> {
-    return requestJson<YouTubeCatalogStatus>('/api/v1/youtube/catalog/sync', {
+  youtubeCatalogSync(full?: boolean): Promise<YouTubeCatalogStatus> {
+    const qs = full ? '?full=1' : '';
+    return requestJson<YouTubeCatalogStatus>(`/api/v1/youtube/catalog/sync${qs}`, {
       method: 'POST',
+    });
+  },
+
+  previewYouTubeCatalog(input: {
+    title: string;
+    altTitles?: string[];
+    partsCount?: number;
+  }): Promise<YouTubeCatalogPreviewResult> {
+    return requestJson<YouTubeCatalogPreviewResult>('/api/v1/youtube/catalog/preview', {
+      method: 'POST',
+      body: JSON.stringify(input),
     });
   },
 

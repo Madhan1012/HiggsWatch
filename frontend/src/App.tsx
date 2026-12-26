@@ -470,11 +470,14 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
               entries: prev.entries.map((e) => (e.id === newId ? saved : e)),
             }));
             // Non-blocking Stage 2: run YouTube auto-discovery in the background for new Anime.
-            if (saved.category === 'anime') {
+            if (saved.category === 'anime' && payload.autoLinkYouTube !== false) {
               void apiClient
                 .discoverYouTube(saved.id)
                 .then((disc) => {
                   if (disc.linkedParts > 0) {
+                    showNotice(
+                      `Linked ${disc.linkedParts} YouTube season${disc.linkedParts > 1 ? 's' : ''} (${disc.linkedEps} eps)`
+                    );
                     return apiClient.getMedia(saved.id).then((refreshed) => {
                       setState((prev) => ({
                         ...prev,

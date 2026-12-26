@@ -17,6 +17,7 @@ func (h *Handler) registerYouTubeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/media/{id}/youtube/discover", h.handleDiscoverYouTubeForMedia)
 	mux.HandleFunc("GET /api/v1/youtube/catalog/status", h.handleYouTubeCatalogStatus)
 	mux.HandleFunc("POST /api/v1/youtube/catalog/sync", h.handleYouTubeCatalogSync)
+	mux.HandleFunc("POST /api/v1/youtube/catalog/preview", h.handleYouTubeCatalogPreview)
 	mux.HandleFunc("PATCH /api/v1/youtube/config", h.handleYouTubeConfigUpdate)
 	mux.HandleFunc("GET /api/v1/youtube/candidates", h.handleListYouTubeCandidates)
 	mux.HandleFunc("POST /api/v1/youtube/candidates/{id}/approve", h.handleApproveYouTubeCandidate)
@@ -288,6 +289,33 @@ func (h *Handler) handleYouTubeCatalogSync(w http.ResponseWriter, r *http.Reques
 		code = http.StatusOK
 	}
 	writeJSON(w, code, status)
+}
+
+func (h *Handler) handleYouTubeCatalogPreview(w http.ResponseWriter, r *http.Request) {
+	if h.scanner == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "scanner unavailable"})
+		return
+	}
+	var body struct {
+		Title      string   `json:"title"`
+		AltTitles  []string `json:"altTitles"`
+		PartsCount int      `json:"partsCount"`
+		Parts      []any    `json:"parts"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	partsCount := body.PartsCount
+	if partsCount <= 0 && len(body.Parts) > 0 {
+		partsCount = len(body.Parts)
+	}
+	res, err := h.scanner.PreviewYouTubeCatalog(body.Title, body.AltTitles, partsCount)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (h *Handler) handleYouTubeConfigUpdate(w http.ResponseWriter, r *http.Request) {

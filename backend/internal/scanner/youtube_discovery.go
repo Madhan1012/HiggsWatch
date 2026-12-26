@@ -37,6 +37,96 @@ type DiscoverMediaResult struct {
 	DebugTrace  []string `json:"debugTrace,omitempty"`
 }
 
+// YouTubeCatalogPreviewMatch is one local catalog hit returned by POST /api/v1/youtube/catalog/preview.
+type YouTubeCatalogPreviewMatch struct {
+	PlaylistID  string  `json:"playlistId"`
+	ChannelName string  `json:"channelName"`
+	ChannelTier int     `json:"channelTier"`
+	RawTitle    string  `json:"rawTitle"`
+	SeasonHint  *int    `json:"seasonHint,omitempty"`
+	IsMega      bool    `json:"isMega,omitempty"`
+	VideoCount  int     `json:"videoCount"`
+	Score       float64 `json:"score"`
+}
+
+// YouTubeCatalogPreviewResult is a zero-network local catalog preview for the Add Entry modal.
+type YouTubeCatalogPreviewResult struct {
+	PrimaryChannel string                       `json:"primaryChannel,omitempty"`
+	MatchedSeasons int                          `json:"matchedSeasons"`
+	Matches        []YouTubeCatalogPreviewMatch `json:"matches"`
+}
+
+// PreviewYouTubeCatalog performs an instant (0 ms, zero-network) SQLite catalog
+// lookup for a candidate title + altTitles during Add Entry creation.
+func (s *Scanner) PreviewYouTubeCatalog(title string, altTitles []string, partsCount int) (YouTubeCatalogPreviewResult, error) {
+	out := YouTubeCatalogPreviewResult{Matches: []YouTubeCatalogPreviewMatch{}}
+	if s.svc == nil {
+		return out, nil
+	}
+	queryTitles := make([]string, 0, 1+len(altTitles))
+	if t := strings.TrimSpace(title); t != "" {
+		queryTitles = append(queryTitles, t)
+	}
+	for _, a := range altTitles {
+		if t := strings.TrimSpace(a); t != "" {
+			queryTitles = append(queryTitles, t)
+		}
+	}
+	if len(queryTitles) == 0 {
+		return out, nil
+	}
+	catalog, err := s.svc.ListYouTubeCatalog(s.ytIncludeIndia())
+	if err != nil {
+		return out, err
+	}
+	bestTier := 99
+	seasons := map[int]bool{}
+	hasMega := false
+	for _, item := range catalog {
+		if item.Ep1Status == "unplayable" || item.Ep1Status == "members_only" || item.Ep1Status == "dub_rejected" {
+			continue
+		}
+		sc := catalogMatchScore(queryTitles, item)
+		if sc < ytCandidateThreshold {
+			continue
+		}
+		if item.ChannelTier < bestTier {
+			bestTier = item.ChannelTier
+			out.PrimaryChannel = item.ChannelName
+		}
+		out.Matches = append(out.Matches, YouTubeCatalogPreviewMatch{
+			PlaylistID:  item.PlaylistID,
+			ChannelName: item.ChannelName,
+			ChannelTier: item.ChannelTier,
+			RawTitle:    item.RawTitle,
+			SeasonHint:  item.SeasonHint,
+			IsMega:      item.IsMega,
+			VideoCount:  item.VideoCount,
+			Score:       sc,
+		})
+		if item.IsMega {
+			hasMega = true
+		} else if item.SeasonHint != nil && *item.SeasonHint > 0 {
+			seasons[*item.SeasonHint] = true
+		} else {
+			seasons[1] = true
+		}
+		if len(out.Matches) >= 8 {
+			break
+		}
+	}
+	if len(out.Matches) > 0 {
+		if hasMega && partsCount > 1 {
+			out.MatchedSeasons = partsCount
+		} else if len(seasons) > 0 {
+			out.MatchedSeasons = len(seasons)
+		} else {
+			out.MatchedSeasons = 1
+		}
+	}
+	return out, nil
+}
+
 func (s *Scanner) ytDiscoveryEnabled() bool {
 	return s.prefGet("yt_discovery_enabled", "true") == "true"
 }
