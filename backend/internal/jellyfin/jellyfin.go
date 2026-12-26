@@ -232,9 +232,15 @@ func (c *Client) ListLibraryItems(ctx context.Context, cfg Config) ([]Item, erro
 	return resp.Items, nil
 }
 
-// GetItem fetches one item by ID.
+// GetItem fetches one item by ID, preferring /Users/{userId}/Items/{id} for Jellyfin 10.9+/12+.
 func (c *Client) GetItem(ctx context.Context, cfg Config, id string) (Item, error) {
 	var it Item
+	if uid, err := c.ResolveUserID(ctx, cfg); err == nil && uid != "" {
+		path := "/Users/" + url.PathEscape(uid) + "/Items/" + url.PathEscape(id) + "?Fields=ProviderIds,ProductionYear"
+		if err := c.get(ctx, cfg, path, &it, true); err == nil {
+			return it, nil
+		}
+	}
 	err := c.get(ctx, cfg, "/Items/"+url.PathEscape(id)+"?Fields=ProviderIds,ProductionYear", &it, true)
 	return it, err
 }

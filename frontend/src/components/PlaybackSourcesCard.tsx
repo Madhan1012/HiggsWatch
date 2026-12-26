@@ -488,9 +488,26 @@ export function PlaybackSourcesCard({
             </p>
             <button
               type="button"
+              data-testid="jellyfin-enabled-toggle"
+              disabled={busy !== null}
               aria-pressed={enabled}
-              onClick={() => setEnabled((v) => !v)}
-              className="h-8 rounded-full px-4 text-[12.5px] font-semibold cursor-pointer transition-colors"
+              onClick={async () => {
+                const next = !enabled;
+                setEnabled(next);
+                setBusy('toggle-jf');
+                setMessage(null);
+                try {
+                  const cfg = await apiClient.updateJellyfinConfig({ enabled: next });
+                  setConfig(cfg);
+                  setEnabled(cfg.enabled);
+                } catch (err) {
+                  setEnabled(!next);
+                  setMessage(err instanceof Error ? err.message : 'Update failed.');
+                } finally {
+                  setBusy(null);
+                }
+              }}
+              className="h-8 rounded-full px-4 text-[12.5px] font-semibold cursor-pointer transition-colors disabled:opacity-60"
               style={{
                 backgroundColor: enabled ? 'var(--cta-primary-bg)' : 'var(--surface-2)',
                 color: enabled ? 'var(--cta-primary-fg)' : 'var(--label-2)',

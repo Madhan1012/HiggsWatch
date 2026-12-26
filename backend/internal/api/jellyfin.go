@@ -140,21 +140,26 @@ func groupEpisodes(eps []jellyfin.Episode) []service.JellyfinSeasonEpisodes {
 	return out
 }
 
+func (h *Handler) linkJellyfinItemObj(r *http.Request, mediaID string, item jellyfin.Item) (models.MediaEntry, int, error) {
+	cfg := h.jellyCfg()
+	var seasons []service.JellyfinSeasonEpisodes
+	if strings.EqualFold(item.Type, "Series") {
+		eps, err := h.jellyClient().GetEpisodes(r.Context(), cfg, item.ID)
+		if err != nil {
+			return models.MediaEntry{}, 0, err
+		}
+		seasons = groupEpisodes(eps)
+	}
+	return h.svc.LinkJellyfinItem(mediaID, item.ID, seasons)
+}
+
 func (h *Handler) linkJellyfinForEntry(r *http.Request, mediaID, itemID string) (models.MediaEntry, int, error) {
 	cfg := h.jellyCfg()
 	item, err := h.jellyClient().GetItem(r.Context(), cfg, itemID)
 	if err != nil {
 		return models.MediaEntry{}, 0, err
 	}
-	var seasons []service.JellyfinSeasonEpisodes
-	if strings.EqualFold(item.Type, "Series") {
-		eps, err := h.jellyClient().GetEpisodes(r.Context(), cfg, itemID)
-		if err != nil {
-			return models.MediaEntry{}, 0, err
-		}
-		seasons = groupEpisodes(eps)
-	}
-	return h.svc.LinkJellyfinItem(mediaID, itemID, seasons)
+	return h.linkJellyfinItemObj(r, mediaID, item)
 }
 
 func (h *Handler) handleJellyfinLink(w http.ResponseWriter, r *http.Request) {
@@ -236,7 +241,7 @@ func (h *Handler) handleJellyfinSync(w http.ResponseWriter, r *http.Request) {
 			unmatched++
 			continue
 		}
-		_, eps, err := h.linkJellyfinForEntry(r, mediaID, item.ID)
+		_, eps, err := h.linkJellyfinItemObj(r, mediaID, item)
 		if err != nil {
 			unmatched++
 			continue
