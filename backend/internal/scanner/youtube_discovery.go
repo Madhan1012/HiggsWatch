@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -494,6 +495,9 @@ func (s *Scanner) runYouTubeDiscoveryStage2(ctx context.Context) {
 			}
 		}
 	}
+	// Smart resync: refresh episodes only for airing/incomplete linked parts,
+	// and run lightweight license-alive checks on completed playlists.
+	s.ResyncLinkedYouTubeParts(ctx)
 	boot, err := s.svc.Bootstrap()
 	if err != nil {
 		return
@@ -526,6 +530,212 @@ func (s *Scanner) runYouTubeDiscoveryStage2(ctx context.Context) {
 			s.addChangeLog(fmt.Sprintf("%s: auto-linked %d YouTube part(s) (%d eps)", e.Title, r.LinkedParts, r.LinkedEps))
 		} else if r.QueuedCount > 0 {
 			s.addChangeLog(fmt.Sprintf("%s: queued %d YouTube match(es) for review", e.Title, r.QueuedCount))
+		}
+	}
+}
+
+// StartYouTubeHydration launches a single-flight 1.5s-paced background job to
+// populate part_episodes for imported parts that have a saved youtube_playlist_id
+// but 0 cached episode rows.
+func (s *Scanner) StartYouTubeHydration() bool {
+	if s.yt == nil || s.svc == nil {
+		return false
+	}
+	s.ytMu.Lock()
+	if s.ytHydrateRunning {
+		s.ytMu.Unlock()
+		return false
+	}
+	s.ytHydrateRunning = true
+	s.ytMu.Unlock()
+
+	go func() {
+		defer func() {
+			s.ytMu.Lock()
+			s.ytHydrateRunning = false
+			s.ytMu.Unlock()
+		}()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+		s.HydrateImportedYouTubeParts(ctx)
+	}()
+	return true
+}
+
+// HydrateImportedYouTubeParts synchronously populates part_episodes for any
+// part with a saved youtube_playlist_id and 0 mapped episodes (paced at 1.5s).
+func (s *Scanner) HydrateImportedYouTubeParts(ctx context.Context) int {
+	if s.yt == nil || s.svc == nil {
+		return 0
+	}
+	boot, err := s.svc.Bootstrap()
+	if err != nil {
+		return 0
+	}
+	hydrated := 0
+	fetched := 0
+	for _, e := range boot.Entries {
+		if ctx.Err() != nil {
+			return hydrated
+		}
+		if e.Category != models.CategoryAnime || len(e.Parts) == 0 {
+			continue
+		}
+		for _, p := range e.Parts {
+			if ctx.Err() != nil {
+				return hydrated
+			}
+			pid := strings.TrimSpace(p.YouTubePlaylistID)
+			if pid == "" || len(p.Episodes) > 0 {
+				continue
+			}
+			if fetched > 0 && !s.disablePacing {
+				s.paceYouTube(ctx)
+			}
+			fetched++
+			plRes, err := s.yt.ResolvePlaylist(ctx, pid)
+			if err != nil {
+				if errors.Is(err, youtube.ErrRateLimited) {
+					return hydrated
+				}
+				continue
+			}
+			if len(plRes.Episodes) == 0 {
+				continue
+			}
+			eps := plRes.Episodes
+			if p.Total != nil && *p.Total > 0 {
+				filtered := make([]youtube.Episode, 0, len(eps))
+				for _, ep := range eps {
+					if ep.EpisodeNum <= *p.Total {
+						filtered = append(filtered, ep)
+					}
+				}
+				if len(filtered) > 0 {
+					eps = filtered
+				}
+			}
+			peps := make([]models.PartEpisode, 0, len(eps))
+			for _, ep := range eps {
+				peps = append(peps, models.PartEpisode{
+					EpisodeNum:     ep.EpisodeNum,
+					Title:          ep.Title,
+					YouTubeVideoID: ep.VideoID,
+					DurationSec:    ep.DurationSec,
+				})
+			}
+			ch := strings.TrimSpace(plRes.Channel)
+			if ch == "" {
+				ch = p.YouTubeChannel
+			}
+			if _, err := s.svc.UpsertYouTubeEpisodesWithLock(p.ID, pid, ch, peps, p.YouTubeSourceLocked); err == nil {
+				hydrated++
+			}
+			debug.FreeOSMemory()
+		}
+	}
+	return hydrated
+}
+
+// ResyncLinkedYouTubeParts refreshes episodes ONLY for airing/incomplete linked
+// parts (mapped_eps < total_eps or total_eps == 0), and performs a lightweight
+// Ep 1 license-alive check on completed playlists. Never overwrites playlist IDs.
+func (s *Scanner) ResyncLinkedYouTubeParts(ctx context.Context) {
+	if s.yt == nil || s.svc == nil {
+		return
+	}
+	boot, err := s.svc.Bootstrap()
+	if err != nil {
+		return
+	}
+	fetched := 0
+	for _, e := range boot.Entries {
+		if ctx.Err() != nil {
+			return
+		}
+		if e.Category != models.CategoryAnime || !isActiveSectionForSmartScan(e.SectionID, e.IsRewatch) {
+			continue
+		}
+		for _, p := range e.Parts {
+			if ctx.Err() != nil {
+				return
+			}
+			pid := strings.TrimSpace(p.YouTubePlaylistID)
+			if pid == "" {
+				continue
+			}
+			isComplete := p.Total != nil && *p.Total > 0 && len(p.Episodes) >= *p.Total
+			if isComplete {
+				// Lightweight license-alive check on Ep 1 only.
+				ep1Vid := strings.TrimSpace(p.Episodes[0].YouTubeVideoID)
+				if ep1Vid == "" {
+					continue
+				}
+				if fetched > 0 && !s.disablePacing {
+					s.paceYouTube(ctx)
+				}
+				fetched++
+				alive, err := s.yt.CheckVideoPlayable(ctx, ep1Vid)
+				if err != nil {
+					if errors.Is(err, youtube.ErrRateLimited) {
+						return
+					}
+					continue
+				}
+				if !alive.Playable {
+					_ = s.svc.UpdateYouTubeCatalogVerifyStatus(pid, "unplayable")
+					s.addChangeLog(fmt.Sprintf("%s (%s): linked YouTube playlist unavailable", e.Title, p.Label))
+				}
+				continue
+			}
+
+			// Airing / incomplete part: refresh episode list while keeping playlist & lock intact.
+			if fetched > 0 && !s.disablePacing {
+				s.paceYouTube(ctx)
+			}
+			fetched++
+			plRes, err := s.yt.ResolvePlaylist(ctx, pid)
+			if err != nil {
+				if errors.Is(err, youtube.ErrRateLimited) {
+					return
+				}
+				continue
+			}
+			if len(plRes.Episodes) == 0 {
+				continue
+			}
+			eps := plRes.Episodes
+			if p.Total != nil && *p.Total > 0 {
+				filtered := make([]youtube.Episode, 0, len(eps))
+				for _, ep := range eps {
+					if ep.EpisodeNum <= *p.Total {
+						filtered = append(filtered, ep)
+					}
+				}
+				if len(filtered) > 0 {
+					eps = filtered
+				}
+			}
+			if len(eps) <= len(p.Episodes) {
+				continue
+			}
+			peps := make([]models.PartEpisode, 0, len(eps))
+			for _, ep := range eps {
+				peps = append(peps, models.PartEpisode{
+					EpisodeNum:     ep.EpisodeNum,
+					Title:          ep.Title,
+					YouTubeVideoID: ep.VideoID,
+					DurationSec:    ep.DurationSec,
+				})
+			}
+			ch := strings.TrimSpace(plRes.Channel)
+			if ch == "" {
+				ch = p.YouTubeChannel
+			}
+			if _, err := s.svc.UpsertYouTubeEpisodesWithLock(p.ID, pid, ch, peps, p.YouTubeSourceLocked); err == nil {
+				s.addChangeLog(fmt.Sprintf("%s (%s): synced %d YouTube eps", e.Title, p.Label, len(peps)))
+			}
+			debug.FreeOSMemory()
 		}
 	}
 }

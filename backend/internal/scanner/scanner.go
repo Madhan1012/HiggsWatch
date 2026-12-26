@@ -157,9 +157,10 @@ type Scanner struct {
 	cancelFn     context.CancelFunc
 	stopCh       chan struct{}
 
-	ytMu          sync.Mutex
-	ytSyncRunning bool
-	ytSyncLastErr string
+	ytMu             sync.Mutex
+	ytSyncRunning    bool
+	ytSyncLastErr    string
+	ytHydrateRunning bool
 }
 
 // New constructs a Scanner backed by db, svc, and lookupClient.
