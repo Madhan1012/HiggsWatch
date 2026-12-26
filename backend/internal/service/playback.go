@@ -21,14 +21,14 @@ func (s *Service) GetPartContext(partID string) (PartContext, error) {
 	var ctx PartContext
 	var p models.MediaPart
 	var total sql.NullInt64
-	var isRewatch int
+	var isRewatch, ytLocked int
 	err := s.db.QueryRow(`
 		SELECT p.id, p.media_id, p.label, p.current_ep, p.total_eps, p.stream_url, p.sort_order,
-		       p.youtube_playlist_id, p.youtube_channel, p.jellyfin_season_id,
+		       p.youtube_playlist_id, p.youtube_channel, p.youtube_source_locked, p.jellyfin_season_id,
 		       m.category, m.section_id, m.is_rewatch
 		FROM parts p JOIN media m ON m.id = p.media_id WHERE p.id = ?`, partID).Scan(
 		&p.ID, &ctx.MediaID, &p.Label, &p.Current, &total, &p.StreamURL, &p.Order,
-		&p.YouTubePlaylistID, &p.YouTubeChannel, &p.JellyfinSeasonID,
+		&p.YouTubePlaylistID, &p.YouTubeChannel, &ytLocked, &p.JellyfinSeasonID,
 		&ctx.Category, &ctx.SectionID, &isRewatch)
 	if err == sql.ErrNoRows {
 		return PartContext{}, notFound("part %q not found", partID)
@@ -36,6 +36,7 @@ func (s *Service) GetPartContext(partID string) (PartContext, error) {
 	if err != nil {
 		return PartContext{}, err
 	}
+	p.YouTubeSourceLocked = ytLocked == 1
 	if total.Valid {
 		v := int(total.Int64)
 		p.Total = &v

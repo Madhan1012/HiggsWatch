@@ -264,6 +264,7 @@ func (s *Service) listMedia(q queryer) ([]models.MediaEntry, error) {
 		       m.next_airing_ep, m.next_airing_at,
 		       m.latest_chapter, m.mangaupdates_id, m.chapter_count_source,
 		       m.fallback_cover_url, m.stream_url, m.jellyfin_item_id, m.youtube_video_id, m.alt_titles_json,
+		       m.synopsis, m.release_year, m.notes,
 		       m.created_at, m.updated_at
 		FROM media m
 		JOIN subcategories sc ON sc.id = m.subcategory_id
@@ -280,7 +281,7 @@ func (s *Service) listMedia(q queryer) ([]models.MediaEntry, error) {
 		var e models.MediaEntry
 		var cat, rawFlags, rawAltTitles string
 		var isHome, isBanner, isRewatch int
-		var aniID, tmdbID, nextEp, nextAt, muID sql.NullInt64
+		var aniID, tmdbID, nextEp, nextAt, muID, relYear sql.NullInt64
 		var latestCh sql.NullFloat64
 		if err := rows.Scan(
 			&e.ID, &e.Title, &cat, &e.Subcategory, &e.SectionID,
@@ -291,9 +292,14 @@ func (s *Service) listMedia(q queryer) ([]models.MediaEntry, error) {
 			&nextEp, &nextAt,
 			&latestCh, &muID, &e.ChapterCountSource,
 			&e.FallbackCoverURL, &e.StreamURL, &e.JellyfinItemID, &e.YouTubeVideoID, &rawAltTitles,
+			&e.Synopsis, &relYear, &e.Notes,
 			&e.CreatedAt, &e.UpdatedAt,
 		); err != nil {
 			return nil, err
+		}
+		if relYear.Valid {
+			v := int(relYear.Int64)
+			e.ReleaseYear = &v
 		}
 		if latestCh.Valid {
 			v := latestCh.Float64
@@ -340,7 +346,7 @@ func (s *Service) listMedia(q queryer) ([]models.MediaEntry, error) {
 
 	// Parts
 	pRows, err := q.Query(`
-		SELECT id, media_id, label, current_ep, total_eps, stream_url, sort_order, youtube_playlist_id, youtube_channel, jellyfin_season_id
+		SELECT id, media_id, label, current_ep, total_eps, stream_url, sort_order, youtube_playlist_id, youtube_channel, youtube_source_locked, jellyfin_season_id
 		FROM parts
 		ORDER BY media_id, sort_order, id
 	`)
@@ -352,9 +358,11 @@ func (s *Service) listMedia(q queryer) ([]models.MediaEntry, error) {
 		var p models.MediaPart
 		var mediaID string
 		var total sql.NullInt64
-		if err := pRows.Scan(&p.ID, &mediaID, &p.Label, &p.Current, &total, &p.StreamURL, &p.Order, &p.YouTubePlaylistID, &p.YouTubeChannel, &p.JellyfinSeasonID); err != nil {
+		var ytLocked int
+		if err := pRows.Scan(&p.ID, &mediaID, &p.Label, &p.Current, &total, &p.StreamURL, &p.Order, &p.YouTubePlaylistID, &p.YouTubeChannel, &ytLocked, &p.JellyfinSeasonID); err != nil {
 			return nil, err
 		}
+		p.YouTubeSourceLocked = ytLocked == 1
 		if total.Valid {
 			v := int(total.Int64)
 			p.Total = &v
@@ -420,7 +428,7 @@ func (s *Service) getMediaTx(q queryer, id string) (models.MediaEntry, error) {
 	var e models.MediaEntry
 	var cat, rawFlags, rawAltTitles string
 	var isHome, isBanner, isRewatch int
-	var aniID, tmdbID, nextEp, nextAt, muID sql.NullInt64
+	var aniID, tmdbID, nextEp, nextAt, muID, relYear sql.NullInt64
 	var latestCh sql.NullFloat64
 	err := q.QueryRow(`
 		SELECT m.id, m.title, m.category, sc.name, m.section_id,
@@ -431,6 +439,7 @@ func (s *Service) getMediaTx(q queryer, id string) (models.MediaEntry, error) {
 		       m.next_airing_ep, m.next_airing_at,
 		       m.latest_chapter, m.mangaupdates_id, m.chapter_count_source,
 		       m.fallback_cover_url, m.stream_url, m.jellyfin_item_id, m.youtube_video_id, m.alt_titles_json,
+		       m.synopsis, m.release_year, m.notes,
 		       m.created_at, m.updated_at
 		FROM media m
 		JOIN subcategories sc ON sc.id = m.subcategory_id
@@ -444,6 +453,7 @@ func (s *Service) getMediaTx(q queryer, id string) (models.MediaEntry, error) {
 		&nextEp, &nextAt,
 		&latestCh, &muID, &e.ChapterCountSource,
 		&e.FallbackCoverURL, &e.StreamURL, &e.JellyfinItemID, &e.YouTubeVideoID, &rawAltTitles,
+		&e.Synopsis, &relYear, &e.Notes,
 		&e.CreatedAt, &e.UpdatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -451,6 +461,10 @@ func (s *Service) getMediaTx(q queryer, id string) (models.MediaEntry, error) {
 	}
 	if err != nil {
 		return models.MediaEntry{}, err
+	}
+	if relYear.Valid {
+		v := int(relYear.Int64)
+		e.ReleaseYear = &v
 	}
 	if latestCh.Valid {
 		v := latestCh.Float64
@@ -487,7 +501,7 @@ func (s *Service) getMediaTx(q queryer, id string) (models.MediaEntry, error) {
 	e.RelatedIDs = []string{}
 
 	pRows, err := q.Query(`
-		SELECT id, label, current_ep, total_eps, stream_url, sort_order, youtube_playlist_id, youtube_channel, jellyfin_season_id
+		SELECT id, label, current_ep, total_eps, stream_url, sort_order, youtube_playlist_id, youtube_channel, youtube_source_locked, jellyfin_season_id
 		FROM parts WHERE media_id = ? ORDER BY sort_order, id
 	`, id)
 	if err != nil {
@@ -497,9 +511,11 @@ func (s *Service) getMediaTx(q queryer, id string) (models.MediaEntry, error) {
 	for pRows.Next() {
 		var p models.MediaPart
 		var total sql.NullInt64
-		if err := pRows.Scan(&p.ID, &p.Label, &p.Current, &total, &p.StreamURL, &p.Order, &p.YouTubePlaylistID, &p.YouTubeChannel, &p.JellyfinSeasonID); err != nil {
+		var ytLocked int
+		if err := pRows.Scan(&p.ID, &p.Label, &p.Current, &total, &p.StreamURL, &p.Order, &p.YouTubePlaylistID, &p.YouTubeChannel, &ytLocked, &p.JellyfinSeasonID); err != nil {
 			return models.MediaEntry{}, err
 		}
+		p.YouTubeSourceLocked = ytLocked == 1
 		if total.Valid {
 			v := int(total.Int64)
 			p.Total = &v
@@ -581,6 +597,9 @@ type CreateMediaInput struct {
 	JellyfinItemID     string              `json:"jellyfinItemId"`
 	YouTubeVideoID     string              `json:"youtubeVideoId"`
 	AltTitles          []string            `json:"altTitles"`
+	Synopsis           string              `json:"synopsis"`
+	ReleaseYear        *int                `json:"releaseYear"`
+	Notes              string              `json:"notes"`
 	Parts              []models.MediaPart  `json:"parts"`
 }
 
@@ -754,7 +773,7 @@ func (s *Service) CreateMedia(in CreateMediaInput) (models.MediaEntry, error) {
 		}
 	}
 
-	var aniID, tmdbID, nextEp, nextAt, muID sql.NullInt64
+	var aniID, tmdbID, nextEp, nextAt, muID, relYear sql.NullInt64
 	var latestCh sql.NullFloat64
 	if in.AniListID != nil && *in.AniListID > 0 {
 		aniID = sql.NullInt64{Int64: int64(*in.AniListID), Valid: true}
@@ -774,6 +793,9 @@ func (s *Service) CreateMedia(in CreateMediaInput) (models.MediaEntry, error) {
 	if in.MangaUpdatesID != nil && *in.MangaUpdatesID > 0 {
 		muID = sql.NullInt64{Int64: int64(*in.MangaUpdatesID), Valid: true}
 	}
+	if in.ReleaseYear != nil && *in.ReleaseYear > 0 {
+		relYear = sql.NullInt64{Int64: int64(*in.ReleaseYear), Valid: true}
+	}
 
 	if _, err := tx.Exec(`
 		INSERT INTO media (
@@ -785,8 +807,9 @@ func (s *Service) CreateMedia(in CreateMediaInput) (models.MediaEntry, error) {
 			next_airing_ep, next_airing_at,
 			latest_chapter, mangaupdates_id, chapter_count_source,
 			fallback_cover_url, stream_url, jellyfin_item_id, youtube_video_id, alt_titles_json,
+			synopsis, release_year, notes,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`,
 		id, title, string(in.Category), subID, sectionID,
 		boolToInt(in.IsHome), boolToInt(in.IsBanner), boolToInt(isRewatch), rating,
@@ -795,7 +818,8 @@ func (s *Service) CreateMedia(in CreateMediaInput) (models.MediaEntry, error) {
 		position, aniID, strings.TrimSpace(in.MangaDexID), tmdbID,
 		nextEp, nextAt,
 		latestCh, muID, strings.TrimSpace(in.ChapterCountSource),
-		fallbackCoverURL, streamURL, jellyfinItemID, youtubeVideoID, encodeAltTitles(in.AltTitles), now, now,
+		fallbackCoverURL, streamURL, jellyfinItemID, youtubeVideoID, encodeAltTitles(in.AltTitles),
+		strings.TrimSpace(in.Synopsis), relYear, strings.TrimSpace(in.Notes), now, now,
 	); err != nil {
 		return models.MediaEntry{}, err
 	}
@@ -841,9 +865,9 @@ func (s *Service) CreateMedia(in CreateMediaInput) (models.MediaEntry, error) {
 				order = idx
 			}
 			if _, err := tx.Exec(`
-				INSERT INTO parts (id, media_id, label, current_ep, total_eps, stream_url, sort_order, youtube_playlist_id, youtube_channel, jellyfin_season_id)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			`, pID, id, pLabel, cur, total, pURL, order, pYTPlaylist, strings.TrimSpace(p.YouTubeChannel), pJellySeason); err != nil {
+				INSERT INTO parts (id, media_id, label, current_ep, total_eps, stream_url, sort_order, youtube_playlist_id, youtube_channel, youtube_source_locked, jellyfin_season_id)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			`, pID, id, pLabel, cur, total, pURL, order, pYTPlaylist, strings.TrimSpace(p.YouTubeChannel), boolToInt(p.YouTubeSourceLocked), pJellySeason); err != nil {
 				return models.MediaEntry{}, err
 			}
 			for _, ep := range p.Episodes {
@@ -907,6 +931,10 @@ type UpdateMediaInput struct {
 	JellyfinItemID     *string              `json:"jellyfinItemId"`
 	YouTubeVideoID     *string              `json:"youtubeVideoId"`
 	AltTitles          *[]string            `json:"altTitles"`
+	Synopsis           *string              `json:"synopsis"`
+	ReleaseYear        *int                 `json:"releaseYear"`
+	ClearReleaseYear   bool                 `json:"clearReleaseYear"`
+	Notes              *string              `json:"notes"`
 }
 
 // UpdateMedia applies partial updates while preserving all domain invariants:
@@ -1155,6 +1183,22 @@ func (s *Service) UpdateMedia(id string, in UpdateMediaInput) (models.MediaEntry
 	if in.AltTitles != nil {
 		altTitles = *in.AltTitles
 	}
+	synopsis := existing.Synopsis
+	if in.Synopsis != nil {
+		synopsis = strings.TrimSpace(*in.Synopsis)
+	}
+	var relYear sql.NullInt64
+	if !in.ClearReleaseYear {
+		if in.ReleaseYear != nil && *in.ReleaseYear > 0 {
+			relYear = sql.NullInt64{Int64: int64(*in.ReleaseYear), Valid: true}
+		} else if existing.ReleaseYear != nil && *existing.ReleaseYear > 0 {
+			relYear = sql.NullInt64{Int64: int64(*existing.ReleaseYear), Valid: true}
+		}
+	}
+	notes := existing.Notes
+	if in.Notes != nil {
+		notes = strings.TrimSpace(*in.Notes)
+	}
 
 	now := models.NowISO()
 	if _, err := tx.Exec(`
@@ -1166,7 +1210,8 @@ func (s *Service) UpdateMedia(id string, in UpdateMediaInput) (models.MediaEntry
 		    position = ?, anilist_id = ?, mangadex_id = ?, tmdb_id = ?,
 		    next_airing_ep = ?, next_airing_at = ?,
 		    latest_chapter = ?, mangaupdates_id = ?, chapter_count_source = ?,
-		    fallback_cover_url = ?, stream_url = ?, jellyfin_item_id = ?, youtube_video_id = ?, alt_titles_json = ?, updated_at = ?
+		    fallback_cover_url = ?, stream_url = ?, jellyfin_item_id = ?, youtube_video_id = ?, alt_titles_json = ?,
+		    synopsis = ?, release_year = ?, notes = ?, updated_at = ?
 		WHERE id = ?
 	`,
 		title, string(category), subID, sectionID,
@@ -1176,7 +1221,8 @@ func (s *Service) UpdateMedia(id string, in UpdateMediaInput) (models.MediaEntry
 		position, aniID, mangaDexID, tmdbID,
 		nextEp, nextAt,
 		latestCh, muID, chapterSource,
-		fallbackCoverURL, streamURL, jellyfinItemID, youtubeVideoID, encodeAltTitles(altTitles), now, id,
+		fallbackCoverURL, streamURL, jellyfinItemID, youtubeVideoID, encodeAltTitles(altTitles),
+		synopsis, relYear, notes, now, id,
 	); err != nil {
 		return models.MediaEntry{}, err
 	}
@@ -1236,10 +1282,11 @@ type CreatePartInput struct {
 	Total             *int                 `json:"total"`
 	StreamURL         string               `json:"streamUrl"`
 	Order             *int                 `json:"order"`
-	YouTubePlaylistID string               `json:"youtubePlaylistId"`
-	YouTubeChannel    string               `json:"youtubeChannel"`
-	JellyfinSeasonID  string               `json:"jellyfinSeasonId"`
-	Episodes          []models.PartEpisode `json:"episodes"`
+	YouTubePlaylistID   string               `json:"youtubePlaylistId"`
+	YouTubeChannel      string               `json:"youtubeChannel"`
+	YouTubeSourceLocked bool                 `json:"youtubeSourceLocked"`
+	JellyfinSeasonID    string               `json:"jellyfinSeasonId"`
+	Episodes            []models.PartEpisode `json:"episodes"`
 }
 
 // AddPart adds a part to an anime or manga entry.
@@ -1314,9 +1361,9 @@ func (s *Service) AddPart(mediaID string, in CreatePartInput) (models.MediaPart,
 	}
 
 	if _, err := tx.Exec(`
-		INSERT INTO parts (id, media_id, label, current_ep, total_eps, stream_url, sort_order, youtube_playlist_id, youtube_channel, jellyfin_season_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, id, mediaID, label, cur, total, streamURL, order, ytPlaylist, ytChannel, jellySeason); err != nil {
+		INSERT INTO parts (id, media_id, label, current_ep, total_eps, stream_url, sort_order, youtube_playlist_id, youtube_channel, youtube_source_locked, jellyfin_season_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, id, mediaID, label, cur, total, streamURL, order, ytPlaylist, ytChannel, boolToInt(in.YouTubeSourceLocked), jellySeason); err != nil {
 		return models.MediaPart{}, err
 	}
 	for _, ep := range in.Episodes {
@@ -1339,31 +1386,33 @@ func (s *Service) AddPart(mediaID string, in CreatePartInput) (models.MediaPart,
 	}
 
 	return models.MediaPart{
-		ID:                id,
-		Label:             label,
-		Current:           cur,
-		Total:             totalPtr,
-		StreamURL:         streamURL,
-		Order:             order,
-		YouTubePlaylistID: ytPlaylist,
-		YouTubeChannel:    ytChannel,
-		JellyfinSeasonID:  jellySeason,
+		ID:                  id,
+		Label:               label,
+		Current:             cur,
+		Total:               totalPtr,
+		StreamURL:           streamURL,
+		Order:               order,
+		YouTubePlaylistID:   ytPlaylist,
+		YouTubeChannel:      ytChannel,
+		YouTubeSourceLocked: in.YouTubeSourceLocked,
+		JellyfinSeasonID:    jellySeason,
 	}, nil
 }
 
 // UpdatePartInput defines fields accepted by PATCH /api/v1/parts/{id}.
 // STRICT RULE: Never mutates media.section_id or media.is_rewatch.
 type UpdatePartInput struct {
-	Label             *string  `json:"label"`
-	Current           *float64 `json:"current"`
-	Delta             *float64 `json:"delta"`
-	Total             *int     `json:"total"`
-	ClearTotal        bool     `json:"clearTotal"`
-	StreamURL         *string  `json:"streamUrl"`
-	Order             *int     `json:"order"`
-	YouTubePlaylistID *string  `json:"youtubePlaylistId"`
-	YouTubeChannel    *string  `json:"youtubeChannel"`
-	JellyfinSeasonID  *string  `json:"jellyfinSeasonId"`
+	Label               *string  `json:"label"`
+	Current             *float64 `json:"current"`
+	Delta               *float64 `json:"delta"`
+	Total               *int     `json:"total"`
+	ClearTotal          bool     `json:"clearTotal"`
+	StreamURL           *string  `json:"streamUrl"`
+	Order               *int     `json:"order"`
+	YouTubePlaylistID   *string  `json:"youtubePlaylistId"`
+	YouTubeChannel      *string  `json:"youtubeChannel"`
+	YouTubeSourceLocked *bool    `json:"youtubeSourceLocked"`
+	JellyfinSeasonID    *string  `json:"jellyfinSeasonId"`
 }
 
 // UpdatePart updates a part's label/progress/total/url WITHOUT mutating parent status.
@@ -1377,11 +1426,11 @@ func (s *Service) UpdatePart(partID string, in UpdatePartInput) (models.MediaPar
 	var mediaID, label, streamURL, ytPlaylist, ytChannel, jellySeason string
 	var cur float64
 	var total sql.NullInt64
-	var order int
+	var order, ytLocked int
 	err = tx.QueryRow(`
-		SELECT media_id, label, current_ep, total_eps, stream_url, sort_order, youtube_playlist_id, youtube_channel, jellyfin_season_id
+		SELECT media_id, label, current_ep, total_eps, stream_url, sort_order, youtube_playlist_id, youtube_channel, youtube_source_locked, jellyfin_season_id
 		FROM parts WHERE id = ?
-	`, partID).Scan(&mediaID, &label, &cur, &total, &streamURL, &order, &ytPlaylist, &ytChannel, &jellySeason)
+	`, partID).Scan(&mediaID, &label, &cur, &total, &streamURL, &order, &ytPlaylist, &ytChannel, &ytLocked, &jellySeason)
 	if errors.Is(err, sql.ErrNoRows) {
 		return models.MediaPart{}, notFound("part %q not found", partID)
 	}
@@ -1443,12 +1492,15 @@ func (s *Service) UpdatePart(partID string, in UpdatePartInput) (models.MediaPar
 	if in.Order != nil {
 		order = *in.Order
 	}
+	if in.YouTubeSourceLocked != nil {
+		ytLocked = boolToInt(*in.YouTubeSourceLocked)
+	}
 
 	if _, err := tx.Exec(`
 		UPDATE parts
-		SET label = ?, current_ep = ?, total_eps = ?, stream_url = ?, sort_order = ?, youtube_playlist_id = ?, youtube_channel = ?, jellyfin_season_id = ?
+		SET label = ?, current_ep = ?, total_eps = ?, stream_url = ?, sort_order = ?, youtube_playlist_id = ?, youtube_channel = ?, youtube_source_locked = ?, jellyfin_season_id = ?
 		WHERE id = ?
-	`, label, cur, total, streamURL, order, ytPlaylist, ytChannel, jellySeason, partID); err != nil {
+	`, label, cur, total, streamURL, order, ytPlaylist, ytChannel, ytLocked, jellySeason, partID); err != nil {
 		return models.MediaPart{}, err
 	}
 	if _, err := tx.Exec(`UPDATE media SET updated_at = ? WHERE id = ?`, models.NowISO(), mediaID); err != nil {
@@ -1464,15 +1516,16 @@ func (s *Service) UpdatePart(partID string, in UpdatePartInput) (models.MediaPar
 		totalPtr = &t
 	}
 	return models.MediaPart{
-		ID:                partID,
-		Label:             label,
-		Current:           cur,
-		Total:             totalPtr,
-		StreamURL:         streamURL,
-		Order:             order,
-		YouTubePlaylistID: ytPlaylist,
-		YouTubeChannel:    ytChannel,
-		JellyfinSeasonID:  jellySeason,
+		ID:                  partID,
+		Label:               label,
+		Current:             cur,
+		Total:               totalPtr,
+		StreamURL:           streamURL,
+		Order:               order,
+		YouTubePlaylistID:   ytPlaylist,
+		YouTubeChannel:      ytChannel,
+		YouTubeSourceLocked: ytLocked == 1,
+		JellyfinSeasonID:    jellySeason,
 	}, nil
 }
 
@@ -2106,6 +2159,7 @@ func (s *Service) GetPreferences() (models.Preferences, error) {
 		DefaultCategoryFilterRailOpen: kv["defaultCategoryFilterRailOpen"] == "true",
 		SidebarCollapsed:              kv["sidebarCollapsed"] == "true",
 		LastExportedAt:                kv["lastExportedAt"],
+		HomeLayoutJSON:                kv["home_layout_json"],
 	}, nil
 }
 
@@ -2116,6 +2170,7 @@ type UpdatePreferencesInput struct {
 	DefaultCategoryFilterRailOpen *bool   `json:"defaultCategoryFilterRailOpen"`
 	SidebarCollapsed              *bool   `json:"sidebarCollapsed"`
 	LastExportedAt                *string `json:"lastExportedAt"`
+	HomeLayoutJSON                *string `json:"homeLayoutJson"`
 }
 
 // UpdatePreferences updates one or more preference keys atomically.
@@ -2164,6 +2219,15 @@ func (s *Service) UpdatePreferences(in UpdatePreferencesInput) (models.Preferenc
 	}
 	if in.LastExportedAt != nil {
 		if err := upsert("lastExportedAt", strings.TrimSpace(*in.LastExportedAt)); err != nil {
+			return models.Preferences{}, err
+		}
+	}
+	if in.HomeLayoutJSON != nil {
+		raw := strings.TrimSpace(*in.HomeLayoutJSON)
+		if raw != "" && !json.Valid([]byte(raw)) {
+			return models.Preferences{}, badRequest("homeLayoutJson must be valid JSON")
+		}
+		if err := upsert("home_layout_json", raw); err != nil {
 			return models.Preferences{}, err
 		}
 	}
@@ -2403,6 +2467,10 @@ func (s *Service) ImportJSON(payload models.ExportPayload) (models.BootstrapPayl
 		if e.MangaUpdatesID != nil && *e.MangaUpdatesID > 0 {
 			muID = sql.NullInt64{Int64: int64(*e.MangaUpdatesID), Valid: true}
 		}
+		var relYear sql.NullInt64
+		if e.ReleaseYear != nil && *e.ReleaseYear > 0 {
+			relYear = sql.NullInt64{Int64: int64(*e.ReleaseYear), Valid: true}
+		}
 
 		if _, err := tx.Exec(`
 			INSERT INTO media (
@@ -2414,8 +2482,9 @@ func (s *Service) ImportJSON(payload models.ExportPayload) (models.BootstrapPayl
 				next_airing_ep, next_airing_at,
 				latest_chapter, mangaupdates_id, chapter_count_source,
 				fallback_cover_url, stream_url, jellyfin_item_id, youtube_video_id, alt_titles_json,
+				synopsis, release_year, notes,
 				created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`,
 			id, strings.TrimSpace(e.Title), string(e.Category), subID, secID,
 			boolToInt(e.IsHome), boolToInt(e.IsBanner), boolToInt(e.IsRewatch), rating,
@@ -2428,7 +2497,7 @@ func (s *Service) ImportJSON(payload models.ExportPayload) (models.BootstrapPayl
 			nextEp, nextAt,
 			latestCh, muID, strings.TrimSpace(e.ChapterCountSource),
 			strings.TrimSpace(e.FallbackCoverURL), strings.TrimSpace(e.StreamURL), strings.TrimSpace(e.JellyfinItemID), strings.TrimSpace(e.YouTubeVideoID),
-			encodeAltTitles(e.AltTitles), createdAt, updatedAt,
+			encodeAltTitles(e.AltTitles), strings.TrimSpace(e.Synopsis), relYear, strings.TrimSpace(e.Notes), createdAt, updatedAt,
 		); err != nil {
 			return models.BootstrapPayload{}, err
 		}
@@ -2454,9 +2523,9 @@ func (s *Service) ImportJSON(payload models.ExportPayload) (models.BootstrapPayl
 					total = sql.NullInt64{Int64: int64(*p.Total), Valid: true}
 				}
 				if _, err := tx.Exec(`
-					INSERT INTO parts (id, media_id, label, current_ep, total_eps, stream_url, sort_order, youtube_playlist_id, youtube_channel, jellyfin_season_id)
-					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-				`, pID, id, pLabel, roundEp(math.Max(0, p.Current)), total, strings.TrimSpace(p.StreamURL), p.Order, strings.TrimSpace(p.YouTubePlaylistID), strings.TrimSpace(p.YouTubeChannel), strings.TrimSpace(p.JellyfinSeasonID)); err != nil {
+					INSERT INTO parts (id, media_id, label, current_ep, total_eps, stream_url, sort_order, youtube_playlist_id, youtube_channel, youtube_source_locked, jellyfin_season_id)
+					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				`, pID, id, pLabel, roundEp(math.Max(0, p.Current)), total, strings.TrimSpace(p.StreamURL), p.Order, strings.TrimSpace(p.YouTubePlaylistID), strings.TrimSpace(p.YouTubeChannel), boolToInt(p.YouTubeSourceLocked), strings.TrimSpace(p.JellyfinSeasonID)); err != nil {
 					return models.BootstrapPayload{}, err
 				}
 				for _, ep := range p.Episodes {
@@ -2504,6 +2573,9 @@ func (s *Service) ImportJSON(payload models.ExportPayload) (models.BootstrapPayl
 		}
 		if p.LastExportedAt != "" {
 			kv["lastExportedAt"] = p.LastExportedAt
+		}
+		if strings.TrimSpace(p.HomeLayoutJSON) != "" && json.Valid([]byte(p.HomeLayoutJSON)) {
+			kv["home_layout_json"] = strings.TrimSpace(p.HomeLayoutJSON)
 		}
 		for k, v := range kv {
 			if _, err := tx.Exec(`

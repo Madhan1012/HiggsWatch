@@ -177,6 +177,10 @@ func (s *Service) UndoDelete(token string) (models.MediaEntry, error) {
 	if entry.MangaUpdatesID != nil && *entry.MangaUpdatesID > 0 {
 		muID = sql.NullInt64{Int64: int64(*entry.MangaUpdatesID), Valid: true}
 	}
+	var relYear sql.NullInt64
+	if entry.ReleaseYear != nil && *entry.ReleaseYear > 0 {
+		relYear = sql.NullInt64{Int64: int64(*entry.ReleaseYear), Valid: true}
+	}
 
 	if _, err := tx.Exec(`
 		INSERT INTO media (
@@ -187,9 +191,10 @@ func (s *Service) UndoDelete(token string) (models.MediaEntry, error) {
 			position, anilist_id, mangadex_id, tmdb_id,
 			next_airing_ep, next_airing_at,
 			latest_chapter, mangaupdates_id, chapter_count_source,
-			fallback_cover_url, stream_url, jellyfin_item_id, youtube_video_id,
+			fallback_cover_url, stream_url, jellyfin_item_id, youtube_video_id, alt_titles_json,
+			synopsis, release_year, notes,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`,
 		entry.ID, entry.Title, string(entry.Category), subID, entry.SectionID,
 		boolToInt(entry.IsHome), boolToInt(entry.IsBanner), boolToInt(entry.IsRewatch), entry.Rating,
@@ -198,7 +203,8 @@ func (s *Service) UndoDelete(token string) (models.MediaEntry, error) {
 		entry.Position, aniID, entry.MangaDexID, tmdbID,
 		nextEp, nextAt,
 		latestCh, muID, entry.ChapterCountSource,
-		entry.FallbackCoverURL, entry.StreamURL, entry.JellyfinItemID, entry.YouTubeVideoID,
+		entry.FallbackCoverURL, entry.StreamURL, entry.JellyfinItemID, entry.YouTubeVideoID, encodeAltTitles(entry.AltTitles),
+		entry.Synopsis, relYear, entry.Notes,
 		entry.CreatedAt, entry.UpdatedAt,
 	); err != nil {
 		return models.MediaEntry{}, err
@@ -213,9 +219,9 @@ func (s *Service) UndoDelete(token string) (models.MediaEntry, error) {
 			tot = sql.NullInt64{Int64: int64(*p.Total), Valid: true}
 		}
 		if _, err := tx.Exec(`
-			INSERT INTO parts (id, media_id, label, current_ep, total_eps, stream_url, sort_order, youtube_playlist_id, youtube_channel, jellyfin_season_id)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, p.ID, entry.ID, p.Label, p.Current, tot, p.StreamURL, p.Order, p.YouTubePlaylistID, p.YouTubeChannel, p.JellyfinSeasonID); err != nil {
+			INSERT INTO parts (id, media_id, label, current_ep, total_eps, stream_url, sort_order, youtube_playlist_id, youtube_channel, youtube_source_locked, jellyfin_season_id)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, p.ID, entry.ID, p.Label, p.Current, tot, p.StreamURL, p.Order, p.YouTubePlaylistID, p.YouTubeChannel, boolToInt(p.YouTubeSourceLocked), p.JellyfinSeasonID); err != nil {
 			return models.MediaEntry{}, err
 		}
 		for _, ep := range p.Episodes {

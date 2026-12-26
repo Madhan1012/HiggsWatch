@@ -46,8 +46,8 @@ func TestOpenFreshDBAndSeeding(t *testing.T) {
 	if err := conn.QueryRow("PRAGMA user_version;").Scan(&userVer); err != nil {
 		t.Fatalf("user_version query: %v", err)
 	}
-	if userVer != 6 {
-		t.Errorf("expected user_version=6, got %d", userVer)
+	if userVer != 7 {
+		t.Errorf("expected user_version=7, got %d", userVer)
 	}
 
 	// Verify default sections (7 anime + 7 manga + 4 movie = 18).
@@ -93,6 +93,25 @@ func TestOpenFreshDBAndSeeding(t *testing.T) {
 	}
 	if theme != "dark" {
 		t.Errorf("expected default theme 'dark', got %q", theme)
+	}
+
+	var homeLayout string
+	if err := conn.QueryRow("SELECT value FROM preferences WHERE key = 'home_layout_json'").Scan(&homeLayout); err != nil {
+		t.Fatalf("read home_layout_json pref: %v", err)
+	}
+	if homeLayout == "" {
+		t.Errorf("expected non-empty default home_layout_json")
+	}
+
+	// Verify migration 007 columns exist on media, parts, and youtube_catalog.
+	for _, q := range []string{
+		"SELECT synopsis, release_year, notes FROM media LIMIT 1",
+		"SELECT youtube_source_locked FROM parts LIMIT 1",
+		"SELECT ep1_status, verified_at FROM youtube_catalog LIMIT 1",
+	} {
+		if _, err := conn.Exec(q); err != nil {
+			t.Errorf("migration 007 column check failed for %q: %v", q, err)
+		}
 	}
 
 	// Re-open to verify migrations & seeding are idempotent.

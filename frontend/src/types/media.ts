@@ -124,6 +124,7 @@ export interface MediaPart {
   order: number;
   youtubePlaylistId?: string;
   youtubeChannel?: string;
+  youtubeSourceLocked?: boolean;
   jellyfinSeasonId?: string;
   episodes?: PartEpisode[];
 }
@@ -162,6 +163,9 @@ export interface MediaEntry {
   jellyfinItemId?: string;
   youtubeVideoId?: string;
   altTitles?: string[];
+  synopsis?: string;
+  releaseYear?: number | null;
+  notes?: string;
   parts: MediaPart[];
   relatedIds: string[];
   createdAt: string;
