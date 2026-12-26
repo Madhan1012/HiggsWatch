@@ -628,21 +628,52 @@ func (s *Scanner) paceForProvider(ctx context.Context, provider string) {
 	if s.disablePacing {
 		return
 	}
-	d := 450 * time.Millisecond
-	switch strings.ToLower(provider) {
-	case "anilist":
-		d = 2000 * time.Millisecond
-	case "mangadex":
-		d = 450 * time.Millisecond
-	case "tmdb", "fanart":
-		d = 300 * time.Millisecond
-	}
+	d := lookup.ProviderMinInterval(provider)
 	timer := time.NewTimer(d)
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
 	case <-timer.C:
 	}
+}
+
+const entryScanCooldown = 7 * 24 * time.Hour
+
+func isCompletedSection(sectionID string) bool {
+	switch sectionID {
+	case "anime-completed", "anime-bitter", "manga-completed", "movie-completed":
+		return true
+	default:
+		return false
+	}
+}
+
+func isEntryMetadataPopulated(e models.MediaEntry) bool {
+	if !hasPinnedID(e) {
+		return false
+	}
+	if strings.TrimSpace(e.Synopsis) == "" || e.ReleaseYear == nil || *e.ReleaseYear <= 0 {
+		return false
+	}
+	if e.Category == models.CategoryAnime && len(e.AltTitles) == 0 {
+		return false
+	}
+	return true
+}
+
+func scannedWithinCooldown(lastScannedAt string, window time.Duration) bool {
+	raw := strings.TrimSpace(lastScannedAt)
+	if raw == "" {
+		return false
+	}
+	ts, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		ts, err = time.Parse(time.RFC3339, raw)
+		if err != nil {
+			return false
+		}
+	}
+	return time.Since(ts) < window
 }
 
 func isActiveSectionForSmartScan(sectionID string, isRewatch bool) bool {
@@ -676,8 +707,18 @@ func (s *Scanner) selectTargets(entries []models.MediaEntry, req RunRequest) []m
 
 	targets := make([]models.MediaEntry, 0, len(entries))
 	for _, e := range entries {
-		if req.SmartActiveOnly {
+		// Strict skip-if-populated for completed/finished entries (unless user explicitly selected custom IDs).
+		if scope.Type != "custom" && isCompletedSection(e.SectionID) && isEntryMetadataPopulated(e) {
+			continue
+		}
+
+		if req.SmartActiveOnly || strings.EqualFold(req.Mode, "smart_routine") {
 			if !isActiveSectionForSmartScan(e.SectionID, e.IsRewatch) || !hasPinnedID(e) {
+				continue
+			}
+			// Skip entries already scanned within the last 7 days unless missing synopsis/year.
+			missingCore := strings.TrimSpace(e.Synopsis) == "" || e.ReleaseYear == nil || *e.ReleaseYear <= 0
+			if !missingCore && scannedWithinCooldown(e.LastScannedAt, entryScanCooldown) {
 				continue
 			}
 			targets = append(targets, e)
@@ -700,11 +741,14 @@ func (s *Scanner) selectTargets(entries []models.MediaEntry, req RunRequest) []m
 				continue
 			}
 		case "all":
-			// include all
+			// include all non-skipped entries
 		default: // missing_only
 			needsCover := strings.TrimSpace(e.CoverURL) == ""
 			needsBanner := strings.TrimSpace(e.BannerURL) == ""
-			needsMeta := len(e.Labels) == 0 || (e.Category != models.CategoryMovie && len(e.Parts) == 0)
+			needsMeta := len(e.Labels) == 0 ||
+				strings.TrimSpace(e.Synopsis) == "" ||
+				e.ReleaseYear == nil ||
+				(e.Category != models.CategoryMovie && len(e.Parts) == 0)
 			if !needsCover && !needsBanner && !needsMeta {
 				continue
 			}

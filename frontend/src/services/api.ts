@@ -138,6 +138,7 @@ export interface ScannerStatus {
     tmdbConfigured: boolean;
     fanartConfigured: boolean;
   };
+  providerCooldowns?: Record<string, string>;
   lastSummary: {
     updated: number;
     skippedManual: number;

@@ -490,10 +490,38 @@ export function MetadataScannerCard({
                 className="tv-btn-glass inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-[13px] font-semibold cursor-pointer"
               >
                 <Square className="h-3.5 w-3.5 fill-current" />
-                <span>Stop</span>
+                <span>Stop Scan</span>
               </button>
             )}
           </div>
+
+          {status.providerCooldowns && Object.keys(status.providerCooldowns).length > 0 && (
+            <div
+              data-testid="scanner-cooldown-banner"
+              className="flex flex-wrap items-center gap-2 rounded-[14px] px-3.5 py-2.5 text-[12px] backdrop-blur-md"
+              style={{
+                backgroundColor: 'var(--surface-2)',
+                color: 'var(--label-2)',
+                boxShadow: 'inset 0 0 0 1px var(--hairline-strong)',
+              }}
+            >
+              <span className="font-semibold" style={{ color: 'var(--label)' }}>
+                Rate-limit cooldown active:
+              </span>
+              {Object.entries(status.providerCooldowns).map(([prov, until]) => (
+                <span
+                  key={prov}
+                  className="rounded-full px-2.5 py-0.5 text-[11px] font-semibold capitalize"
+                  style={{
+                    backgroundColor: 'var(--surface-3)',
+                    color: 'var(--label)',
+                  }}
+                >
+                  {prov} until {new Date(until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                </span>
+              ))}
+            </div>
+          )}
 
           {status.running && (
             <div className="space-y-1.5">
