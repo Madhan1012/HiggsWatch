@@ -4,7 +4,6 @@ import {
   formatCardProgress,
   getActivePart,
   getEffectiveSectionId,
-  isEntryInCompletedSection,
 } from '../services/storage';
 import {
   CATEGORY_LABELS,
@@ -18,7 +17,6 @@ interface MediaCardProps {
   entry: MediaEntry;
   sections?: CategorySection[];
   showCategoryBadge?: boolean;
-  showProgress?: boolean;
   draggable?: boolean;
   className?: string;
   onOpen: (entryId: string) => void;
@@ -31,7 +29,6 @@ export function MediaCard({
   entry,
   sections,
   showCategoryBadge = false,
-  showProgress = true,
   draggable = false,
   className = 'w-full',
   onOpen,
@@ -41,16 +38,6 @@ export function MediaCard({
 }: MediaCardProps) {
   const progressText = formatCardProgress(entry, sections);
   const activePart = getActivePart(entry);
-  const allowCardProgressBar =
-    entry.category === 'anime' ||
-    (entry.category === 'manga' && isEntryInCompletedSection(entry, sections));
-  const progressPct =
-    allowCardProgressBar &&
-    activePart &&
-    activePart.total !== null &&
-    activePart.total > 0
-      ? Math.min(100, Math.max(0, (activePart.current / activePart.total) * 100))
-      : null;
 
   const metaParts: string[] = [];
   if (showCategoryBadge) {
@@ -142,7 +129,7 @@ export function MediaCard({
           <CoverArt entry={entry} size="md" eager={false} />
         )}
 
-        {/* Subtle resting bottom inner shadow for Apple TV depth + progress bar contrast */}
+        {/* Subtle resting bottom inner shadow for Apple TV depth */}
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-x-0 bottom-0 h-14"
@@ -151,21 +138,6 @@ export function MediaCard({
               'linear-gradient(to top, rgba(0,0,0,0.46) 0%, rgba(0,0,0,0) 100%)',
           }}
         />
-
-        {/* Thin 3px Apple TV Up Next progress bar (Anime/Manga with finite total only) */}
-        {showProgress && progressPct !== null && (
-          <div
-            aria-hidden="true"
-            data-testid={`card-progress-${entry.id}`}
-            className="pointer-events-none absolute inset-x-3 bottom-2.5 h-[3px] overflow-hidden rounded-full"
-            style={{ backgroundColor: 'rgba(255, 255, 255, 0.28)' }}
-          >
-            <div
-              className="h-full rounded-full bg-white"
-              style={{ width: `${progressPct}%` }}
-            />
-          </div>
-        )}
 
         {/* Hover contrast scrim */}
         <div

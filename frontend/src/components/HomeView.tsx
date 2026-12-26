@@ -37,7 +37,6 @@ function HorizontalPosterRail({
   entries,
   sections,
   showCategoryBadge = false,
-  showProgress = true,
   onOpenEntry,
   onQuickIncrement,
   testId,
@@ -45,7 +44,6 @@ function HorizontalPosterRail({
   entries: MediaEntry[];
   sections: CategorySection[];
   showCategoryBadge?: boolean;
-  showProgress?: boolean;
   onOpenEntry: (entryId: string) => void;
   onQuickIncrement?: (entryId: string) => void;
   testId?: string;
@@ -106,7 +104,6 @@ function HorizontalPosterRail({
             entry={entry}
             sections={sections}
             showCategoryBadge={showCategoryBadge}
-            showProgress={showProgress}
             className="w-[280px] shrink-0 snap-start sm:w-[300px] lg:w-[320px]"
             onOpen={onOpenEntry}
             onQuickIncrement={onQuickIncrement}
@@ -231,7 +228,6 @@ export function HomeView({
                 entries={entries}
                 sections={state.sections}
                 showCategoryBadge={meta.showCategoryBadge}
-                showProgress={homeLayout.showCardProgress}
                 onOpenEntry={onOpenEntry}
                 onQuickIncrement={onQuickIncrement}
               />

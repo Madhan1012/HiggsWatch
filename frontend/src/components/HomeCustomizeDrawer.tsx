@@ -335,56 +335,6 @@ export function HomeCustomizeDrawer({
                   className="text-[13px] font-semibold"
                   style={{ color: 'var(--label)' }}
                 >
-                  Card progress bars
-                </p>
-                <p className="text-[11px]" style={{ color: 'var(--label-2)' }}>
-                  Show thin progress strip on Home cards
-                </p>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={layout.showCardProgress}
-                data-testid="toggle-card-progress"
-                onClick={() =>
-                  onChange({
-                    ...layout,
-                    showCardProgress: !layout.showCardProgress,
-                  })
-                }
-                className="flex h-7 w-12 shrink-0 items-center rounded-full p-0.5 transition-colors cursor-pointer"
-                style={{
-                  backgroundColor: layout.showCardProgress
-                    ? 'var(--cta-primary-bg)'
-                    : 'var(--surface-3)',
-                }}
-              >
-                <span
-                  className="h-6 w-6 rounded-full transition-transform"
-                  style={{
-                    backgroundColor: layout.showCardProgress
-                      ? 'var(--cta-primary-fg)'
-                      : 'var(--label-2)',
-                    transform: layout.showCardProgress
-                      ? 'translateX(20px)'
-                      : 'translateX(0)',
-                  }}
-                />
-              </button>
-            </div>
-
-            <div
-              className="flex min-h-[48px] items-center justify-between gap-3 rounded-[14px] px-3.5 py-2.5"
-              style={{
-                backgroundColor: 'var(--surface-2)',
-                border: '1px solid var(--hairline)',
-              }}
-            >
-              <div>
-                <p
-                  className="text-[13px] font-semibold"
-                  style={{ color: 'var(--label)' }}
-                >
                   Items per rail
                 </p>
                 <p className="text-[11px]" style={{ color: 'var(--label-2)' }}>
