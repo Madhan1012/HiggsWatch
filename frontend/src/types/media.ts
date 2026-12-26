@@ -177,6 +177,7 @@ export interface JellyfinConfigLike {
   internalUrl: string;
   publicUrl?: string;
   serverId?: string;
+  userId?: string;
   hasApiKey?: boolean;
   apiKeyHint?: string;
   lastSyncAt?: string;
@@ -197,11 +198,17 @@ export type ResolvedTheme = 'dark' | 'light';
 export interface UserPreferences {
   defaultHomeQuickSlot: QuickStatusSlot;
   defaultCategoryFilterRailOpen: boolean;
+  musicEnabled?: boolean;
+  musicJellyfinEnabled?: boolean;
+  musicLocalEnabled?: boolean;
+  musicLocalDir?: string;
+  musicDefaultBitrate?: number;
 }
 
 export type AppRoute =
   | { view: 'home' }
   | { view: 'category'; category: MainCategory }
+  | { view: 'music' }
   | {
       view: 'detail';
       entryId: string;

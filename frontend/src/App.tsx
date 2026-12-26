@@ -190,6 +190,11 @@ export default function App() {
           defaultCategoryFilterRailOpen: Boolean(
             boot.preferences.defaultCategoryFilterRailOpen
           ),
+          musicEnabled: Boolean(boot.preferences.musicEnabled),
+          musicJellyfinEnabled: boot.preferences.musicJellyfinEnabled ?? true,
+          musicLocalEnabled: Boolean(boot.preferences.musicLocalEnabled),
+          musicLocalDir: boot.preferences.musicLocalDir ?? '',
+          musicDefaultBitrate: boot.preferences.musicDefaultBitrate ?? 192000,
         };
         setUserPrefs(nextUserPrefs);
         setHomeLayout(parseHomeLayout(boot.preferences.homeLayoutJson));

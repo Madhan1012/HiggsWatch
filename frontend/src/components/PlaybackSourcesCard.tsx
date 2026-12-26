@@ -1,19 +1,38 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Check, Loader2, MonitorPlay, RefreshCw, Sparkles, X } from 'lucide-react';
+import { Check, Loader2, MonitorPlay, Music, RefreshCw, Sparkles, X } from 'lucide-react';
 import {
   apiClient,
   type JellyfinConfig,
   type YouTubeCandidate,
   type YouTubeCatalogStatus,
 } from '../services/api';
+import type { UserPreferences } from '../types/media';
 import { getYouTubeMode, setYouTubeMode, type YouTubeMode } from '../utils/playback';
+import { MonochromeSelect } from './MonochromeSelect';
 
-export function PlaybackSourcesCard() {
+interface PlaybackSourcesCardProps {
+  preferences?: UserPreferences;
+  onUpdatePreferences?: (patch: Partial<UserPreferences>) => void;
+}
+
+const BITRATE_OPTIONS = [
+  { value: '0', label: 'Original (Direct Stream)' },
+  { value: '320000', label: '320 kbps (High)' },
+  { value: '192000', label: '192 kbps (Balanced)' },
+  { value: '128000', label: '128 kbps (Mobile / Tailscale)' },
+];
+
+export function PlaybackSourcesCard({
+  preferences,
+  onUpdatePreferences,
+}: PlaybackSourcesCardProps = {}) {
   const [config, setConfig] = useState<JellyfinConfig | null>(null);
   const [enabled, setEnabled] = useState(false);
   const [internalUrl, setInternalUrl] = useState('http://127.0.0.1:8096');
   const [publicUrl, setPublicUrl] = useState('');
   const [apiKeyDraft, setApiKeyDraft] = useState('');
+  const [localDirDraft, setLocalDirDraft] = useState(preferences?.musicLocalDir ?? '');
+  const [musicMsg, setMusicMsg] = useState<string | null>(null);
   const [ytMode, setYtMode] = useState<YouTubeMode>(() => getYouTubeMode());
   const [ytStatus, setYtStatus] = useState<YouTubeCatalogStatus | null>(null);
   const [ytCandidates, setYtCandidates] = useState<YouTubeCandidate[]>([]);
@@ -21,6 +40,10 @@ export function PlaybackSourcesCard() {
   const [ytMsg, setYtMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    setLocalDirDraft(preferences?.musicLocalDir ?? '');
+  }, [preferences?.musicLocalDir]);
 
   const load = useCallback(async () => {
     try {
@@ -164,10 +187,21 @@ export function PlaybackSourcesCard() {
         ...(apiKeyDraft.trim() ? { apiKey: apiKeyDraft.trim() } : {}),
       });
       if (res.ok) {
+        const parts: string[] = [];
+        if (typeof res.seriesCount === 'number' && res.seriesCount > 0) {
+          parts.push(`${res.seriesCount} Series`);
+        }
+        if (typeof res.moviesCount === 'number' && res.moviesCount > 0) {
+          parts.push(`${res.moviesCount} Movies`);
+        }
+        if (typeof res.musicPlaylistsCount === 'number' && res.musicPlaylistsCount > 0) {
+          parts.push(`${res.musicPlaylistsCount} Music Playlists`);
+        }
+        if (parts.length === 0) {
+          parts.push(`${res.librariesCount} libraries`);
+        }
         setMessage(
-          `Connected to ${res.serverName || 'Jellyfin'} · ${res.librariesCount} libraries${
-            res.serverId ? ` · ${res.serverId.slice(0, 8)}…` : ''
-          }`
+          `Connected to ${res.serverName || 'Jellyfin'} · ${parts.join(' · ')}`
         );
         void load();
       } else {
@@ -551,9 +585,175 @@ export function PlaybackSourcesCard() {
               ) : (
                 <RefreshCw className="h-3.5 w-3.5" />
               )}
-              <span>Sync Local Library</span>
+              <span>Sync Local Anime &amp; Movies</span>
             </button>
           </div>
+        </div>
+
+        {/* Music Module */}
+        <div
+          data-testid="music-settings-section"
+          className="space-y-3 border-t pt-4"
+          style={{ borderColor: 'var(--hairline)' }}
+        >
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <p className="flex items-center gap-2 text-[13.5px] font-semibold" style={{ color: 'var(--label)' }}>
+                <Music className="h-4 w-4" />
+                <span>Music Tab</span>
+              </p>
+              <p className="mt-0.5 text-[12px]" style={{ color: 'var(--label-3)' }}>
+                Optional continuous-playback audio module (Jellyfin Music Playlists + Local Folder).
+              </p>
+            </div>
+            <button
+              type="button"
+              data-testid="music-enabled-toggle"
+              aria-pressed={Boolean(preferences?.musicEnabled)}
+              onClick={() => {
+                onUpdatePreferences?.({ musicEnabled: !preferences?.musicEnabled });
+                setMusicMsg(null);
+              }}
+              className="h-8 shrink-0 rounded-full px-4 text-[12.5px] font-semibold cursor-pointer transition-colors"
+              style={{
+                backgroundColor: preferences?.musicEnabled ? 'var(--cta-primary-bg)' : 'var(--surface-2)',
+                color: preferences?.musicEnabled ? 'var(--cta-primary-fg)' : 'var(--label-2)',
+                boxShadow: preferences?.musicEnabled ? undefined : 'inset 0 0 0 1px var(--hairline)',
+              }}
+            >
+              {preferences?.musicEnabled ? 'On' : 'Off'}
+            </button>
+          </div>
+
+          {preferences?.musicEnabled && (
+            <div className="space-y-3 pt-1">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-[13px] font-medium" style={{ color: 'var(--label)' }}>
+                    Jellyfin Music Library
+                  </p>
+                  <p className="text-[12px]" style={{ color: 'var(--label-3)' }}>
+                    Stream Playlists, Albums, Artists, and Tracks from your local Jellyfin server.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  data-testid="music-jellyfin-toggle"
+                  aria-pressed={preferences.musicJellyfinEnabled ?? true}
+                  onClick={() =>
+                    onUpdatePreferences?.({
+                      musicJellyfinEnabled: !(preferences.musicJellyfinEnabled ?? true),
+                    })
+                  }
+                  className="h-8 shrink-0 rounded-full px-4 text-[12.5px] font-semibold cursor-pointer transition-colors"
+                  style={{
+                    backgroundColor:
+                      (preferences.musicJellyfinEnabled ?? true)
+                        ? 'var(--cta-primary-bg)'
+                        : 'var(--surface-2)',
+                    color:
+                      (preferences.musicJellyfinEnabled ?? true)
+                        ? 'var(--cta-primary-fg)'
+                        : 'var(--label-2)',
+                    boxShadow:
+                      (preferences.musicJellyfinEnabled ?? true)
+                        ? undefined
+                        : 'inset 0 0 0 1px var(--hairline)',
+                  }}
+                >
+                  {(preferences.musicJellyfinEnabled ?? true) ? 'On' : 'Off'}
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-[13px] font-medium" style={{ color: 'var(--label)' }}>
+                    Local Music Folder
+                  </p>
+                  <p className="text-[12px]" style={{ color: 'var(--label-3)' }}>
+                    Read-only direct folder streamer (.mp3, .m4a, .opus, .flac, .ogg, .wav).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  data-testid="music-local-toggle"
+                  aria-pressed={Boolean(preferences.musicLocalEnabled)}
+                  onClick={() =>
+                    onUpdatePreferences?.({
+                      musicLocalEnabled: !preferences.musicLocalEnabled,
+                    })
+                  }
+                  className="h-8 shrink-0 rounded-full px-4 text-[12.5px] font-semibold cursor-pointer transition-colors"
+                  style={{
+                    backgroundColor: preferences.musicLocalEnabled
+                      ? 'var(--cta-primary-bg)'
+                      : 'var(--surface-2)',
+                    color: preferences.musicLocalEnabled
+                      ? 'var(--cta-primary-fg)'
+                      : 'var(--label-2)',
+                    boxShadow: preferences.musicLocalEnabled
+                      ? undefined
+                      : 'inset 0 0 0 1px var(--hairline)',
+                  }}
+                >
+                  {preferences.musicLocalEnabled ? 'On' : 'Off'}
+                </button>
+              </div>
+
+              {preferences.musicLocalEnabled && (
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="music-local-dir"
+                    className="block text-[12.5px] font-medium"
+                    style={{ color: 'var(--label-2)' }}
+                  >
+                    Local Folder Path
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      id="music-local-dir"
+                      type="text"
+                      value={localDirDraft}
+                      onChange={(e) => setLocalDirDraft(e.target.value)}
+                      placeholder="/home/user/Music"
+                      className={inputClass}
+                      style={inputStyle}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onUpdatePreferences?.({ musicLocalDir: localDirDraft.trim() });
+                        setMusicMsg('Local music folder saved.');
+                      }}
+                      className="tv-btn-glass h-10 shrink-0 rounded-full px-4 text-[13px] font-semibold cursor-pointer"
+                    >
+                      Save
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <label className="block text-[12.5px] font-medium" style={{ color: 'var(--label-2)' }}>
+                  Streaming Bitrate (Jellyfin Audio)
+                </label>
+                <MonochromeSelect
+                  value={String(preferences.musicDefaultBitrate ?? 192000)}
+                  options={BITRATE_OPTIONS}
+                  onChange={(val) =>
+                    onUpdatePreferences?.({ musicDefaultBitrate: Number(val) })
+                  }
+                  ariaLabel="Streaming bitrate"
+                />
+              </div>
+
+              {musicMsg && (
+                <p className="text-[12.5px] font-medium" style={{ color: 'var(--label-2)' }}>
+                  {musicMsg}
+                </p>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </section>

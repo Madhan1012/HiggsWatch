@@ -19,6 +19,11 @@ export interface BackendPreferences {
   sidebarCollapsed: boolean;
   lastExportedAt?: string;
   homeLayoutJson?: string;
+  musicEnabled?: boolean;
+  musicJellyfinEnabled?: boolean;
+  musicLocalEnabled?: boolean;
+  musicLocalDir?: string;
+  musicDefaultBitrate?: number;
 }
 
 export interface BootstrapResponse extends HiggsWatchState {
@@ -291,8 +296,34 @@ export interface JellyfinTestResult {
   ok: boolean;
   serverName: string;
   serverId: string;
+  userId?: string;
   librariesCount: number;
+  seriesCount?: number;
+  moviesCount?: number;
+  musicPlaylistsCount?: number;
+  musicAlbumsCount?: number;
+  musicTracksCount?: number;
   error?: string;
+}
+
+export interface JellyfinMediaStream {
+  index: number;
+  type: string;
+  language?: string;
+  displayTitle?: string;
+  codec?: string;
+  channels?: number;
+  isDefault?: boolean;
+  isExternal?: boolean;
+}
+
+export interface JellyfinPlaybackInfo {
+  itemId: string;
+  mediaSourceId: string;
+  durationSec?: number;
+  container?: string;
+  audioTracks: JellyfinMediaStream[];
+  subtitleTracks: JellyfinMediaStream[];
 }
 
 export interface JellyfinCandidate {
@@ -769,6 +800,12 @@ export const apiClient = {
     return requestJson<MediaEntry>(`/api/v1/media/${encodeURIComponent(mediaId)}/jellyfin`, {
       method: 'DELETE',
     });
+  },
+
+  jellyfinVideoInfo(itemId: string): Promise<JellyfinPlaybackInfo> {
+    return requestJson<JellyfinPlaybackInfo>(
+      `/api/v1/jellyfin/video/${encodeURIComponent(itemId)}/info`
+    );
   },
 
   linkYouTube(
