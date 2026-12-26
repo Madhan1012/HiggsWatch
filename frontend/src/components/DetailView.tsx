@@ -140,6 +140,13 @@ export function DetailView({
   // Label quick add
   const [addingLabel, setAddingLabel] = useState(false);
   const [newLabelText, setNewLabelText] = useState('');
+  const [synopsisExpanded, setSynopsisExpanded] = useState(false);
+  const [notesOpen, setNotesOpen] = useState(Boolean(entry.notes && entry.notes.trim()));
+  const [notesDraft, setNotesDraft] = useState(entry.notes ?? '');
+  const [notesSaving, setNotesSaving] = useState(false);
+  const [notesSavedMsg, setNotesSavedMsg] = useState<string | null>(null);
+  const [showStickyBar, setShowStickyBar] = useState(false);
+  const heroSentinelRef = useRef<HTMLDivElement>(null);
 
   // Part modal (Add / Edit Season or Part)
   const [partModalMode, setPartModalMode] = useState<'add' | 'edit' | null>(
@@ -1115,6 +1122,70 @@ export function DetailView({
     WebkitBackdropFilter: 'blur(18px)',
   });
 
+  useEffect(() => {
+    setNotesDraft(entry.notes ?? '');
+    setNotesOpen(Boolean(entry.notes && entry.notes.trim()));
+    setSynopsisExpanded(false);
+  }, [entry.id, entry.notes]);
+
+  useEffect(() => {
+    const el = heroSentinelRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const obs = new IntersectionObserver(
+      (entries) => {
+        const first = entries[0];
+        if (first) setShowStickyBar(!first.isIntersecting);
+      },
+      { threshold: 0 }
+    );
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [entry.id]);
+
+  const handleSaveNotes = async () => {
+    if (notesSaving) return;
+    setNotesSaving(true);
+    setNotesSavedMsg(null);
+    try {
+      const updated = await apiClient.updateMedia(entry.id, {
+        notes: notesDraft.trim(),
+      });
+      applyUpdatedEntry(updated);
+      setNotesSavedMsg('Saved');
+      setTimeout(() => setNotesSavedMsg(null), 1800);
+    } catch {
+      setNotesSavedMsg('Save failed');
+    } finally {
+      setNotesSaving(false);
+    }
+  };
+
+  const activeSectionObj = sections.find((s) => s.id === effectiveSectionId);
+  const formattedUpdatedAt = useMemo(() => {
+    if (!entry.updatedAt) return '—';
+    const d = new Date(entry.updatedAt);
+    if (Number.isNaN(d.getTime())) return '—';
+    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  }, [entry.updatedAt]);
+
+  const playbackSourceSummary = useMemo(() => {
+    if (entry.category === 'anime' && activePart) {
+      if (activePart.youtubePlaylistId) {
+        return `${activePart.youtubeChannel || 'YouTube'} · ${ytEpisodesCount} eps`;
+      }
+      if (jellyfinConfig?.enabled && activePart.jellyfinSeasonId) {
+        return `Jellyfin · ${activePart.episodes?.filter((e) => e.jellyfinEpisodeId).length ?? 0} eps`;
+      }
+      return 'Not linked';
+    }
+    if (entry.category === 'movie') {
+      if (entry.youtubeVideoId) return 'YouTube Video';
+      if (jellyfinConfig?.enabled && entry.jellyfinItemId) return 'Jellyfin';
+      return 'Not linked';
+    }
+    return entry.chapterCountSource ? `Synced (${entry.chapterCountSource})` : 'Manual';
+  }, [entry.category, entry.youtubeVideoId, entry.jellyfinItemId, entry.chapterCountSource, activePart, ytEpisodesCount, jellyfinConfig?.enabled]);
+
   const detailHeroSection = (
     <section
       className={`relative flex w-full flex-col justify-between ${
@@ -1164,14 +1235,14 @@ export function DetailView({
           />
         ) : null}
 
-        {/* Seamless gradient scrim */}
+        {/* Seamless atmospheric gradient scrim dissolving smoothly into page canvas */}
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0"
           style={{
             background: isLight
-              ? 'linear-gradient(to top, rgba(0,0,0,0.88) 0%, rgba(0,0,0,0.52) 38%, rgba(0,0,0,0.16) 72%, rgba(0,0,0,0.34) 100%), radial-gradient(ellipse 65% 85% at 12% 88%, rgba(0,0,0,0.68) 0%, rgba(0,0,0,0) 75%)'
-              : 'linear-gradient(to top, #000000 0%, rgba(0,0,0,0.78) 36%, rgba(0,0,0,0.22) 72%, rgba(0,0,0,0.44) 100%), linear-gradient(to right, rgba(0,0,0,0.78) 0%, rgba(0,0,0,0.28) 55%, rgba(0,0,0,0.36) 100%)',
+              ? 'linear-gradient(to top, rgba(0,0,0,0.88) 0%, rgba(0,0,0,0.52) 42%, rgba(0,0,0,0.16) 76%, rgba(0,0,0,0.34) 100%), radial-gradient(ellipse 65% 85% at 12% 88%, rgba(0,0,0,0.68) 0%, rgba(0,0,0,0) 75%)'
+              : 'linear-gradient(to top, var(--bg) 0%, rgba(0,0,0,0.82) 28%, rgba(0,0,0,0.34) 68%, rgba(0,0,0,0.46) 100%), linear-gradient(to right, rgba(0,0,0,0.82) 0%, rgba(0,0,0,0.28) 55%, rgba(0,0,0,0.40) 100%)',
           }}
         />
       </div>
@@ -1202,45 +1273,80 @@ export function DetailView({
             onClick={() => setConfirmDeleteEntry(true)}
             aria-label={`Delete ${entry.title}`}
             title="Delete entry"
-            className="tv-hero-btn-glass flex h-9 w-9 items-center justify-center rounded-full cursor-pointer hover:text-[#FF453A]"
+            className="tv-hero-btn-glass flex h-9 w-9 items-center justify-center rounded-full cursor-pointer"
           >
             <Trash2 className="h-4 w-4" />
           </button>
         </div>
       </div>
 
-      {/* Clean 2-Column Apple TV Hero Footer */}
-      <div className="relative z-10 w-full px-8 pt-16 pb-7 lg:px-10 sm:pt-20">
-        <div className="grid grid-cols-1 items-end gap-5 lg:grid-cols-12">
-          {/* Left Column (~60%): Optional vertical 2:3 Manga poster + Title + inline metadata + actions */}
+      {/* 2-Column Atmospheric Hero: Left (2:3 Poster + Title + Synopsis + Action Pills) | Right (Frosted Info Card + Status/Rating) */}
+      <div className="relative z-10 w-full px-8 pt-12 pb-8 lg:px-10 sm:pt-16">
+        <div className="grid grid-cols-1 items-end gap-6 lg:grid-cols-12">
+          {/* Left Column (~62%): Crisp 2:3 poster preserved on ALL categories + Title + Synopsis + Actions */}
           <div className="flex items-end gap-5 lg:col-span-7">
-            {entry.category === 'manga' && (
-              <div
-                data-testid="detail-manga-poster"
-                className="hidden aspect-[2/3] w-28 shrink-0 overflow-hidden rounded-[12px] sm:block md:w-32"
-                style={{
-                  backgroundColor: '#141416',
-                  boxShadow:
-                    '0 14px 36px rgba(0,0,0,0.55), 0 0 0 1px rgba(255,255,255,0.16)',
-                }}
-              >
-                <CoverArt
-                  key={`${entry.id}-portrait`}
-                  entry={entry}
-                  monogramSize="md"
-                  objectPosition="top"
-                  eager
-                />
-              </div>
-            )}
+            <div
+              data-testid="detail-cover-poster"
+              className={`hidden aspect-[2/3] shrink-0 overflow-hidden rounded-[14px] sm:block ${
+                entry.category === 'movie' ? 'w-32 md:w-40' : 'w-28 md:w-32'
+              }`}
+              style={{
+                backgroundColor: '#141416',
+                boxShadow:
+                  '0 18px 42px rgba(0,0,0,0.62), 0 0 0 1px rgba(255,255,255,0.18)',
+              }}
+            >
+              <CoverArt
+                key={`${entry.id}-portrait`}
+                entry={entry}
+                monogramSize="md"
+                objectPosition="top"
+                eager
+              />
+            </div>
             <div className="min-w-0 flex-1 space-y-3">
             <div className="space-y-1.5">
-              <h1 className="font-display text-[32px] leading-[1.06] font-bold tracking-[-0.03em] text-white sm:text-[42px] text-balance">
+              <div className="flex flex-wrap items-center gap-2">
+                {activeSectionObj && (
+                  <StatusBadge
+                    label={activeSectionObj.name}
+                    isRewatch={entry.isRewatch}
+                    size="xs"
+                    overHero
+                  />
+                )}
+                {entry.releaseYear && (
+                  <span className="tv-hero-capsule rounded-full px-2.5 py-1 tabular-nums">
+                    {entry.releaseYear}
+                  </span>
+                )}
+              </div>
+              <h1 className="font-display text-[30px] leading-[1.06] font-bold tracking-[-0.03em] text-white sm:text-[40px] text-balance">
                 {entry.title}
               </h1>
               <p className="tabular-nums text-[12px] font-semibold tracking-[0.06em] text-white/78">
                 {inlineMeta.join(' · ')}
               </p>
+              {entry.synopsis && (
+                <div className="pt-1" data-testid="detail-synopsis">
+                  <p
+                    className={`text-[13.5px] leading-relaxed text-white/82 ${
+                      synopsisExpanded ? '' : 'line-clamp-3'
+                    }`}
+                  >
+                    {entry.synopsis}
+                  </p>
+                  {entry.synopsis.length > 220 && (
+                    <button
+                      type="button"
+                      onClick={() => setSynopsisExpanded((v) => !v)}
+                      className="mt-1 text-[12px] font-semibold text-white/90 underline underline-offset-2 cursor-pointer"
+                    >
+                      {synopsisExpanded ? 'Show less' : 'Read more'}
+                    </button>
+                  )}
+                </div>
+              )}
               {nextAiringText && (
                 <span
                   data-testid="next-airing-pill"
@@ -1344,8 +1450,8 @@ export function DetailView({
             </div>
           </div>
 
-          {/* Right Column (~40%): Status & Rating dropdowns + subtle monochrome Labels row */}
-          <div className="space-y-3 lg:col-span-5 lg:text-right">
+          {/* Right Column (~38%): Status/Rating Controls + Frosted Glass Info Card */}
+          <div className="space-y-3 lg:col-span-5">
               <div className="flex flex-wrap items-center gap-2 lg:justify-end">
                 {/* Manual Status / Section Dropdown */}
                 <div>
@@ -1417,7 +1523,7 @@ export function DetailView({
                       value={newLabelText}
                       onChange={(e) => setNewLabelText(e.target.value)}
                       placeholder="Label…"
-                      className="h-7 w-28 rounded-full bg-white/15 px-2.5 text-[11.5px] text-white placeholder-white/60 backdrop-blur-md focus:outline-none"
+                      className="h-7 w-28 rounded-full bg-white/15 px-2.5 text-base sm:text-[11.5px] text-white placeholder-white/60 backdrop-blur-md focus:outline-none"
                     />
                     <button
                       type="submit"
@@ -1439,23 +1545,211 @@ export function DetailView({
                   </form>
                 )}
               </div>
+
+              {/* Frosted Glass Info Card */}
+              <dl
+                data-testid="detail-frosted-info-card"
+                className="grid grid-cols-2 gap-x-4 gap-y-2 rounded-[18px] p-4 text-left backdrop-blur-xl sm:grid-cols-3 lg:grid-cols-2"
+                style={{
+                  backgroundColor: 'rgba(18, 18, 20, 0.56)',
+                  border: '1px solid rgba(255, 255, 255, 0.14)',
+                }}
+              >
+                <div>
+                  <dt className="text-[10px] font-semibold uppercase tracking-[0.06em] text-white/55">
+                    Status
+                  </dt>
+                  <dd className="mt-0.5 text-[12.5px] font-semibold text-white">
+                    {activeSectionObj?.name ?? '—'}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[10px] font-semibold uppercase tracking-[0.06em] text-white/55">
+                    Progress
+                  </dt>
+                  <dd className="mt-0.5 tabular-nums text-[12.5px] font-semibold text-white">
+                    {formatCardProgress(entry, state.sections) || (entry.category === 'movie' ? (isEntryInCompletedSection(entry, state.sections) ? 'Watched' : 'Unwatched') : '0')}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[10px] font-semibold uppercase tracking-[0.06em] text-white/55">
+                    Format
+                  </dt>
+                  <dd className="mt-0.5 text-[12.5px] font-semibold text-white">
+                    {catMeta.name} · {entry.subcategory}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[10px] font-semibold uppercase tracking-[0.06em] text-white/55">
+                    Release Year
+                  </dt>
+                  <dd className="mt-0.5 tabular-nums text-[12.5px] font-semibold text-white">
+                    {entry.releaseYear ?? '—'}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[10px] font-semibold uppercase tracking-[0.06em] text-white/55">
+                    Source
+                  </dt>
+                  <dd className="mt-0.5 truncate text-[12.5px] font-semibold text-white">
+                    {playbackSourceSummary}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[10px] font-semibold uppercase tracking-[0.06em] text-white/55">
+                    Updated
+                  </dt>
+                  <dd className="mt-0.5 tabular-nums text-[12.5px] font-semibold text-white">
+                    {formattedUpdatedAt}
+                  </dd>
+                </div>
+              </dl>
             </div>
         </div>
       </div>
     </section>
   );
 
+  const personalNotesCard = (
+    <section
+      aria-label="Personal notes"
+      data-testid="detail-notes-card"
+      className="tv-glass-panel rounded-[18px] p-4 sm:p-5"
+    >
+      <div className="flex items-center justify-between gap-3">
+        <button
+          type="button"
+          onClick={() => setNotesOpen((v) => !v)}
+          className="flex items-center gap-2 text-left cursor-pointer"
+        >
+          <span
+            className="text-[13.5px] font-bold"
+            style={{ color: 'var(--label)' }}
+          >
+            Personal Notes
+          </span>
+          <span className="text-[11.5px]" style={{ color: 'var(--label-3)' }}>
+            {notesOpen ? 'Hide' : notesDraft.trim() ? 'View note' : 'Add note'}
+          </span>
+        </button>
+        {notesSavedMsg && (
+          <span
+            className="text-[11.5px] font-semibold"
+            style={{ color: 'var(--label-2)' }}
+          >
+            {notesSavedMsg}
+          </span>
+        )}
+      </div>
+      {notesOpen && (
+        <div className="mt-3 space-y-2.5">
+          <textarea
+            rows={3}
+            value={notesDraft}
+            onChange={(e) => setNotesDraft(e.target.value)}
+            placeholder="Write thoughts, review notes, or a marinate target…"
+            className="w-full resize-y rounded-[14px] px-3.5 py-2.5 text-base sm:text-[13px] leading-relaxed focus:outline-none"
+            style={{
+              backgroundColor: 'var(--surface-2)',
+              color: 'var(--label)',
+              boxShadow: 'inset 0 0 0 1px var(--hairline)',
+            }}
+          />
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              disabled={notesSaving || notesDraft.trim() === (entry.notes ?? '').trim()}
+              onClick={() => void handleSaveNotes()}
+              className="tv-btn-primary h-8 rounded-full px-4 text-[12px] font-semibold cursor-pointer disabled:opacity-50"
+            >
+              {notesSaving ? 'Saving…' : 'Save Note'}
+            </button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+
   return (
     <div data-testid="detail-view" className="flex w-full flex-1 flex-col pb-16">
+      {/* Sticky Frosted Mini-Bar docked on scroll */}
+      {showStickyBar && (
+        <div
+          data-testid="detail-sticky-bar"
+          className="tv-topbar animate-tv-fade sticky top-0 z-30 flex h-14 items-center justify-between gap-3 px-4 sm:px-8 lg:px-10"
+          style={{ borderBottom: '1px solid var(--hairline)' }}
+        >
+          <div className="flex min-w-0 items-center gap-2.5">
+            <button
+              type="button"
+              onClick={onBack}
+              aria-label="Back"
+              className="tv-btn-icon-glass flex h-8 w-8 shrink-0 items-center justify-center cursor-pointer"
+            >
+              <ArrowLeft className="h-4 w-4" />
+            </button>
+            <span
+              className="font-display truncate text-[15px] font-bold"
+              style={{ color: 'var(--label)' }}
+            >
+              {entry.title}
+            </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            {watchPrimary ? (
+              <button
+                type="button"
+                onClick={() => launchSource(watchPrimary)}
+                className="tv-btn-primary inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-[12px] font-semibold cursor-pointer whitespace-nowrap"
+              >
+                <Play className="h-3 w-3 fill-current" />
+                <span>{watchLabel}</span>
+              </button>
+            ) : activePart ? (
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdatePartCounter(entry.id, activePart.id, 'increment', 1)
+                }
+                className="tv-btn-primary inline-flex h-8 items-center rounded-full px-3.5 text-[12px] font-semibold cursor-pointer whitespace-nowrap"
+              >
+                +1
+              </button>
+            ) : null}
+            <div className="hidden sm:block">
+              <MonochromeSelect
+                variant="compact"
+                align="right"
+                value={effectiveSectionId}
+                options={sections.map((sec) => ({ value: sec.id, label: sec.name }))}
+                onChange={(nextId) => onMoveToSection(entry.id, nextId)}
+              />
+            </div>
+            <RatingPopover
+              value={entry.rating}
+              variant="surface"
+              compact
+              align="right"
+              testId="sticky-rating-popover-trigger"
+              onChange={(nextRating) =>
+                onUpdateFlags(entry.id, { rating: nextRating })
+              }
+            />
+          </div>
+        </div>
+      )}
+
       {/* 1. Full-Bleed (Dark) or Rounded Floating (Light) Apple TV Hero Header */}
       {isLight ? (
         <div className="w-full px-8 pt-4 lg:px-10">{detailHeroSection}</div>
       ) : (
         detailHeroSection
       )}
+      <div ref={heroSentinelRef} className="h-px w-full" aria-hidden="true" />
 
       {/* Main Content Body: Full-Width px-8 lg:px-10 aligned with Hero */}
       <div className="w-full space-y-7 px-8 pt-5 lg:px-10">
+        {entry.category === 'anime' && personalNotesCard}
         {completedToast && (
           <div
             data-testid="mark-completed-toast"
