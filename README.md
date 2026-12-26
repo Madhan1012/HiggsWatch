@@ -1,37 +1,38 @@
 # HiggsWatch
 
-A lightweight, self-hosted personal media ledger for tracking **Anime**, **Manga** (including Manhwa, Manhua, and Novels), and **Movies** — designed with a strict monochrome Apple TV-inspired interface, a single static Go + SQLite binary, and a low-RAM runtime footprint.
+A lightweight, self-hosted personal media ledger for tracking **Anime**, **Manga** (including Manhwa, Manhua, and Novels), and **Movies** — designed with a strict monochrome Apple TV / visionOS frosted-glass interface, a single static Go + SQLite binary, and a low-RAM runtime footprint.
 
 ---
 
 ## Features
 
-- **Unified Library & Views**
-  - **Home** with featured hero banners, **Continue Watching / Reading**, **Up Next**, and **Rewatch & Reread** shelves (100%-finished active entries are automatically excluded from Continue Watching).
-  - **Category Views** (Anime, Manga, Movies) with **List** and **Kanban** modes persisted per category, smart default tab selection (falls back to the first non-empty section), custom intra-column manual ordering, drag-and-drop + touch move sheet, and section/subcategory management.
-  - **Vertical Manga Posters (`2:3`) & Widescreen Anime/Movie Cards (`16:9`)** with viewport-windowed lazy image loading, session URL caching, display-only MangaDex thumbnail sizing, and zero-pillarbox cover fallbacks.
-  - **Dedicated Detail Page** with portalized monochrome dropdowns, multi-season/arc progress tracking, `+1 / +5 / +12 / +24 / custom / jump-to` steppers, cross-category **Related** linking, a **1-click `Mark Completed`** bar when all parts finish, and a **Next Airing Episode** pill for airing anime.
-  - **Spotlight Search (`⌘K`)** across categories, ratings, and sections.
-  - **Undo Delete** (`Ctrl+Z` / 6-second toast) backed by a bounded in-memory snapshot ring buffer.
-  - **Dark & Light Themes** in strict monochrome Apple TV styling (zero native OS `<select>` menus).
-  - **Installable PWA** with monochrome icons, minimal shell service worker, and iOS/mobile-safe typography (`>= 16px` inputs, `>= 44px` touch targets).
+- **Frosted Glass UI & Customizable Home**
+  - **Customizable Home** with an icon-only frosted Customize drawer persisted via SQLite `home_layout_json`: toggle and reorder 11 modular rails (**Continue Watching**, **Continue Reading**, **Ready to Watch (YouTube)**, **Marinate**, **Up Next**, **Rewatch & Reread**, **Top Rated**, **Recently Updated**, and **Browse Anime / Manga / Movies**), pick the Hero Spotlight source (or Compact Mode to hide the hero), auto-hide sparse rails (`< 2` items), and configure per-rail item caps (`6 / 10 / 15`).
+  - **Two-Tier Pill System & Glass Chrome:** Solid high-contrast primary CTAs, translucent frosted glass secondary pills with `1px` specular borders, circular glass icon buttons, and `backdrop-blur-xl` floating panels/drawers across Dark & Light themes (zero native `<select>` elements).
+  - **Category Views** (Anime, Manga, Movies) with **List** and **Kanban** modes persisted per category, custom intra-column manual ordering, drag-and-drop + touch move sheet, frosted collapsible filter rail, and section/subcategory management.
+  - **Clean Poster Cards** (`2:3` vertical Manga, `16:9` widescreen Anime/Movies) with below-card translucent frosted hover actions (`Watch` / `Open` + circular `+1` quick-increment), viewport-windowed lazy loading, and zero-pillarbox cover fallbacks.
+  - **Rich Detail Pages:** Seamless 2-column atmospheric hero with 2:3 cover poster preserved on all categories, right-side **Frosted Info Card**, collapsible inline **Personal Notes**, sticky frosted mini-bar on scroll, portalized **1–10 Star Rating Popover**, distinct pure-monochrome **Status Badges**, and category-specific lower bodies:
+    - **Anime:** Interactive frosted **Episode Grid** (watched/next-up/unwatched tiles with cleaned episode titles & durations), cour-aligned steppers (`+1 / +3 / +12`), and **Next Airing Episode** pill.
+    - **Movies:** **Cinematic Showcase** with prominent synopsis, **Film Specs** card, `Watched` toggle, and **Related** row.
+    - **Manga:** **Reading Dashboard Split** with chapter-aligned steppers (`+1 / +5 / +10 / +25` + `Catch Up`), Arc/Volume breakdown, and Marinate notes.
+  - **Spotlight Search (`⌘K`)**, **Undo Delete** (`Ctrl+Z` / 6-second toast), and **Installable PWA** with mobile-safe typography (`>= 16px` inputs, `>= 44px` touch targets).
 
 - **Zero-Key Metadata Auto-Fill & Ongoing Chapter Tracking**
-  - **Anime:** AniList GraphQL search with franchise deduplication, step-through `PREQUEL`/`SEQUEL` BFS multi-season resolution (stepping through movie bridges, skipping `NOT_YET_RELEASED`/`CANCELLED` sequels), split-cour labeling, and format-aware `Movie`/`OVA`/`Special` labels.
-  - **Manga:** AniList + MangaDex (Volume 1 cover preference) + **MangaUpdates API v1** for ongoing `latest_chapter` counts (`Ch. 116 / 145+` vs. finished `Ch. 303 / 303`).
-  - **Movies:** TMDb (when `HIGGSWATCH_TMDB_TOKEN` is configured) and Fanart.tv v3.2 (when `HIGGSWATCH_FANART_KEY` is configured).
-  - **Non-Destructive Refresh:** Edit-mode `Refresh Metadata` preserves custom display titles by default (offering an opt-in canonical title chip), protects `manual` artwork unless explicitly overwritten, and never overwrites user progress (`current_ep`).
+  - **Anime:** AniList GraphQL search with franchise deduplication, step-through `PREQUEL`/`SEQUEL` BFS multi-season resolution, split-cour labeling, and automatic plain-text `synopsis` + `release_year` persistence (zero extra API calls).
+  - **Manga:** AniList + MangaDex (Volume 1 cover preference, `synopsis` & `release_year`) + **MangaUpdates API v1** for ongoing `latest_chapter` counts (`Ch. 116 / 145+` vs. finished `Ch. 303 / 303`).
+  - **Movies:** TMDb (`overview`, `release_date`, official posters/backdrops when `HIGGSWATCH_TMDB_TOKEN` is configured) and Fanart.tv v3.2 (when `HIGGSWATCH_FANART_KEY` is configured).
+  - **Non-Destructive Refresh:** Edit-mode `Refresh Metadata` preserves custom display titles by default, protects `manual` artwork unless explicitly overwritten, and never overwrites user progress (`current_ep`).
 
 - **Routine Metadata Scanner & Review Queue**
   - Configurable background scanner with field-level toggles (`cover`, `banner`, `parts`, `subcategory`, `labels`, `related`), scope filters, and batch sizes (`10 | 15 | 20 | 50 | All`).
   - Pinned external IDs (`anilist_id`, `mangadex_id`, `tmdb_id`, `mangaupdates_id`) bypass title search.
   - Ambiguous or low-confidence matches are queued in a visual **Review & Pick Match** panel instead of overwriting data.
 
-- **Two-Stage Official YouTube Discovery & Optional Jellyfin**
-  - **Local Channel Catalog:** Keyless `/playlists` indexer covering **Muse Asia** (primary) and **Ani-One Asia** (fallback), with optional **Muse India** / **Ani-One India** fallback channels.
-  - **Matching & Verification:** Matches catalog playlists against AniList titles/synonyms, distributes multi-season mega-playlists across parts, and verifies official episode captions before linking or queuing candidates for review.
-  - **Playback Modes:** Inline theater modal (desktop) or external launch with return prompt, plus one-click recovery links (`Search on Muse / Ani-One ↗` and `Link Manually`) when no match is found.
-  - **Optional Jellyfin Integration:** Disabled by default; supports searching and linking local library items when configured in Settings.
+- **Two-Stage Official YouTube Discovery, Unified Import & `MediaTheater`**
+  - **Local Channel Catalog:** Keyless `/playlists` indexer covering **Muse Asia** (primary, treated as burned-in English-sub by default) and **Ani-One Asia** (fallback), with optional **Muse India** / **Ani-One India** channels, 21-day verification caching (`ep1_status`/`verified_at`), fast incremental weekly sync, and manual `Full Re-Index` (`?full=1`).
+  - **Strict Verification & Guards:** Episode 1 caption/playability check + Episode 2 paywall/ULTRA spot-check probe, minimum episode coverage floor (`max(3, 25% of total_eps)`) + 1-episode sampler drop, Roman numeral / `Cour` / `Part` / `X` sequel hint parsing, cross-season spillover guard, and `?debug=1` decision trace.
+  - **Unified Link Import Pipeline:** Instant `0 ms` local catalog preview pill + auto-link on Add Entry save; universal manual paste box with dry-run season mapping preview, **Auto-distribute** vs. **Pin-to-season** toggle, and `youtube_source_locked` protection; plus JSON backup/import paced background hydration and smart airing-only resync.
+  - **Source-Agnostic `MediaTheater`:** Frosted inline theater shell (desktop) or external YouTube launch with return prompt, plus channel-scoped manual fallback links (`Search Muse Asia ↗` & `Search Ani-One ↗`). Optional read-only Jellyfin integration remains disabled by default.
 
 - **Automated Rotating SQLite Backups**
   - Live-safe snapshots via `VACUUM INTO` written to `~/.local/share/higgswatch/backups/`, keeping the latest `N` copies (default `7`) on an `off | daily | weekly` schedule, plus full JSON export/import.
@@ -70,6 +71,7 @@ SQLite is configured with `SetMaxOpenConns(1)`, `journal_mode = DELETE` (no `-wa
 | `4` | `004_manga_latest_chapter.sql` | Ongoing Manga `latest_chapter`, `mangaupdates_id`, and `chapter_count_source` |
 | `5` | `005_playback_sources.sql` | YouTube playlist/video IDs, episode mappings, and optional Jellyfin linkage |
 | `6` | `006_youtube_catalog.sql` | Persisted AniList `alt_titles_json`, `youtube_catalog`, and `youtube_candidates` queue |
+| `7` | `007_alpha_schema.sql` | `media.{synopsis,release_year,notes}`, `parts.youtube_source_locked`, `youtube_catalog.{ep1_status,verified_at}`, and `home_layout_json` |
 
 ---
 
@@ -178,7 +180,7 @@ All JSON endpoints live under `/api/v1` (plus `GET /healthz`).
 | **Metadata Lookup** | `GET /api/v1/lookup?category=<anime\|manga\|movie>&q=<query>`, `GET /api/v1/lookup/detail?category=...&provider=...&id=...` |
 | **Routine Scanner** | `GET /api/v1/scanner/status`, `POST /api/v1/scanner/run`, `POST /api/v1/scanner/stop`, `PATCH /api/v1/scanner/config`, `GET /api/v1/scanner/review`, `POST /api/v1/scanner/review/{mediaId}/search`, `POST /api/v1/scanner/review/{mediaId}/resolve`, `DELETE /api/v1/scanner/review/{mediaId}` |
 | **Backups** | `GET /api/v1/backups`, `POST /api/v1/backups/run`, `PATCH /api/v1/backups/config` |
-| **YouTube Playback** | `POST /api/v1/parts/{partId}/youtube`, `POST /api/v1/parts/{partId}/youtube/sync`, `DELETE /api/v1/parts/{partId}/youtube`, `POST /api/v1/media/{id}/youtube`, `POST /api/v1/media/{id}/youtube/discover`, `GET /api/v1/youtube/catalog/status`, `POST /api/v1/youtube/catalog/sync`, `PATCH /api/v1/youtube/config`, `GET /api/v1/youtube/candidates`, `POST /api/v1/youtube/candidates/{id}/approve`, `DELETE /api/v1/youtube/candidates/{id}` |
+| **YouTube Playback** | `POST /api/v1/parts/{partId}/youtube`, `POST /api/v1/parts/{partId}/youtube/sync`, `DELETE /api/v1/parts/{partId}/youtube`, `POST /api/v1/media/{id}/youtube`, `POST /api/v1/media/{id}/youtube/preview`, `POST /api/v1/media/{id}/youtube/discover[?debug=1]`, `GET /api/v1/youtube/catalog/status`, `POST /api/v1/youtube/catalog/sync[?full=1]`, `POST /api/v1/youtube/catalog/preview`, `PATCH /api/v1/youtube/config`, `GET /api/v1/youtube/candidates`, `POST /api/v1/youtube/candidates/{id}/approve`, `DELETE /api/v1/youtube/candidates/{id}` |
 | **Jellyfin (Optional)** | `GET /api/v1/jellyfin/config`, `PATCH /api/v1/jellyfin/config`, `POST /api/v1/jellyfin/test`, `GET /api/v1/jellyfin/search`, `POST /api/v1/jellyfin/sync`, `POST /api/v1/media/{id}/jellyfin`, `DELETE /api/v1/media/{id}/jellyfin` |
 
 ---
@@ -202,7 +204,8 @@ HiggsWatch/
 │   │   ├── service/         # Business logic, transactions, undo ring buffer
 │   │   ├── web/             # Embedded SPA static asset handler
 │   │   └── youtube/         # Playlist catalog indexer, matcher & verifier
-│   └── migrations/          # Embedded numbered SQL migrations (001–006)
+│   └── migrations/          # Embedded numbered SQL migrations (001–007)
+├── docs/                    # Roadmap notes & release verification reports
 ├── frontend/
 │   ├── public/              # PWA manifest, monochrome icons, service worker
 │   ├── scripts/             # Playback logic verification script
