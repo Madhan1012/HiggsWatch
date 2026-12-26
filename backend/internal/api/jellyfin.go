@@ -18,6 +18,15 @@ func (h *Handler) registerJellyfinRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/jellyfin/sync", h.handleJellyfinSync)
 	mux.HandleFunc("POST /api/v1/media/{id}/jellyfin", h.handleJellyfinLink)
 	mux.HandleFunc("DELETE /api/v1/media/{id}/jellyfin", h.handleJellyfinUnlink)
+	mux.HandleFunc("POST /api/v1/media/{id}/jellyfin/link", h.handleJellyfinLink)
+	mux.HandleFunc("DELETE /api/v1/media/{id}/jellyfin/link", h.handleJellyfinUnlink)
+
+	// Zero-buffering server-side Jellyfin streaming proxy routes.
+	mux.HandleFunc("GET /api/v1/jellyfin/video/{itemId}/info", h.handleJellyfinVideoInfo)
+	mux.HandleFunc("GET /api/v1/jellyfin/video/{itemId}/master.m3u8", h.handleJellyfinHLSMaster)
+	mux.HandleFunc("GET /api/v1/jellyfin/video/{itemId}/hls/{subpath...}", h.handleJellyfinHLSSubpath)
+	mux.HandleFunc("GET /api/v1/jellyfin/audio/{itemId}/stream", h.handleJellyfinAudioStream)
+	mux.HandleFunc("GET /api/v1/jellyfin/music/image/{itemId}", h.handleJellyfinMusicImage)
 }
 
 func (h *Handler) jellyClient() *jellyfin.Client {
@@ -29,7 +38,14 @@ func (h *Handler) jellyClient() *jellyfin.Client {
 
 func (h *Handler) jellyCfg() jellyfin.Config {
 	raw := h.svc.GetJellyfinRawConfig()
-	return jellyfin.Config{Enabled: raw.Enabled, InternalURL: raw.InternalURL, PublicURL: raw.PublicURL, APIKey: raw.APIKey, ServerID: raw.ServerID}
+	return jellyfin.Config{
+		Enabled:     raw.Enabled,
+		InternalURL: raw.InternalURL,
+		PublicURL:   raw.PublicURL,
+		APIKey:      raw.APIKey,
+		ServerID:    raw.ServerID,
+		UserID:      raw.UserID,
+	}
 }
 
 func (h *Handler) handleJellyfinConfigGet(w http.ResponseWriter, _ *http.Request) {
@@ -72,6 +88,9 @@ func (h *Handler) handleJellyfinTest(w http.ResponseWriter, r *http.Request) {
 	if res.OK && res.ServerID != "" {
 		_ = h.svc.SetPreferenceValue("jellyfin_server_id", res.ServerID)
 	}
+	if res.OK && res.UserID != "" && cfg.UserID == "" {
+		_ = h.svc.SetPreferenceValue("jellyfin_user_id", res.UserID)
+	}
 	writeJSON(w, http.StatusOK, res)
 }
 
@@ -81,7 +100,11 @@ func (h *Handler) handleJellyfinSearch(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "q is required"})
 		return
 	}
-	cands, err := h.jellyClient().Search(r.Context(), h.jellyCfg(), q, r.URL.Query().Get("category"))
+	cat := r.URL.Query().Get("category")
+	if cat == "" {
+		cat = r.URL.Query().Get("type")
+	}
+	cands, err := h.jellyClient().Search(r.Context(), h.jellyCfg(), q, cat)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
@@ -191,7 +214,13 @@ func (h *Handler) handleJellyfinSync(w http.ResponseWriter, r *http.Request) {
 		if e.Category == models.CategoryManga {
 			continue
 		}
-		candidates = append(candidates, jellyfin.EntryCandidate{ID: e.ID, Title: e.Title, TMDBID: e.TMDBID, AniListID: e.AniListID})
+		candidates = append(candidates, jellyfin.EntryCandidate{
+			ID:        e.ID,
+			Title:     e.Title,
+			AltTitles: e.AltTitles,
+			TMDBID:    e.TMDBID,
+			AniListID: e.AniListID,
+		})
 	}
 	items, err := h.jellyClient().ListLibraryItems(r.Context(), cfg)
 	if err != nil {
