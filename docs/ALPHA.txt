@@ -1,0 +1,215 @@
+﻿HiggsWatch — UI Redesign & Automation Roadmap Notes
+Saved Design Baseline & Next-Phase Planning Note (Post-v1.3 UI Polish)
+1. Visual Design Baseline: Frosted Glass & Pill-Driven Apple TV / visionOS System
+Core principle: Keep HiggsWatch's existing navigation and ledger workflows, while upgrading surfaces, borders, radii, and controls so interactive elements feel like layered physical glass floating over an atmospheric backdrop rather than flat opaque grey slabs and boxy buttons.
+Key UI Patterns to Adopt
+* Two-Tier Pill Button System:
+   * Primary CTA: Solid crisp white pill (rounded-full) with dark text/icon in Dark mode (inverted solid black pill in Light mode) for main actions like Watch, Resume EP, Open, Mark Completed, and + Add Entry.
+   * Secondary Controls: Dark frosted glass pills (rounded-full, semi-transparent fill like bg-white/10 or bg-black/35, strong backdrop-blur-md/xl, and a razor-thin 1px specular border like border-white/15 that brightens on hover) for Watching, Rate, Sources, Auto-Find, Rewatch/Reread, Edit, and player controls.
+   * Circular Glass Icon Controls: Utility controls (+ on card hover, carousel arrows, close buttons, player icons) styled as matching frosted circles with the same border and blur weight.
+* Seamless Atmospheric Backdrop:
+   * Remove hard horizontal cut-offs below the Detail Page hero banner.
+   * Extend blurred/tinted hero art deeper down the viewport so it dissolves smoothly into the dark/light page canvas underneath, letting translucent panels breathe.
+* Interactive Rating Popover:
+   * Replace the plain text rating dropdown (Unrated) with a compact frosted glass floating popover right under the Rate pill featuring a live score + label readout (e.g., 9/10 · Great, 10/10 · Masterpiece) and an interactive 1–10 star strip.
+* Hover-Reveal Card Actions:
+   * Keep cards clean at rest across Home, Anime, and Manga grids.
+   * On desktop hover, subtly lift cards to reveal a bottom gradient scrim with a crisp solid white Watch/Open pill and a circular +1 / + glass icon button for instant progress increments without opening the Detail Page.
+* Frosted Floating Panels & Drawers:
+   * Upgrade opaque solid dark grey surfaces (filter sidebar, progress containers, Search overlay, modals, and YouTube Theater settings) to translucent backdrop-blur-xl glass panels with 1px hairline borders (border-white/10).
+* Sticky Frosted Mini-Bar on Scroll:
+   * When scrolling down a Detail Page, dock a thin frosted header bar carrying the entry title plus compact pill versions of Watch / +1, Status, and Rate.
+* Clean Filter Chips, Toggle Switches & Shimmer Skeletons:
+   * Consistent pill geometry for genre/category chips, iOS-style rounded toggle switches in Settings, and dark shimmer skeletons during async loading.
+Design Translation Summary
+Pattern
+	Current HiggsWatch
+	Target Upgrade
+	Two-tier pill buttons
+	Flat dark rectangles (Home, Review, Rewatch, Sources, Auto-Find, + Add Season)
+	Solid white rounded-full primary CTA; frosted glass rounded-full secondary pills with 1px specular border
+	Atmospheric backdrop
+	Hard horizontal cut-off under Detail banner leaving flat pitch-black below
+	Deep edge-to-edge fade dissolving hero art softly into the page canvas
+	Rating control
+	Plain text dropdown (Unrated)
+	Frosted glass popover with live score/label readout and interactive star strip
+	Grid card interactions
+	Static cards across Home, Anime, and Manga
+	Subtle hover lift revealing solid white Watch/Open pill + circular +1 quick-bump icon
+	Floating panels & sidebars
+	Opaque solid dark grey filter panel and modals
+	Translucent backdrop-blur-xl surfaces with 1px hairline borders
+	Sticky Detail header
+	Static top bar that scrolls away from primary actions
+	Compact frosted mini-bar on scroll with Watch / +1, Status, and Rate pills
+	2. Fixing Bare Half-Page Detail Views (Anime, Movies & Manga)
+Problem: Current Detail Pages leave the bottom 55–60% of the viewport blank because they render only a compact hero strip, one thin progress bar, and an empty Related row.
+Shared Structural Upgrade (All Categories)
+* 2-Column Hero Layout:
+   * Left Column: Deeper edge-to-edge backdrop, crisp 2:3 cover poster preserved on ALL categories (including Anime entries that currently drop the poster), Title, Synopsis (persisted from AniList, TMDB, and MangaDex descriptions during existing metadata fetches with zero extra network calls), and the pill action row (Watch + Status + Rate + Rewatch/Reread).
+   * Right Column: Frosted Glass Info Card displaying Status, Progress, Format, Release Year, Genres, Playback Source / Channel (e.g., Muse Asia · 24 eps), and Last Updated.
+* Inline Personal Notes Card:
+   * Surface Notes directly on the Detail Page inside a sleek collapsible frosted card instead of hiding them inside the Edit modal.
+Category-Specific Lower Body
+Category
+	Current Gap
+	Target Lower-Half Content
+	Anime
+	Single narrow episode progress bar + empty Related row
+	Interactive Episode Grid: frosted glass tiles (01–12 / 01–24) under the season selector showing watched (dimmed/checked), next-up (highlighted white border), and unwatched states. Clicking a tile launches that exact YouTube/Jellyfin episode or jumps current_ep directly, showing episode titles and durations when part_episodes is populated.
+	Movies
+	No seasons or episode bar at all (barest view in the app)
+	Cinematic Showcase Layout: deeper 16:9 backdrop + larger framed 2:3 poster, prominent Synopsis, Frosted Film Specs Card (Runtime, Year, Genres, Playback Source, Watch Date / Rewatch Count), Personal Review/Notes Card, and Franchise/Related Row.
+	Manga
+	Single Main Story chapter bar
+	Reading Dashboard Split: left column with frosted Chapter Progress + Quick Stepper (replacing leaked anime-cour steppers like +12 with manga-appropriate chapter increments such as +1 / +5 / +10, with optional +25 / Catch Up to Latest) and Arc/Volume Breakdown (when multiple parts exist); right column with Synopsis + Personal Notes / Marinate Target (e.g., letting chapters stack to Ch. 150).
+	3. Customizable Homepage Layout
+Problem: Home currently locks users into four static rails (Hero + Continue Watching + Anime + Manga + Movies), leaving single-item categories looking sparse and omitting Continue Reading and Marinate rails.
+Planned Controls (Synced via SQLite preferences)
+* Frosted Customize Pill: Placed beside Search in the Home top bar, opening a glass customization drawer persisted as home_layout_json in SQLite so layout syncs across desktop, laptop, iPhone, and iPad.
+* Modular, Reorderable Rails (Toggle On/Off + Up/Down Order):
+   * Continue Watching (Anime in progress)
+   * Continue Reading (Manga in progress)
+   * Ready to Watch (YouTube) — linked Muse / Ani-One series ready for 1-click playback
+   * Marinate (Manga currently marinating)
+   * Up Next (Top items from To Watch / To Read)
+   * Rewatch & Reread
+   * Top Rated (9–10★) / Recently Updated
+   * Browse Anime, Browse Manga, Browse Movies (allows hiding Movies until more films are added)
+* Hero Spotlight Source Picker:
+   * Choose Hero source: Pinned / Favorites, Continue Watching, YouTube Linked, Random Spotlight, or Compact Mode (Hide Hero).
+* Quick View Toggles:
+   * Auto-hide sparse/empty rails (e.g., hide rails with fewer than 2 items), toggle progress overlays on Home cards, and configure per-rail item cap (6 / 10 / 15).
+4. What to Preserve & Non-Negotiable Constraints
+* Keep Unchanged:
+   * Left navigation sidebar, Manga 2:3 poster grid, and 7-column Kanban board layout.
+* Technical & Aesthetic Guardrails:
+   * Strict monochrome discipline (solid white/silver active states on frosted glass; optional future decision on whether to allow any muted accent for star ratings).
+   * Zero native HTML select elements; all dropdowns portalized and mobile/iPhone PWA safe (16px+ inputs, 44px+ touch targets).
+   * Strict 4-domain official artwork CDN allow-list (s4.anilist.co, uploads.mangadex.org, image.tmdb.org, assets.fanart.tv) — never store YouTube or Jellyfin thumbnails.
+   * Resource budget: Persisting synopsis, release_year, and home_layout_json adds negligible RAM overhead; keep live Go binary well within the 15–28 MB RSS footprint (GOMEMLIMIT=28MiB, MemoryHigh=32M, MemoryMax=45M).
+5. Automation & Auto-YT Finder — Current Baseline & Next Changes Scratchpad
+Status before next automation pass:
+
+
+* Live DB baseline: 229 entries (95 Anime, 133 Manga, 1 Movie), 465 cached catalog playlists (331 Muse Asia, 134 Ani-One Asia), 23 linked YouTube anime, Jellyfin read-only client implemented but toggled Off.
+* Current Discovery Pipeline: Two-stage keyless Method A catalog scraping (never /results search), Stage 1 AniList metadata + alt_titles_json persistence, Stage 2 strict Muse Asia primary -> Ani-One Asia fallback waterfall, Episode 1 playabilityStatus + captionTracks (ja ASR + EN sub) verification, and strict non-JP/dub/ULTRA denylist.
+Open Automation & Data Cleanup Items to Revisit
+* Auto-YT Finder refinements (to be expanded with upcoming changes):
+   * Review sparse/partial playlist links (e.g., 1-episode links like Classroom of the Elite and Kuma Kuma Kuma Bear; 3-episode spillover on Assassination Classroom S2) and consider adding a minimum-episode or teaser-detection guard.
+   * Handle roman numeral / suffix season hints (e.g., My Next Life as a Villainess X -> Season 2) cleanly in season matching.
+   * Decide final policy on India fallback channels (Muse India / Ani-One India) and review queue automation rules.
+* Metadata & Library Automation refinements:
+   * Merge duplicate anime entries (Ascendance of a Bookworm, Farming Life in Another World) and link remaining anime missing anilist_id.
+   * Persist synopsis and release_year during Stage 1 metadata scans to power the upgraded Detail Pages without extra API calls.
+   * Add any additional automation changes here before generating the next phased agent spec.
+Newly Identified Bugs & Refinements (To Fix in Next Pass)
+* Creation Page Auto-Finder Does Not Auto-Include YouTube Links: Selecting an anime via AniList in the Add Entry creation modal currently fills metadata without surfacing or automatically attaching matched YouTube playlist links from the local catalog. Needs instant local catalog preview/matching during creation (using title + AniList alt titles) and reliable auto-linking upon entry save.
+* Detail Page YouTube Linker Ignores Muse Asia & Goes Directly to Ani-One Asia: On anime Detail Pages, the YouTube linker/finder skips Muse Asia and jumps straight to Ani-One Asia. Needs diagnosis and fix across both the manual "Find on Muse / Ani-One" link (if YouTube search ranking favors Ani-One) and the backend Stage 2 waterfall / Ep 1 verifier (e.g., Muse Asia title matching, burned-in EN sub tag checks, or Ep 1 verification false-rejects causing premature fallback to Tier 2).
+* Refine Manga Quick-Increment Steppers (Remove Anime-Leaked +12): Manga pages currently show +1, +5, +12 increment buttons (12 is an anime 1-cour constant that makes no sense for manga). Scope quick steppers per category: Anime keeps cour-aligned steps (e.g., +1 / +3 / +12 or +1 / +5 / +12), Manga uses chapter-aligned steps (e.g., +1 / +5 / +10 and optional +25 / Jump to Latest), and Movies use a clean Watched toggle instead of episode steppers.
+* Clearer Status & Flag Indicators (Completed, Rewatch/Reread, Dropped, Marinate, Watching/Reading): Current status pills across cards, Search, and Detail Pages look too uniform to distinguish at a glance. Add unmistakable per-status iconography, contrast/surface hierarchy (e.g., solid check badge for Completed, repeat icon for Rewatch/Reread, dimmed/muted slash style for Dropped, live dot for Watching/Reading, hourglass for Marinate), and decide between pure monochrome visual hierarchy vs. subtle macOS-style status indicator dots.
+
+
+6. Improvement of the Auto-Fill Script & YouTube Link Import
+Discovery & Scraping Pipeline Improvements
+* Stop Muse Asia From Falling Through to Ani-One Asia:
+   * Treat Muse Asia as English-sub-by-default: Since Muse Asia burns English subtitles directly into the video (so captionTracks has no soft English track), pass Muse Asia verification whenever ja ASR is present and the strict non-English/dub denylist is clean, without requiring a literal [English Sub] tag in the playlist title.
+   * Channel-Scoped Manual Search Links: Replace combined YouTube queries (where YouTube ranking favors Ani-One) with explicit channel-scoped search URLs: primary Search Muse Asia link (youtube.com/@MuseAsia/search?query=<Title>) and secondary Search Ani-One link (youtube.com/@AniOneAsia/search?query=<Title>).
+   * Skip-Reason Trace (?debug=1): Have POST /api/v1/media/{id}/youtube/discover return a short decision trace (e.g., muse skipped due to ep2_members_only -> anione verified) so fallback behavior is transparent and easy to debug.
+* Catch Free-Episode-1 Teasers & ULTRA Paywalls (Ep 1 + Ep 2 Probe):
+   * Ep 2 Spot-Check Probe: When a candidate playlist has video_count > 1, verify playabilityStatus == OK on Episode 2 (or the second video) before auto-attaching to catch free-Ep-1 / paywalled-Ep-2+ playlists.
+   * Minimum Coverage Floor: If part.total_eps >= 6 and the playlist maps fewer than max(3, 25% of total_eps) episodes, do not auto-attach; route to youtube_candidates with reason sparse_coverage (or drop 1-episode samplers completely) so Watch never dead-ends after Ep 1.
+* Smarter Season & Franchise Matching:
+   * Handle Roman Numerals & Sequel Suffixes: Extend season_hint parsing beyond Season 2 / S2 to recognize II, III, IV, 2nd Season, Part 2, Cour 2, and franchise sequel markers like X (e.g., My Next Life as a Villainess X -> Season 2) so sequels do not collide with Season 1 as competing_playlists.
+   * Block Cross-Season Spillover: Only allow a playlist to spill into the next part (avoiding small extra-episode spillover like Assassination Classroom S2) when IsMegaPlaylist is true or mapped episodes cover a meaningful portion of that next part.
+* Faster, Lower-Memory Catalog Syncs:
+   * Cache Verification Outcomes on youtube_catalog: Store ep1_status (ok, unplayable, members_only, dub_rejected) and verified_at directly on the catalog row; skip re-fetching watch pages for playlists already proven dead or members-only for 14 to 30 days to reduce network traffic and keep peak RSS well under 25 MB.
+   * Incremental vs. Deep Sync: Let weekly routine syncs stop paginating a channel once a full page of already-cached playlists is reached (fast incremental pass), while keeping a manual Full Re-Index button in Settings for older back-catalog changes beyond the 15-page cap.
+Unified YouTube Link Import Architecture
+Use one shared pipeline (Preview -> Verify -> Map -> Upsert) across all three import entry points, adjusting strictness based on whether the link is automated or user-pasted.
+Import Paths Comparison Table
+Import Path
+	Network Cost
+	Strictness
+	Recommended Flow
+	1. Add Entry (Creation Modal)
+	0 ms / 0 requests for preview; 1 to 2 requests on save
+	Strict (Muse -> Ani-One, JP+EN, Ep 1+2, coverage floor)
+	As soon as AniList returns title + altTitles + parts, hit a local-only POST /api/v1/youtube/catalog/preview against SQLite youtube_catalog. Show a frosted pill inside the modal (e.g., Muse Asia · 2 seasons found · Auto-link on save). On save, persist alt_titles_json first, then run Stage 2 and pop a confirmation toast once linked.
+	2. Manual Paste (Detail Page & Creation Modal)
+	1 playlist fetch
+	Advisory (warn, do not block)
+	Single universal paste box accepting standard PL... URLs, 13-char iOS share links, watch?v=...&list=..., raw IDs, or single-video URLs (youtu.be/... for Movies/OVAs). Show a dry-run mapping preview before committing (e.g., Season 1: 12/12 · Season 2: 12/12, plus a toggle between Auto-distribute across seasons vs. Pin to this season only). Warn if unverified or sparse, but allow user confirmation.
+	3. Bulk / Backup Import (JSON / URL List)
+	Lazy or paced 1.5s background queue
+	Trust saved IDs, verify playability lazily
+	Include youtube_playlist_id, youtube_channel, and youtube_video_id in JSON backup/export. On import (or bulk Title -> Playlist URL paste), save playlist IDs immediately and enqueue a single-flight background hydration job (1.5s pacing + debug.FreeOSMemory()) to populate part_episodes without blocking the UI or spiking RAM.
+	Core Guardrails Across Every Import Path
+* Atomic Replace per Part: Always replace part_episodes for the target part inside a single SQLite transaction so stale episode rows never survive a re-import.
+* Strict Data Isolation: Importing a YouTube link may only write parts.youtube_playlist_id, parts.youtube_channel, media.youtube_video_id, and part_episodes — never current_ep, total_eps, cover_url, banner_url, or jellyfin_episode_id.
+* Never Re-Import Over a Manual Lock: Add a youtube_source_locked flag (or youtube_link_source = manual | auto) on parts so automated rescans still refresh episode lists for airing shows without replacing a manually chosen playlist.
+* Smart Resync Schedule: Weekly background resyncs only re-fetch full playlists for airing or incomplete parts (mapped_eps < total_eps or total_eps == 0), and run a lightweight license-alive check on completed links so removed playlists surface a subtle Playlist unavailable badge instead of breaking Watch.
+7. Alpha Branch Implementation Plan (Phases 1–7)
+Goal: Incorporate all UI redesign, Detail Page, Customizable Home, Auto-YT Finder, and YouTube Link Import upgrades cleanly on the alpha branch without disrupting the live higgswatch service on port 6021.
+Branch Isolation & Safe Dev Environment
+* Cut alpha directly from main.
+* Clone ~/.local/share/higgswatch/higgswatch.db to a separate dev SQLite file and run the alpha dev server on port 6022 while iterating so live production data on port 6021 remains untouched.
+* Keep all non-negotiable guardrails active: strict monochrome frosted-glass aesthetic, zero native HTML select elements, 4-domain official artwork CDN allow-list for Anime/Manga/Movies, mobile/iPhone PWA 16px+ inputs and 44px+ touch targets, and live RSS safely within the 15–28 MB footprint (GOMEMLIMIT=28MiB, MemoryHigh=32M, MemoryMax=45M).
+Alpha Phase Breakdown
+Phase
+	Focus Area
+	Key Deliverables
+	Phase 1
+	Branch Setup, Unified Migration 007 & Stage 1 Metadata
+	Cut alpha from main; land single consolidated SQLite migration 007 adding synopsis and release_year on media, youtube_source_locked on parts, ep1_status and verified_at on youtube_catalog, and home_layout_json in preferences; persist synopsis and release_year during Stage 1 AniList, MangaDex, and TMDB lookups with zero extra API calls.
+	Phase 2
+	Auto-YT Finder Engine Overhaul
+	Treat Muse Asia as English-sub-by-default when ja ASR is present and dub/non-EN denylist is clean; add ?debug=1 skip-reason trace; add Episode 2 spot-check probe (video_count > 1) and minimum coverage floor (max(3, 25% of total_eps)) to block 1-ep teasers and ULTRA paywalls; parse Roman numerals and sequel markers (II, III, 2nd Season, Cour 2, X); block minor cross-season spillover; cache catalog verification results for 14–30 days and add fast incremental weekly syncs plus manual Full Re-Index.
+	Phase 3
+	Unified YouTube Link Import Pipeline
+	Build shared Preview -> Verify -> Map -> Upsert flow: instant 0 ms local POST /api/v1/youtube/catalog/preview in Add Entry modal with auto-link on save (after persisting alt_titles_json); universal manual paste box with dry-run season mapping preview, Auto-distribute vs. Pin-to-season toggle, and youtube_source_locked protection; JSON backup/export YouTube IDs with paced 1.5s background hydration; atomic per-part episode replacement and smart resyncs limited to airing/incomplete parts plus license-alive checks.
+	Phase 4
+	Frosted Glass Design System & Core Controls
+	Two-tier pill button system (solid white primary CTA, dark frosted glass secondary pills with 1px specular border, circular glass icons), translucent backdrop-blur-xl panels/modals/filter drawers, unmistakable per-status visual hierarchy and iconography (Completed, Watching/Reading, Rewatch/Reread, Marinate, Dropped, To Watch/Read), frosted interactive 1–10 star rating popover, desktop hover-reveal card actions (Watch/Open + circular +1), channel-scoped manual fallback links (@MuseAsia primary, @AniOneAsia secondary), and category-scoped quick steppers (Anime cour-aligned; Manga +1 / +5 / +10 + optional +25/Catch Up; Movies Watched toggle).
+	Phase 5
+	Rich Detail Pages & Theater Abstraction Seam
+	2-column atmospheric hero dissolving smoothly into the canvas with 2:3 cover poster preserved on all categories, Synopsis, right-side Frosted Info Card, collapsible inline Personal Notes card, sticky frosted mini-bar on scroll; category-specific lower halves (Anime Interactive Episode Grid, Movies Cinematic Showcase, Manga Reading Dashboard Split). Refactor YouTubeTheaterModal into a clean source-agnostic player container/abstraction seam so beta can plug Jellyfin HLS playback directly into the same theater and Episode Grid with zero merge conflicts.
+	Phase 6
+	Customizable Homepage
+	Frosted Customize pill beside Search opening a glass drawer synced via home_layout_json; toggleable/reorderable rails (Continue Watching, Continue Reading, Ready to Watch (YouTube), Marinate, Up Next, Rewatch & Reread, Top Rated, Recently Updated, category browse rails); Hero Spotlight source picker (including Compact/Hide Hero); auto-hide sparse rails (< 2 items), card progress overlays, and per-rail item caps (6 / 10 / 15).
+	Phase 7
+	Library Cleanup, QA & Checkpoint Merge to Main
+	Backfill synopsis and release_year on existing entries; merge duplicate anime (Ascendance of a Bookworm, Farming Life in Another World); audit/clean sparse Muse links (Classroom of the Elite, Kuma Kuma Kuma Bear, Assassination Classroom S2); link remaining anilist_id IS NULL anime; run go vet, go test -race, tsc, Playwright audit (1440x900 + 390x844), and live memory verification (< 28 MB); merge alpha cleanly into main.
+	8. Beta Branch Expansion: Unified Jellyfin Player, Jellyfin Music & Final Merge to Main
+Goal: Stack beta directly on top of finalized alpha (post-merge to main) so SQLite migrations (008) and frosted UI components extend cleanly with zero merge conflicts, then merge everything into main for v2.0.0.
+8.1 Unified Media Theater (Jellyfin + YouTube Playback)
+* Source-Aware Media Theater: Extend the refactored alpha theater modal so both Jellyfin local media and YouTube episodes play from the exact same Episode Grid and primary Watch pill.
+* Priority & Dual-Source Switcher: When Jellyfin is enabled in Settings and an episode exists on both sources, default to Jellyfin (full local quality over LAN/Tailscale, ad-free) with YouTube as automatic fallback, plus a frosted Jellyfin | YouTube pill switcher inside the player and Detail Page.
+* Zero-Bloat Browser Playback (HLS Remuxing): Request Jellyfin's server-side HLS stream (/Videos/{itemId}/master.m3u8) using native HLS on iOS/iPadOS Safari and lazy-loaded hls.js on desktop browsers (loaded only when a Jellyfin video opens). Jellyfin handles .mkv/HEVC remuxing, audio tracks, and .ass/.ssa anime subtitles on its own process, keeping HiggsWatch Go RSS under ~25 MB.
+* External Player Handoff: Include an optional Open in External Player pill (Infuse, VLC, or Swiftfin on iOS/iPadOS for heavy 10-bit HEVC files) wired to the existing visibilitychange return-toast (Finished Ep X? Mark Watched).
+* Shared Completion Hook & Zero Overhead When Off: Both Jellyfin and YouTube playback trigger the same >= 90% / ENDED completion flow. When jellyfin_enabled is Off, zero Jellyfin UI renders and zero extra JS loads.
+8.2 Music Support (Jellyfin Music Library + Optional Local Folder Streamer)
+Music stays cleanly isolated from the Anime/Manga/Movie progress ledger and Kanban boards, functioning as an optional continuous-playback audio module.
+Audio Backends (Dual Support)
+* Jellyfin Music Library Support (Primary Integration):
+   * Reuses HiggsWatch's existing read-only Jellyfin client configuration (Server URL, API key, User ID over LAN/Tailscale) with zero duplicate credentials.
+   * Browses the user's Jellyfin Music Libraries across Playlists, Albums, Artists, and Tracks (plus quick search/filtering).
+   * Streams audio through Jellyfin's audio streaming endpoints (/Audio/{itemId}/universal or direct Range-capable stream) with optional bitrate cap for mobile Tailscale playback.
+   * Proxies/renders Jellyfin album artwork strictly inside the Music module (completely isolated from the 4-domain official artwork CDN allow-list used for Anime, Manga, and Movies).
+* Optional Direct Local Folder Streamer (Offline / No-Jellyfin Mode):
+   * Configurable read-only local music root directory (e.g., downloaded .mp3, .m4a, .opus, .flac folders) served directly via Go stdlib http.ServeContent (native byte-range seeking, near-zero RAM overhead, folder-as-playlist browsing).
+   * Allows seamless switching or combined browsing between Jellyfin Music libraries and local folders inside the Music tab.
+Music UI & Cross-Device Controls
+* Optional Music Navigation Tab: Toggled via Settings (music_enabled, with independent toggles for Jellyfin Music and Local Folder source); hidden completely from the sidebar when disabled.
+* Frosted Glass Views: Clean monochrome Playlists, Albums, Folders, and Track lists matching the alpha frosted-glass pill aesthetic, plus source filter pills (All, Jellyfin, Local).
+* Persistent Frosted Bottom Mini-Player: Stays docked across page navigation (Home, Anime, Manga, Movies, Detail Pages) so music plays uninterrupted while managing the ledger—featuring track art, title/artist, play/pause, next/prev, scrubber, shuffle/repeat, volume, and a collapsible frosted Queue drawer.
+* Native OS & Lock-Screen Controls (Media Session API): Wire navigator.mediaSession metadata and action handlers so play, pause, next, previous, and seek work natively from the iPhone lock screen, iPad Control Center, and Linux desktop media keys (MPRIS).
+8.3 Beta Migration & Branch Merge Workflow (main -> alpha -> main -> beta -> main)
+* Schema Migration 008_music_and_jellyfin_player.sql (on beta only, stacked cleanly after alpha's 007):
+   * Add music preferences (music_enabled, music_jellyfin_enabled, music_local_enabled, music_local_dir, music_default_bitrate) and optional lightweight local track/playlist index cache if local folder mode is enabled.
+* Branch Finalization Sequence (Zero Merge Conflicts):
+   * 1. Complete and verify alpha (Phases 1–7) on dev port 6022 -> merge alpha into main (production checkpoint).
+   * 2. Branch beta directly from updated main (inheriting Migration 007, frosted glass components, and the refactored Media Theater seam).
+   * 3. Implement and test Unified Jellyfin Video Player + Jellyfin/Local Music Player on beta (go vet, go test -race, tsc, Playwright 1440x900 + 390x844, iOS Safari audio/HLS & lock-screen checks, live RSS < 28 MB).
+   * 4. Merge beta into main, verify live DB integrity and service health on port 6021, clean up merged branches/temporary dev DB copies, and tag release v2.0.0.
