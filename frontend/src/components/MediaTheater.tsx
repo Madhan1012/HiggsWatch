@@ -21,6 +21,8 @@ export interface MediaTheaterProps {
   onExternalAction?: () => void;
   /** Optional slot for future dual-source switcher (e.g. Jellyfin | YouTube in beta). */
   sourceSwitcherSlot?: React.ReactNode;
+  /** Optional frosted utility bar rendered outside/below the video surface (e.g. Audio & Subs, External Player). */
+  controlsBarSlot?: React.ReactNode;
   onSelectEpisode: (episodeNum: number) => void;
   onMarkWatched: (episodeNum: number | null) => void;
   onMarkAndNext?: (episodeNum: number, nextEpisodeNum: number) => void;
@@ -47,6 +49,7 @@ export function MediaTheater({
   externalActionLabel,
   onExternalAction,
   sourceSwitcherSlot,
+  controlsBarSlot,
   onSelectEpisode,
   onMarkWatched,
   onMarkAndNext,
@@ -75,8 +78,8 @@ export function MediaTheater({
     >
       <div className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-[22px] border border-white/15 bg-neutral-950/95 text-white shadow-2xl backdrop-blur-xl">
         {/* Frosted Top Bar */}
-        <div className="flex items-center justify-between gap-3 border-b border-white/10 px-5 py-3.5">
-          <div className="min-w-0">
+        <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3 sm:px-5 sm:py-3.5">
+          <div className="min-w-0 flex-1">
             <p className="truncate text-[15px] font-bold">{title}</p>
             {subtitle && (
               <p className="truncate text-[12px] font-medium text-white/60">
@@ -100,7 +103,7 @@ export function MediaTheater({
               type="button"
               aria-label="Close theater"
               onClick={onClose}
-              className="tv-hero-btn-glass flex h-8 w-8 items-center justify-center rounded-full cursor-pointer"
+              className="tv-hero-btn-glass flex h-9 w-9 sm:h-8 sm:w-8 items-center justify-center rounded-full cursor-pointer"
             >
               <X className="h-4 w-4" />
             </button>
@@ -109,6 +112,16 @@ export function MediaTheater({
 
         {/* Adapter Playback Surface */}
         <div className="relative aspect-video w-full bg-black">{children}</div>
+
+        {/* Optional Frosted Controls Bar (outside the <video> frame) */}
+        {controlsBarSlot && (
+          <div
+            data-testid="theater-controls-bar"
+            className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 bg-neutral-950/90 px-4 py-2.5 sm:px-5 backdrop-blur-md"
+          >
+            {controlsBarSlot}
+          </div>
+        )}
 
         {/* Shared >= 90% / ENDED Completion Prompt */}
         {needsWatchedPrompt && (
