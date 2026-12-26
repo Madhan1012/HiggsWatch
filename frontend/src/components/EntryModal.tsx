@@ -109,6 +109,8 @@ export function EntryModal({
   const [lookupResults, setLookupResults] = useState<LookupCandidate[]>([]);
   const [lookupOpen, setLookupOpen] = useState(false);
   const [lookupError, setLookupError] = useState<string | null>(null);
+  const [matchedCanonicalTitle, setMatchedCanonicalTitle] = useState<string | null>(null);
+  const [metadataSummary, setMetadataSummary] = useState<string | null>(null);
 
   const [linksOpen, setLinksOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -166,6 +168,8 @@ export function EntryModal({
     setLookupOpen(false);
     setLookupError(null);
     setDetailLoadingId(null);
+    setMatchedCanonicalTitle(null);
+    setMetadataSummary(null);
 
     if (mode === 'edit' && editingEntry) {
       // Keep the entry's underlying non-rewatch sectionId selected; isRewatch is edited via the flag pill.
@@ -464,18 +468,34 @@ export function EntryModal({
   const handleSelectCandidate = async (cand: LookupCandidate) => {
     setDetailLoadingId(`${cand.provider}:${cand.id}`);
     setLookupError(null);
+    setMetadataSummary(null);
+    setMatchedCanonicalTitle(null);
     try {
       const detail = await apiClient.lookupDetail(
         category,
         cand.provider,
         cand.id
       );
-      setTitle(detail.title || cand.title);
+      const canonicalTitle = (detail.title || cand.title || '').trim();
+      const updated: string[] = [];
+      const missing: string[] = [];
+
+      // Preserve the user's existing non-empty display title on Edit -> Refresh Metadata.
+      if (mode === 'edit' && title.trim() !== '') {
+        if (canonicalTitle && canonicalTitle !== title.trim()) {
+          setMatchedCanonicalTitle(canonicalTitle);
+        }
+      } else if (canonicalTitle) {
+        setTitle(canonicalTitle);
+        updated.push('title');
+      }
+
       if (detail.altTitles && detail.altTitles.length > 0) {
         setAltTitles(detail.altTitles);
       }
       if (detail.subcategory && catSubcategories.includes(detail.subcategory)) {
         setSubcategory(detail.subcategory);
+        updated.push('subcategory');
       }
       const isManualCover = mode === 'edit' && coverSource === 'manual' && !overwriteManual;
       const isManualBanner = mode === 'edit' && bannerSource === 'manual' && !overwriteManual;
@@ -484,24 +504,45 @@ export function EntryModal({
         setCoverUrl(detail.coverUrl);
         setCoverSource(detail.coverSource || cand.provider);
         setCoverBroken(false);
+        updated.push('cover');
+      } else if (!detail.coverUrl) {
+        missing.push('official cover');
       }
       if (detail.bannerUrl && !isManualBanner) {
         clearFailedUrl(detail.bannerUrl);
         setBannerUrl(detail.bannerUrl);
         setBannerSource(detail.bannerSource || cand.provider);
+        updated.push('banner');
+      } else if (!detail.bannerUrl) {
+        missing.push('16:9 banner');
       }
       if (detail.labels && detail.labels.length > 0) {
         setLabels((prev) => Array.from(new Set([...prev, ...detail.labels])));
+        updated.push('genres');
       }
-      if (category === 'manga' && detail.latestChapter && detail.latestChapter > 0) {
+      if (category === 'manga') {
         const isManualCh = mode === 'edit' && chapterCountSource === 'manual' && !overwriteManual;
-        if (!isManualCh) {
-          setLatestChapterDraft(String(detail.latestChapter));
+        const resolvedChapter =
+          detail.latestChapter && detail.latestChapter > 0
+            ? detail.latestChapter
+            : detail.parts?.[0]?.total && detail.parts[0].total > 0
+            ? detail.parts[0].total
+            : null;
+        if (resolvedChapter !== null && !isManualCh) {
+          setLatestChapterDraft(String(resolvedChapter));
           setChapterCountSource(detail.chapterCountSource || cand.provider);
+          updated.push('chapter count');
+        } else if (resolvedChapter === null) {
+          missing.push('chapter count');
         }
       }
       if (category !== 'movie' && detail.parts?.length > 0) {
         setAutoParts(detail.parts);
+        updated.push(
+          category === 'anime'
+            ? `${detail.parts.length} season${detail.parts.length === 1 ? '' : 's'}`
+            : 'part total'
+        );
         if (mode === 'add') {
           setPartLabel(detail.parts[0].label);
           setPartCurrent('0');
@@ -512,6 +553,20 @@ export function EntryModal({
           );
         }
       }
+
+      if (mode === 'edit') {
+        const partsMsg: string[] = [];
+        if (updated.length > 0) {
+          partsMsg.push(`Updated ${updated.join(', ')}`);
+        } else {
+          partsMsg.push('No fields changed');
+        }
+        if (missing.length > 0) {
+          partsMsg.push(`No ${missing.join(' or ')} returned`);
+        }
+        setMetadataSummary(partsMsg.join(' · '));
+      }
+
       setLookupOpen(false);
     } catch (err) {
       setLookupError(
@@ -642,6 +697,43 @@ export function EntryModal({
                 </span>
               </button>
             </div>
+
+            {matchedCanonicalTitle && (
+              <div
+                data-testid="canonical-title-chip"
+                className="flex flex-wrap items-center gap-2 rounded-[10px] px-3 py-1.5 text-[12px]"
+                style={{
+                  backgroundColor: 'var(--surface-2)',
+                  color: 'var(--label-2)',
+                  boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                }}
+              >
+                <span className="min-w-0 truncate">
+                  Matched: <strong style={{ color: 'var(--label)' }}>“{matchedCanonicalTitle}”</strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTitle(matchedCanonicalTitle);
+                    setMatchedCanonicalTitle(null);
+                  }}
+                  className="shrink-0 font-semibold underline underline-offset-2 cursor-pointer"
+                  style={{ color: 'var(--label)' }}
+                >
+                  Use title
+                </button>
+              </div>
+            )}
+
+            {metadataSummary && (
+              <p
+                data-testid="metadata-refresh-summary"
+                className="text-[12px] font-medium"
+                style={{ color: 'var(--label-2)' }}
+              >
+                {metadataSummary}
+              </p>
+            )}
 
             {autoParts && autoParts.length > 0 && (
               <div

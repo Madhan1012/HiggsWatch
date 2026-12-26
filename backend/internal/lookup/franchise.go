@@ -153,37 +153,89 @@ func (c *Client) batchFetchAniListAnime(ctx context.Context, ids []int) (map[int
 	return out, nil
 }
 
-// LabelChronologicalSeasons assigns smart split-cour labels (Season 1, Season 2 Part 1, Season 2 Part 2, Season 3...).
+// LabelChronologicalSeasons assigns format-aware chronological labels:
+//   - TV / TV_SHORT / ONA -> Season 1, Season 2 Part 1, Season 2 Part 2, Season 3...
+//   - MOVIE -> Movie (or Movie 1, Movie 2 when multiple movies exist)
+//   - OVA -> OVA (or OVA 1, OVA 2 when multiple OVAs exist)
+//   - SPECIAL -> Special (or Special 1, Special 2 when multiple specials exist)
 func LabelChronologicalSeasons(chain []*aniListMedia) []DetailPart {
 	if len(chain) == 0 {
 		return nil
 	}
+
+	movieTotal, ovaTotal, specialTotal := 0, 0, 0
+	for _, s := range chain {
+		switch strings.ToUpper(strings.TrimSpace(s.Format)) {
+		case "MOVIE":
+			movieTotal++
+		case "OVA":
+			ovaTotal++
+		case "SPECIAL":
+			specialTotal++
+		}
+	}
+
+	labels := make([]string, len(chain))
 	seasonNums := make([]int, len(chain))
 	partNums := make([]int, len(chain))
 	curSeason := 0
+	prevSerializedIdx := -1
+	movieIdx, ovaIdx, specialIdx := 0, 0, 0
+
 	for i, s := range chain {
+		f := strings.ToUpper(strings.TrimSpace(s.Format))
+		switch f {
+		case "MOVIE":
+			movieIdx++
+			if movieTotal > 1 {
+				labels[i] = "Movie " + strconv.Itoa(movieIdx)
+			} else {
+				labels[i] = "Movie"
+			}
+			continue
+		case "OVA":
+			ovaIdx++
+			if ovaTotal > 1 {
+				labels[i] = "OVA " + strconv.Itoa(ovaIdx)
+			} else {
+				labels[i] = "OVA"
+			}
+			continue
+		case "SPECIAL":
+			specialIdx++
+			if specialTotal > 1 {
+				labels[i] = "Special " + strconv.Itoa(specialIdx)
+			} else {
+				labels[i] = "Special"
+			}
+			continue
+		}
+
 		pn := detectPartNumber(s.Title.English, s.Title.Romaji)
-		if i > 0 && pn >= 2 {
-			// Explicitly Part 2/3 of the preceding season.
+		if prevSerializedIdx >= 0 && pn >= 2 {
+			// Explicitly Part 2/3 of the preceding serialized season.
 			seasonNums[i] = curSeason
 			partNums[i] = pn
-			if partNums[i-1] == 0 {
-				partNums[i-1] = 1
+			if partNums[prevSerializedIdx] == 0 {
+				partNums[prevSerializedIdx] = 1
 			}
 		} else {
 			curSeason++
 			seasonNums[i] = curSeason
 			partNums[i] = 0
 		}
+		prevSerializedIdx = i
 	}
 
 	parts := make([]DetailPart, len(chain))
 	for i, s := range chain {
-		var label string
-		if partNums[i] > 0 {
-			label = "Season " + strconv.Itoa(seasonNums[i]) + " Part " + strconv.Itoa(partNums[i])
-		} else {
-			label = "Season " + strconv.Itoa(seasonNums[i])
+		label := labels[i]
+		if label == "" {
+			if partNums[i] > 0 {
+				label = "Season " + strconv.Itoa(seasonNums[i]) + " Part " + strconv.Itoa(partNums[i])
+			} else {
+				label = "Season " + strconv.Itoa(seasonNums[i])
+			}
 		}
 		parts[i] = DetailPart{
 			Label:   label,

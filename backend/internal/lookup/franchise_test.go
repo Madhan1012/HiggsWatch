@@ -166,3 +166,37 @@ func TestCollapseAnimeSearchExcludesMoviesAndDedupsSeasons(t *testing.T) {
 		t.Errorf("expected root id=10 stripped title 'Slime', got id=%s title=%q", cands[0].ID, cands[0].Title)
 	}
 }
+
+func TestLabelChronologicalSeasonsFormatAware(t *testing.T) {
+	chain := []*aniListMedia{
+		{ID: 1, Format: "TV", Title: aniListTitle{English: "Saga of Tanya the Evil"}, Episodes: intPtr(12)},
+		{ID: 2, Format: "MOVIE", Title: aniListTitle{English: "Saga of Tanya the Evil: The Movie"}, Episodes: intPtr(1)},
+		{ID: 3, Format: "OVA", Title: aniListTitle{English: "Saga of Tanya the Evil: Operation Desert Pasta"}, Episodes: intPtr(1)},
+	}
+	parts := LabelChronologicalSeasons(chain)
+	want := []string{"Season 1", "Movie", "OVA"}
+	if len(parts) != len(want) {
+		t.Fatalf("expected %d parts, got %d: %+v", len(want), len(parts), parts)
+	}
+	for i, w := range want {
+		if parts[i].Label != w {
+			t.Errorf("part %d: want %q, got %q", i, w, parts[i].Label)
+		}
+	}
+
+	multi := []*aniListMedia{
+		{ID: 1, Format: "TV", Title: aniListTitle{English: "Show"}, Episodes: intPtr(12)},
+		{ID: 2, Format: "MOVIE", Title: aniListTitle{English: "Show Movie 1"}, Episodes: intPtr(1)},
+		{ID: 3, Format: "TV", Title: aniListTitle{English: "Show Season 2"}, Episodes: intPtr(12)},
+		{ID: 4, Format: "MOVIE", Title: aniListTitle{English: "Show Movie 2"}, Episodes: intPtr(1)},
+		{ID: 5, Format: "SPECIAL", Title: aniListTitle{English: "Show Special"}, Episodes: intPtr(2)},
+		{ID: 6, Format: "TV", Title: aniListTitle{English: "Show Season 2 Part 2"}, Episodes: intPtr(12)},
+	}
+	mp := LabelChronologicalSeasons(multi)
+	wantMulti := []string{"Season 1", "Movie 1", "Season 2 Part 1", "Movie 2", "Special", "Season 2 Part 2"}
+	for i, w := range wantMulti {
+		if mp[i].Label != w {
+			t.Errorf("multi part %d: want %q, got %q", i, w, mp[i].Label)
+		}
+	}
+}
