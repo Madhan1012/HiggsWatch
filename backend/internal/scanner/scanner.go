@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime/debug"
 	"sort"
 	"strconv"
 	"strings"
@@ -143,7 +144,7 @@ type Scanner struct {
 	overrideForce bool
 	overridePrio  string
 
-	mu           sync.Mutex
+	mu           sync.RWMutex
 	running      bool
 	mode         string
 	startedAt    string
@@ -409,8 +410,8 @@ func (s *Scanner) Status() (StatusPayload, error) {
 	var reviewCount int
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM scanner_review_queue`).Scan(&reviewCount)
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	nextRun := ""
 	if !s.nextRunAt.IsZero() {
 		nextRun = s.nextRunAt.UTC().Format(time.RFC3339)
@@ -439,28 +440,43 @@ func (s *Scanner) Status() (StatusPayload, error) {
 }
 
 func (s *Scanner) listFlaggedEntries() ([]FlaggedEntry, error) {
-	boot, err := s.svc.Bootstrap()
+	// Lightweight targeted query (avoids full Bootstrap() heap allocation on every 1.5s status poll).
+	rows, err := s.db.Query(`
+		SELECT id, title, category, cover_url, banner_url, cover_source, banner_source, artwork_flags
+		FROM media
+		WHERE cover_url = '' OR banner_url = '' OR (artwork_flags != '' AND artwork_flags != '[]')
+		ORDER BY title ASC
+	`)
 	if err != nil {
 		return nil, err
 	}
+	defer rows.Close()
+
 	out := []FlaggedEntry{}
-	for _, e := range boot.Entries {
-		flags := e.ArtworkFlags
+	for rows.Next() {
+		var id, title, cat, coverURL, bannerURL, coverSrc, bannerSrc, rawFlags string
+		if err := rows.Scan(&id, &title, &cat, &coverURL, &bannerURL, &coverSrc, &bannerSrc, &rawFlags); err != nil {
+			return nil, err
+		}
+		var flags []string
+		if rawFlags != "" && rawFlags != "[]" {
+			_ = json.Unmarshal([]byte(rawFlags), &flags)
+		}
 		if len(flags) == 0 {
-			flags = models.ComputeArtworkFlags(e.CoverURL, e.BannerURL)
+			flags = models.ComputeArtworkFlags(coverURL, bannerURL)
 		}
 		if len(flags) > 0 {
 			out = append(out, FlaggedEntry{
-				ID:           e.ID,
-				Title:        e.Title,
-				Category:     e.Category,
+				ID:           id,
+				Title:        title,
+				Category:     models.MainCategory(cat),
 				Flags:        flags,
-				CoverSource:  e.CoverSource,
-				BannerSource: e.BannerSource,
+				CoverSource:  coverSrc,
+				BannerSource: bannerSrc,
 			})
 		}
 	}
-	return out, nil
+	return out, rows.Err()
 }
 
 // Start launches an asynchronous scan using legacy mode string ("missing_only" | "all").
@@ -818,8 +834,12 @@ func (s *Scanner) runScan(ctx context.Context, req RunRequest) {
 			summary.MissingOfficialBanner++
 		}
 		s.bumpProcessed()
+		if summary.Updated > 0 && summary.Updated%5 == 0 {
+			debug.FreeOSMemory()
+		}
 		s.paceForProvider(ctx, detail.Provider)
 	}
+	debug.FreeOSMemory()
 
 	// Stage 2: run local YouTube catalog discovery on unlinked active Anime,
 	// then politely re-sync already-linked YouTube playlists for airing shows.
