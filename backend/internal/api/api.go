@@ -89,6 +89,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /healthz", h.handleHealthz)
 	h.registerYouTubeRoutes(mux)
 	h.registerJellyfinRoutes(mux)
+	h.registerMusicRoutes(mux)
 
 	mux.HandleFunc("GET /api/v1/bootstrap", h.handleBootstrap)
 
