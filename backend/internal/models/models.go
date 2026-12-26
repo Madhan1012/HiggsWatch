@@ -178,6 +178,11 @@ type Preferences struct {
 	SidebarCollapsed              bool   `json:"sidebarCollapsed"`
 	LastExportedAt                string `json:"lastExportedAt,omitempty"`
 	HomeLayoutJSON                string `json:"homeLayoutJson,omitempty"`
+	MusicEnabled                  bool   `json:"musicEnabled"`
+	MusicJellyfinEnabled          bool   `json:"musicJellyfinEnabled"`
+	MusicLocalEnabled             bool   `json:"musicLocalEnabled"`
+	MusicLocalDir                 string `json:"musicLocalDir,omitempty"`
+	MusicDefaultBitrate           int    `json:"musicDefaultBitrate"`
 }
 
 // BootstrapPayload is returned by GET /api/v1/bootstrap.

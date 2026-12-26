@@ -193,6 +193,11 @@ func DefaultPreferencesMap() map[string]string {
 		"sidebarCollapsed":              "false",
 		"lastExportedAt":                "",
 		"home_layout_json":              DefaultHomeLayoutJSON,
+		"music_enabled":                 "false",
+		"music_jellyfin_enabled":        "true",
+		"music_local_enabled":           "false",
+		"music_local_dir":               "",
+		"music_default_bitrate":         "192000",
 	}
 }
 

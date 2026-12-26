@@ -16,6 +16,7 @@ type JellyfinConfig struct {
 	HasAPIKey   bool   `json:"hasApiKey"`
 	APIKeyHint  string `json:"apiKeyHint,omitempty"`
 	ServerID    string `json:"serverId,omitempty"`
+	UserID      string `json:"userId,omitempty"`
 	LastSyncAt  string `json:"lastSyncAt,omitempty"`
 }
 
@@ -26,6 +27,7 @@ type JellyfinRawConfig struct {
 	PublicURL   string
 	APIKey      string
 	ServerID    string
+	UserID      string
 	LastSyncAt  string
 }
 
@@ -37,6 +39,7 @@ func (s *Service) GetJellyfinRawConfig() JellyfinRawConfig {
 		PublicURL:   s.PreferenceValue("jellyfin_public_url", ""),
 		APIKey:      s.PreferenceValue("jellyfin_api_key", ""),
 		ServerID:    s.PreferenceValue("jellyfin_server_id", ""),
+		UserID:      s.PreferenceValue("jellyfin_user_id", ""),
 		LastSyncAt:  s.PreferenceValue("jellyfin_last_sync_at", ""),
 	}
 }
@@ -52,7 +55,7 @@ func (s *Service) GetJellyfinConfig() JellyfinConfig {
 	}
 	return JellyfinConfig{
 		Enabled: raw.Enabled, InternalURL: raw.InternalURL, PublicURL: raw.PublicURL,
-		HasAPIKey: raw.APIKey != "", APIKeyHint: hint, ServerID: raw.ServerID, LastSyncAt: raw.LastSyncAt,
+		HasAPIKey: raw.APIKey != "", APIKeyHint: hint, ServerID: raw.ServerID, UserID: raw.UserID, LastSyncAt: raw.LastSyncAt,
 	}
 }
 
@@ -62,6 +65,7 @@ type JellyfinConfigPatch struct {
 	InternalURL *string `json:"internalUrl"`
 	PublicURL   *string `json:"publicUrl"`
 	APIKey      *string `json:"apiKey"`
+	UserID      *string `json:"userId"`
 	ClearAPIKey bool    `json:"clearApiKey"`
 }
 
@@ -111,6 +115,15 @@ func (s *Service) UpdateJellyfinConfig(patch JellyfinConfigPatch) (JellyfinConfi
 		}
 	} else if patch.APIKey != nil && strings.TrimSpace(*patch.APIKey) != "" {
 		if err := s.SetPreferenceValue("jellyfin_api_key", strings.TrimSpace(*patch.APIKey)); err != nil {
+			return JellyfinConfig{}, err
+		}
+	}
+	if patch.UserID != nil {
+		uid, err := models.ValidateJellyfinID(*patch.UserID)
+		if err != nil {
+			return JellyfinConfig{}, badRequest("invalid userId")
+		}
+		if err := s.SetPreferenceValue("jellyfin_user_id", uid); err != nil {
 			return JellyfinConfig{}, err
 		}
 	}

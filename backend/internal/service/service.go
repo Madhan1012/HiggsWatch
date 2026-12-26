@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 
 	"higgswatch/internal/db"
@@ -2153,6 +2154,17 @@ func (s *Service) GetPreferences() (models.Preferences, error) {
 		slot = "watching"
 	}
 
+	musicBitrate := 192000
+	if raw := strings.TrimSpace(kv["music_default_bitrate"]); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n >= 0 {
+			musicBitrate = n
+		}
+	}
+	musicJellyfinEnabled := true
+	if raw, ok := kv["music_jellyfin_enabled"]; ok {
+		musicJellyfinEnabled = raw == "true"
+	}
+
 	return models.Preferences{
 		Theme:                         theme,
 		DefaultHomeQuickSlot:          slot,
@@ -2160,6 +2172,11 @@ func (s *Service) GetPreferences() (models.Preferences, error) {
 		SidebarCollapsed:              kv["sidebarCollapsed"] == "true",
 		LastExportedAt:                kv["lastExportedAt"],
 		HomeLayoutJSON:                kv["home_layout_json"],
+		MusicEnabled:                  kv["music_enabled"] == "true",
+		MusicJellyfinEnabled:          musicJellyfinEnabled,
+		MusicLocalEnabled:             kv["music_local_enabled"] == "true",
+		MusicLocalDir:                 kv["music_local_dir"],
+		MusicDefaultBitrate:           musicBitrate,
 	}, nil
 }
 
@@ -2171,6 +2188,11 @@ type UpdatePreferencesInput struct {
 	SidebarCollapsed              *bool   `json:"sidebarCollapsed"`
 	LastExportedAt                *string `json:"lastExportedAt"`
 	HomeLayoutJSON                *string `json:"homeLayoutJson"`
+	MusicEnabled                  *bool   `json:"musicEnabled"`
+	MusicJellyfinEnabled          *bool   `json:"musicJellyfinEnabled"`
+	MusicLocalEnabled             *bool   `json:"musicLocalEnabled"`
+	MusicLocalDir                 *string `json:"musicLocalDir"`
+	MusicDefaultBitrate           *int    `json:"musicDefaultBitrate"`
 }
 
 // UpdatePreferences updates one or more preference keys atomically.
@@ -2228,6 +2250,35 @@ func (s *Service) UpdatePreferences(in UpdatePreferencesInput) (models.Preferenc
 			return models.Preferences{}, badRequest("homeLayoutJson must be valid JSON")
 		}
 		if err := upsert("home_layout_json", raw); err != nil {
+			return models.Preferences{}, err
+		}
+	}
+	if in.MusicEnabled != nil {
+		if err := upsert("music_enabled", fmt.Sprintf("%t", *in.MusicEnabled)); err != nil {
+			return models.Preferences{}, err
+		}
+	}
+	if in.MusicJellyfinEnabled != nil {
+		if err := upsert("music_jellyfin_enabled", fmt.Sprintf("%t", *in.MusicJellyfinEnabled)); err != nil {
+			return models.Preferences{}, err
+		}
+	}
+	if in.MusicLocalEnabled != nil {
+		if err := upsert("music_local_enabled", fmt.Sprintf("%t", *in.MusicLocalEnabled)); err != nil {
+			return models.Preferences{}, err
+		}
+	}
+	if in.MusicLocalDir != nil {
+		if err := upsert("music_local_dir", strings.TrimSpace(*in.MusicLocalDir)); err != nil {
+			return models.Preferences{}, err
+		}
+	}
+	if in.MusicDefaultBitrate != nil {
+		br := *in.MusicDefaultBitrate
+		if br != 0 && br != 128000 && br != 192000 && br != 320000 {
+			return models.Preferences{}, badRequest("musicDefaultBitrate must be 0, 128000, 192000, or 320000")
+		}
+		if err := upsert("music_default_bitrate", strconv.Itoa(br)); err != nil {
 			return models.Preferences{}, err
 		}
 	}
