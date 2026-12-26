@@ -7,6 +7,8 @@ import { HomeView } from './components/HomeView';
 import { SectionManagerModal } from './components/SectionManagerModal';
 import { SettingsView } from './components/SettingsView';
 import { MusicView } from './components/MusicView';
+import { MusicMiniPlayer } from './components/MusicMiniPlayer';
+import { useAudioPlayer } from './contexts/AudioPlayerContext';
 import { Sidebar } from './components/Sidebar';
 import { SpotlightSearchModal } from './components/SpotlightSearchModal';
 import { TopBar } from './components/TopBar';
@@ -1352,6 +1354,9 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
   // TopBar Title & Contextual Flags
   // ============================================================
 
+  const { currentTrack } = useAudioPlayer();
+  const hasMiniPlayer = Boolean(userPrefs.musicEnabled && currentTrack);
+
   const topBarTitle =
     route.view === 'home'
       ? 'Home'
@@ -1429,7 +1434,9 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
       <main
         ref={mainScrollRef}
         data-testid="main-scroll-pane"
-        className="tv-main-scroll relative flex h-full min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden"
+        className={`tv-main-scroll relative flex h-full min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden ${
+          hasMiniPlayer ? 'pb-24' : ''
+        }`}
       >
         {route.view !== 'detail' && (
           <TopBar
@@ -1662,6 +1669,7 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
           {notice}
         </div>
       )}
+      {userPrefs.musicEnabled && <MusicMiniPlayer />}
     </div>
   );
 }
