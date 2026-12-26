@@ -470,10 +470,12 @@ export function DetailView({
     activePart?.episodes?.filter((e) => e.youtubeVideoId).length ?? 0;
   const jellyfinEpisodesCount =
     activePart?.episodes?.filter((e) => e.jellyfinEpisodeId).length ?? 0;
-  const findOnMuseUrl = `https://www.youtube.com/results?search_query=Muse+India+OR+Muse+Asia+OR+Ani-One+${entry.title
-    .trim()
-    .split(/\s+/)
-    .join('+')}+${(activePart?.label ?? 'Season 1').trim().split(/\s+/).join('+')}&sp=EgIQAw%3D%3D`;
+  const museSearchUrl = `https://www.youtube.com/@MuseAsia/search?query=${encodeURIComponent(
+    entry.title.trim()
+  )}`;
+  const aniOneSearchUrl = `https://www.youtube.com/@AniOneAsia/search?query=${encodeURIComponent(
+    entry.title.trim()
+  )}`;
 
   const applyUpdatedEntry = (updated: MediaEntry) => {
     onEntryUpdated?.(updated);
@@ -895,16 +897,30 @@ export function DetailView({
                   )}
                 </div>
               )}
-              <a
-                href={findOnMuseUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 text-[12.5px] font-medium hover:underline"
-                style={{ color: 'var(--label-2)' }}
-              >
-                <span>Find on Muse / Ani-One</span>
-                <ExternalLink className="h-3 w-3" />
-              </a>
+              <div className="flex flex-wrap items-center gap-3 pt-0.5">
+                <a
+                  href={museSearchUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="search-muse-asia-link"
+                  className="inline-flex items-center gap-1 text-[12.5px] font-semibold hover:underline"
+                  style={{ color: 'var(--label)' }}
+                >
+                  <span>Search Muse Asia</span>
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+                <a
+                  href={aniOneSearchUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="search-anione-asia-link"
+                  className="inline-flex items-center gap-1 text-[12.5px] font-medium hover:underline"
+                  style={{ color: 'var(--label-2)' }}
+                >
+                  <span>Search Ani-One</span>
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              </div>
             </div>
           )
         ) : entry.category === 'movie' ? (
@@ -1699,13 +1715,13 @@ export function DetailView({
                   </div>
                 )}
 
-                {/* Unified Horizontal Binge Control Bar — 4 Uniform Stepper Pills (+1, +5, +12, +24) */}
+                {/* Category-Scoped Quick-Increment Steppers: Anime cour-aligned (+1/+3/+12), Manga chapter-aligned (+1/+5/+10/+25 + Catch Up) */}
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-0.5">
                   <div
                     data-testid="binge-steppers"
                     className="flex flex-wrap items-center gap-1.5"
                   >
-                    {[1, 5, 12, 24].map((step) => (
+                    {(entry.category === 'manga' ? [1, 5, 10, 25] : [1, 3, 12]).map((step) => (
                       <button
                         key={step}
                         type="button"
@@ -1723,6 +1739,25 @@ export function DetailView({
                         +{step}
                       </button>
                     ))}
+                    {entry.category === 'manga' &&
+                      entry.latestChapter != null &&
+                      entry.latestChapter > activePart.current && (
+                        <button
+                          type="button"
+                          data-testid="manga-catch-up-btn"
+                          onClick={() =>
+                            onUpdatePartCounter(
+                              entry.id,
+                              activePart.id,
+                              'set',
+                              entry.latestChapter!
+                            )
+                          }
+                          className="tv-btn-primary tabular-nums h-9 rounded-full px-3.5 text-[12.5px] font-semibold cursor-pointer"
+                        >
+                          Catch Up (Ch. {entry.latestChapter})
+                        </button>
+                      )}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
@@ -1752,7 +1787,7 @@ export function DetailView({
                         value={customInc}
                         onChange={(e) => setCustomInc(e.target.value)}
                         placeholder="Custom"
-                        className="tabular-nums w-[74px] bg-transparent px-1.5 text-[12.5px] focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                        className="tabular-nums w-[74px] bg-transparent px-1.5 text-base sm:text-[12.5px] focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                         style={{ color: 'var(--label)' }}
                       />
                       <button
@@ -1916,13 +1951,23 @@ export function DetailView({
                 {ytDiscoverState.kind === 'miss' && (
                   <div className="flex flex-wrap items-center gap-2">
                     <a
-                      href={findOnMuseUrl}
+                      href={museSearchUrl}
                       target="_blank"
                       rel="noopener noreferrer"
                       data-testid="yt-miss-search-link"
                       className="tv-btn-glass inline-flex min-h-[36px] sm:min-h-0 h-8 items-center gap-1 rounded-full px-3 text-[12px] font-semibold whitespace-nowrap"
                     >
-                      <span>Search on Muse / Ani-One</span>
+                      <span>Search Muse Asia</span>
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                    <a
+                      href={aniOneSearchUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-testid="yt-miss-search-anione-link"
+                      className="tv-btn-glass inline-flex min-h-[36px] sm:min-h-0 h-8 items-center gap-1 rounded-full px-3 text-[12px] font-semibold whitespace-nowrap"
+                    >
+                      <span>Search Ani-One</span>
                       <ExternalLink className="h-3 w-3" />
                     </a>
                     <button

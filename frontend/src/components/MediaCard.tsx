@@ -2,6 +2,7 @@ import React from 'react';
 import {
   formatCardProgress,
   getActivePart,
+  getEffectiveSectionId,
   isEntryInCompletedSection,
 } from '../services/storage';
 import {
@@ -10,6 +11,7 @@ import {
   type MediaEntry,
 } from '../types/media';
 import { CoverArt } from './Artwork';
+import { StatusBadge, isDroppedStatus } from './StatusBadge';
 
 interface MediaCardProps {
   entry: MediaEntry;
@@ -72,6 +74,9 @@ export function MediaCard({
   }
 
   const isManga = entry.category === 'manga';
+  const effSecId = sections ? getEffectiveSectionId(entry, sections) : entry.sectionId;
+  const activeSection = sections?.find((s) => s.id === effSecId);
+  const dropped = isDroppedStatus(activeSection?.name, entry.isRewatch);
 
   return (
     <article
@@ -92,7 +97,9 @@ export function MediaCard({
           onOpen(entry.id);
         }
       }}
-      className={`tv-poster-card group relative flex flex-col text-left cursor-pointer focus-visible:rounded-[14px] ${className}`}
+      className={`tv-poster-card group relative flex flex-col text-left cursor-pointer focus-visible:rounded-[14px] ${
+        dropped ? 'opacity-60 hover:opacity-90' : ''
+      } ${className}`}
       style={{
         contentVisibility: 'auto',
         containIntrinsicSize: isManga ? 'auto 260px' : 'auto 180px',
@@ -174,6 +181,18 @@ export function MediaCard({
               'linear-gradient(to top, rgba(0,0,0,0.68) 0%, rgba(0,0,0,0.06) 50%, rgba(0,0,0,0.34) 100%)',
           }}
         />
+
+        {/* Status badge (top-left, subtle at rest for completed/rewatch/marinate/dropped, full clarity on hover) */}
+        {activeSection && (
+          <div className="pointer-events-none absolute top-2.5 left-2.5">
+            <StatusBadge
+              label={activeSection.name}
+              isRewatch={entry.isRewatch}
+              size="xs"
+              overHero
+            />
+          </div>
+        )}
 
         {/* Hover-revealed Rating capsule (top-right) */}
         <div className="pointer-events-none absolute top-2.5 right-2.5 opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-visible:opacity-100">
