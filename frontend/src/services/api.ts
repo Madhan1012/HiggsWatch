@@ -18,6 +18,7 @@ export interface BackendPreferences {
   defaultCategoryFilterRailOpen: boolean;
   sidebarCollapsed: boolean;
   lastExportedAt?: string;
+  homeLayoutJson?: string;
 }
 
 export interface BootstrapResponse extends HiggsWatchState {
