@@ -1372,7 +1372,7 @@ export function DetailView({
               <p className="tabular-nums text-[12px] font-semibold tracking-[0.06em] text-white/78">
                 {inlineMeta.join(' · ')}
               </p>
-              {entry.category !== 'movie' && entry.synopsis && (
+              {entry.category === 'anime' && entry.synopsis && (
                 <div className="pt-1" data-testid="detail-synopsis">
                   <p
                     className={`text-[13.5px] leading-relaxed text-white/82 ${
