@@ -53,6 +53,7 @@ import { YouTubeTheaterModal } from './YouTubeTheaterModal';
 import { MonochromeSelect } from './MonochromeSelect';
 import { RatingPopover } from './RatingPopover';
 import { StatusBadge } from './StatusBadge';
+import { AnimeEpisodeGrid } from './AnimeEpisodeGrid';
 import { ConfirmDialog } from './ConfirmDialog';
 import { MediaCard } from './MediaCard';
 
@@ -2113,7 +2114,7 @@ export function DetailView({
                         value={jumpInput}
                         onChange={(e) => setJumpInput(e.target.value)}
                         placeholder={String(activePart.current)}
-                        className="tabular-nums w-[54px] bg-transparent px-1.5 text-[12.5px] focus:outline-none"
+                        className="tabular-nums w-[54px] bg-transparent px-1.5 text-base sm:text-[12.5px] focus:outline-none"
                         style={{ color: 'var(--label)' }}
                       />
                       <button
@@ -2146,7 +2147,6 @@ export function DetailView({
                         aria-label={`Delete ${activePart.label}`}
                         title="Delete part"
                         className="tv-btn-glass flex h-9 w-9 items-center justify-center rounded-full cursor-pointer"
-                        style={{ color: 'var(--red)' }}
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -2172,6 +2172,15 @@ export function DetailView({
               </div>
             )}
             {sourcesPanel}
+            {entry.category === 'anime' && activePart && (
+              <AnimeEpisodeGrid
+                part={activePart}
+                onPlayEpisode={(epNum) => launchEpisode(epNum)}
+                onJumpToEpisode={(epNum) =>
+                  onUpdatePartCounter(entry.id, activePart.id, 'set', epNum)
+                }
+              />
+            )}
             {entry.category === 'anime' && ytCandidates.length > 0 && (
               <div
                 data-testid="detail-yt-candidates-banner"
