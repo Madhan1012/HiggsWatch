@@ -272,7 +272,8 @@ export function MusicView({ preferences, onOpenSettings }: MusicViewProps) {
         {/* Frosted Collection Header */}
         <div className="tv-glass-panel flex flex-col gap-5 rounded-[22px] p-5 sm:flex-row sm:items-end">
           <div
-            className="flex h-36 w-36 shrink-0 items-center justify-center overflow-hidden rounded-[16px]"
+            data-testid="music-collection-artwork"
+            className="flex aspect-square h-36 w-36 shrink-0 items-center justify-center overflow-hidden rounded-[16px]"
             style={{
               backgroundColor: 'var(--surface-2)',
               border: '1px solid var(--hairline)',
@@ -282,7 +283,7 @@ export function MusicView({ preferences, onOpenSettings }: MusicViewProps) {
               <img
                 src={selected.artworkUrl}
                 alt={selected.name}
-                className="h-full w-full object-cover"
+                className="aspect-square h-full w-full object-cover"
               />
             ) : selected.source === 'local' ? (
               <FolderOpen className="h-10 w-10 opacity-55" />
@@ -521,7 +522,8 @@ export function MusicView({ preferences, onOpenSettings }: MusicViewProps) {
                 className="tv-glass-panel group flex flex-col overflow-hidden rounded-[18px] p-3 text-left transition-transform duration-150 hover:-translate-y-0.5 cursor-pointer"
               >
                 <div
-                  className="relative mb-3 flex aspect-square w-full items-center justify-center overflow-hidden rounded-[12px]"
+                  data-testid="music-playlist-artwork"
+                  className="relative mb-3 flex aspect-square w-full shrink-0 items-center justify-center overflow-hidden rounded-[12px]"
                   style={{
                     backgroundColor: 'var(--surface-2)',
                     border: '1px solid var(--hairline)',
@@ -532,7 +534,7 @@ export function MusicView({ preferences, onOpenSettings }: MusicViewProps) {
                       src={pl.artworkUrl}
                       alt={pl.name}
                       loading="lazy"
-                      className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                      className="aspect-square h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
                     />
                   ) : pl.source === 'local' ? (
                     <FolderOpen className="h-9 w-9 opacity-45" />
@@ -580,7 +582,8 @@ export function MusicView({ preferences, onOpenSettings }: MusicViewProps) {
                 className="tv-glass-panel group flex flex-col overflow-hidden rounded-[18px] p-3 text-left transition-transform duration-150 hover:-translate-y-0.5 cursor-pointer"
               >
                 <div
-                  className="mb-3 flex aspect-square w-full items-center justify-center overflow-hidden rounded-[12px]"
+                  data-testid="music-album-artwork"
+                  className="mb-3 flex aspect-square w-full shrink-0 items-center justify-center overflow-hidden rounded-[12px]"
                   style={{
                     backgroundColor: 'var(--surface-2)',
                     border: '1px solid var(--hairline)',
@@ -591,7 +594,7 @@ export function MusicView({ preferences, onOpenSettings }: MusicViewProps) {
                       src={alb.artworkUrl}
                       alt={alb.name}
                       loading="lazy"
-                      className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                      className="aspect-square h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
                     />
                   ) : (
                     <Disc3 className="h-9 w-9 opacity-45" />

@@ -160,7 +160,7 @@ export function MusicMiniPlayer() {
           {/* Track Artwork + Title/Artist */}
           <div className="flex min-w-0 flex-1 items-center gap-3 sm:max-w-[300px]">
             <div
-              className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-[10px]"
+              className="flex aspect-square h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-[10px]"
               style={{
                 backgroundColor: 'var(--surface-2)',
                 border: '1px solid var(--hairline)',
@@ -170,7 +170,7 @@ export function MusicMiniPlayer() {
                 <img
                   src={currentTrack.artworkUrl}
                   alt={currentTrack.title}
-                  className="h-full w-full object-cover"
+                  className="aspect-square h-full w-full object-cover"
                 />
               ) : (
                 <Music className="h-4 w-4 opacity-55" />
