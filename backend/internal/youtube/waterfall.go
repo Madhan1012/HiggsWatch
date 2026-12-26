@@ -3,6 +3,7 @@ package youtube
 import (
 	"context"
 	"errors"
+	"math"
 	"regexp"
 	"sort"
 	"strconv"
@@ -64,11 +65,33 @@ type WaterfallOutcome struct {
 	DebugTrace []string
 }
 
-// WaterfallHooks injects pacing, Episode 1 verification, and playlist resolution.
+// WaterfallHooks injects pacing, Episode 1/2 verification, and playlist resolution.
 type WaterfallHooks struct {
-	Pace            func(ctx context.Context)
-	VerifyEpisode1  func(ctx context.Context, videoID string, hasEnTag bool) (VerifyResult, error)
-	ResolvePlaylist func(ctx context.Context, playlistID string) (PlaylistResult, error)
+	Pace                   func(ctx context.Context)
+	VerifyEpisode1         func(ctx context.Context, videoID string, hasEnTag bool) (VerifyResult, error)
+	VerifyEpisode2Playable func(ctx context.Context, videoID string) (PlayabilityCheckResult, error)
+	ResolvePlaylist        func(ctx context.Context, playlistID string) (PlaylistResult, error)
+}
+
+// CheckCoverageFloor evaluates whether a playlist's mapped episode count meets
+// the minimum coverage floor for auto-attaching to a part.
+//   - 1-episode samplers (when part total is unknown or > 1) are dropped completely.
+//   - When partTotal >= 6, requires at least max(3, ceil(25% of partTotal)) episodes;
+//     otherwise returns (false, false) so callers queue it as sparse_coverage.
+func CheckCoverageFloor(mappedCount int, partTotal *int) (meetsFloor bool, dropSampler bool) {
+	if mappedCount <= 1 && (partTotal == nil || *partTotal > 1) {
+		return false, true
+	}
+	if partTotal != nil && *partTotal >= 6 {
+		floor := int(math.Ceil(float64(*partTotal) * 0.25))
+		if floor < 3 {
+			floor = 3
+		}
+		if mappedCount < floor {
+			return false, false
+		}
+	}
+	return true, false
 }
 
 func waterfallPartSeason(label string) int {
@@ -401,6 +424,43 @@ func RunWaterfall(
 			if err != nil || len(plRes.Episodes) == 0 {
 				continue
 			}
+
+			// Episode 2 spot-check probe: catch free-Ep-1 / paywalled-Ep-2+ (ULTRA / members-only) playlists.
+			if len(plRes.Episodes) > 1 && hooks.VerifyEpisode2Playable != nil {
+				ep2ID := plRes.Episodes[1].VideoID
+				if validVideoID(ep2ID) {
+					if hooks.Pace != nil {
+						hooks.Pace(ctx)
+					}
+					pRes, perr := hooks.VerifyEpisode2Playable(ctx, ep2ID)
+					if perr != nil {
+						if errors.Is(perr, ErrRateLimited) {
+							return out, perr
+						}
+					} else if !pRes.Playable {
+						reasonTag := "ep2_unplayable"
+						if pRes.IsMembersOnly {
+							reasonTag = "ep2_members_only"
+						}
+						out.DebugTrace = append(out.DebugTrace, traceChannelTag(ev.cand.Item.ChannelName)+": skipped ("+reasonTag+")")
+						if tier == 1 {
+							if ev.targetPartID != "" {
+								tier1RejectReason[ev.targetPartID] = reasonTag
+								delete(tier1Verified, ev.targetPartID)
+							} else {
+								for _, p := range parts {
+									if unlinked[p.ID] {
+										tier1RejectReason[p.ID] = reasonTag
+										delete(tier1Verified, p.ID)
+									}
+								}
+							}
+						}
+						continue
+					}
+				}
+			}
+
 			channelName := strings.TrimSpace(plRes.Channel)
 			if channelName == "" {
 				channelName = ev.cand.Item.ChannelName
@@ -410,8 +470,19 @@ func RunWaterfall(
 				groups := DistributeEpisodes(plRes.Episodes, infos)
 				kept := make([]PlaylistGroup, 0, len(groups))
 				promotedAny := false
+				hadSparse := false
 				for _, g := range groups {
 					if !eligibleForTier(g.PartID, tier) || len(g.Episodes) == 0 {
+						continue
+					}
+					part := partByID[g.PartID]
+					okFloor, dropSampler := CheckCoverageFloor(len(g.Episodes), part.Total)
+					if dropSampler {
+						out.DebugTrace = append(out.DebugTrace, traceChannelTag(ev.cand.Item.ChannelName)+": skipped (1ep_sampler)")
+						continue
+					}
+					if !okFloor {
+						hadSparse = true
 						continue
 					}
 					kept = append(kept, g)
@@ -420,7 +491,10 @@ func RunWaterfall(
 					}
 				}
 				if len(kept) == 0 {
-					if len(groups) == 0 {
+					if hadSparse {
+						out.DebugTrace = append(out.DebugTrace, traceChannelTag(ev.cand.Item.ChannelName)+": queued (sparse_coverage)")
+						queueItem(ev, "sparse_coverage")
+					} else if len(groups) == 0 {
 						queueItem(ev, "ambiguous_season_mapping")
 					}
 					continue
@@ -463,6 +537,24 @@ func RunWaterfall(
 					continue
 				}
 				eps = filtered
+			}
+			okFloor, dropSampler := CheckCoverageFloor(len(eps), part.Total)
+			if dropSampler {
+				out.DebugTrace = append(out.DebugTrace, traceChannelTag(ev.cand.Item.ChannelName)+": skipped (1ep_sampler)")
+				if tier == 1 {
+					delete(tier1Verified, part.ID)
+					tier1RejectReason[part.ID] = "1ep_sampler"
+				}
+				continue
+			}
+			if !okFloor {
+				out.DebugTrace = append(out.DebugTrace, traceChannelTag(ev.cand.Item.ChannelName)+": queued (sparse_coverage)")
+				if tier == 1 {
+					delete(tier1Verified, part.ID)
+					tier1RejectReason[part.ID] = "sparse_coverage"
+				}
+				queueItem(ev, "sparse_coverage")
+				continue
 			}
 			wasPromoted := tier == 1 && promotable[part.ID]
 			out.Attachments = append(out.Attachments, WaterfallAttachment{

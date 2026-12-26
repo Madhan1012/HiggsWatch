@@ -2,10 +2,23 @@ package youtube
 
 import (
 	"context"
+	"fmt"
 	"testing"
 )
 
 func intPtr(n int) *int { return &n }
+
+func mockEps(n int, prefix string) []Episode {
+	out := make([]Episode, 0, n)
+	for i := 1; i <= n; i++ {
+		out = append(out, Episode{
+			EpisodeNum: i,
+			VideoID:    fmt.Sprintf("%s%03d", prefix, i)[:11],
+			Title:      fmt.Sprintf("Show - Episode %02d", i),
+		})
+	}
+	return out
+}
 
 func TestWaterfall_MusePrimaryShortCircuitsAniOne(t *testing.T) {
 	parts := []WaterfallPart{
@@ -54,7 +67,7 @@ func TestWaterfall_MusePrimaryShortCircuitsAniOne(t *testing.T) {
 			return PlaylistResult{
 				PlaylistID: playlistID,
 				Channel:    "Muse Asia",
-				Episodes:   []Episode{{EpisodeNum: 1, VideoID: "museVid0001", Title: "Test Show - Episode 01"}},
+				Episodes:   mockEps(4, "museVid0"),
 			}, nil
 		},
 	})
@@ -126,7 +139,7 @@ func TestWaterfall_MuseFailsVerificationFallsBackToAniOne(t *testing.T) {
 					return PlaylistResult{
 						PlaylistID: playlistID,
 						Channel:    "Ani-One Asia",
-						Episodes:   []Episode{{EpisodeNum: 1, VideoID: "anioneGood1", Title: "Fallback Show #1"}},
+						Episodes:   mockEps(4, "anioneGd"),
 					}, nil
 				},
 			})
@@ -201,15 +214,15 @@ func TestWaterfall_MixedMultiSeasonCoverage(t *testing.T) {
 		},
 		ResolvePlaylist: func(_ context.Context, playlistID string) (PlaylistResult, error) {
 			ch := "Muse Asia"
-			vid := "museS1Ep001"
+			prefix := "museS1Ep"
 			if playlistID == "PLAniOneS00002" {
 				ch = "Ani-One Asia"
-				vid = "aniS2Ep0001"
+				prefix = "aniS2Ep0"
 			}
 			return PlaylistResult{
 				PlaylistID: playlistID,
 				Channel:    ch,
-				Episodes:   []Episode{{EpisodeNum: 1, VideoID: vid, Title: "Episode 01"}},
+				Episodes:   mockEps(4, prefix),
 			}, nil
 		},
 	})
@@ -300,7 +313,7 @@ func TestWaterfall_ExistingSlimeMuseUntouchedAndAniOnePromotion(t *testing.T) {
 			return PlaylistResult{
 				PlaylistID: playlistID,
 				Channel:    "Muse Asia",
-				Episodes:   []Episode{{EpisodeNum: 1, VideoID: "musePromo01", Title: "Promoted Show - Episode 01"}},
+				Episodes:   mockEps(4, "musePrm0"),
 			}, nil
 		},
 	})
@@ -309,5 +322,87 @@ func TestWaterfall_ExistingSlimeMuseUntouchedAndAniOnePromotion(t *testing.T) {
 	}
 	if len(promoOut.Attachments) != 1 || !promoOut.Attachments[0].Promoted || promoOut.Attachments[0].ChannelName != "Muse Asia" {
 		t.Fatalf("expected Ani-One -> Muse Asia promotion, got %+v", promoOut.Attachments)
+	}
+}
+
+func TestWaterfall_Episode2PaywallProbeAndCoverageFloor(t *testing.T) {
+	// 1. Ep 1 OK on Muse, Ep 2 members-only (ULTRA paywall) -> skipped, falls back to Ani-One.
+	parts := []WaterfallPart{{ID: "p1", Label: "Season 1", Order: 0, Total: intPtr(12)}}
+	matches := []ScoredCandidate{
+		{
+			Score: 1.0,
+			Item: CatalogPlaylist{
+				PlaylistID: "PLMusePaywall1", ChannelName: "Muse Asia", ChannelTier: 1,
+				RawTitle: "Paywall Show", CleanTitle: "Paywall Show", FirstVideoID: "musePay0001", VideoCount: 12,
+			},
+		},
+		{
+			Score: 1.0,
+			Item: CatalogPlaylist{
+				PlaylistID: "PLAniOneFree01", ChannelName: "Ani-One Asia", ChannelTier: 2,
+				RawTitle: "Paywall Show [English Sub]", CleanTitle: "Paywall Show", FirstVideoID: "aniFree0001", VideoCount: 12, HasEnTag: true,
+			},
+		},
+	}
+	out, err := RunWaterfall(context.Background(), parts, matches, WaterfallHooks{
+		VerifyEpisode1: func(_ context.Context, _ string, _ bool) (VerifyResult, error) {
+			return VerifyResult{Verdict: VerdictVerified, PlayabilityStatus: "OK", HasJaASR: true, HasJPSubTag: true}, nil
+		},
+		VerifyEpisode2Playable: func(_ context.Context, videoID string) (PlayabilityCheckResult, error) {
+			if videoID == "musePay0002" {
+				return PlayabilityCheckResult{Playable: false, Status: "LOGIN_REQUIRED", Reason: "Join this channel to get access to members-only content", IsMembersOnly: true}, nil
+			}
+			return PlayabilityCheckResult{Playable: true, Status: "OK"}, nil
+		},
+		ResolvePlaylist: func(_ context.Context, playlistID string) (PlaylistResult, error) {
+			if playlistID == "PLMusePaywall1" {
+				return PlaylistResult{PlaylistID: playlistID, Channel: "Muse Asia", Episodes: mockEps(4, "musePay0")}, nil
+			}
+			return PlaylistResult{PlaylistID: playlistID, Channel: "Ani-One Asia", Episodes: mockEps(4, "aniFree0")}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("RunWaterfall paywall: %v", err)
+	}
+	if len(out.Attachments) != 1 || out.Attachments[0].ChannelName != "Ani-One Asia" {
+		t.Fatalf("expected fallback to Ani-One after Muse ep2 paywall, got %+v", out.Attachments)
+	}
+	if out.Tier1SkipReasons["p1"] != "ep2_members_only" {
+		t.Errorf("expected ep2_members_only skip reason, got %q", out.Tier1SkipReasons["p1"])
+	}
+
+	// 2. 1-episode teaser for 12-ep season -> dropped completely (not attached, not queued).
+	teaserOut, err := RunWaterfall(context.Background(), parts, matches[:1], WaterfallHooks{
+		VerifyEpisode1: func(_ context.Context, _ string, _ bool) (VerifyResult, error) {
+			return VerifyResult{Verdict: VerdictVerified, PlayabilityStatus: "OK", HasJaASR: true, HasJPSubTag: true}, nil
+		},
+		ResolvePlaylist: func(_ context.Context, playlistID string) (PlaylistResult, error) {
+			return PlaylistResult{PlaylistID: playlistID, Channel: "Muse Asia", Episodes: mockEps(1, "musePay0")}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("RunWaterfall teaser: %v", err)
+	}
+	if len(teaserOut.Attachments) != 0 || len(teaserOut.Queued) != 0 {
+		t.Fatalf("1-ep teaser must be dropped completely, got att=%+v q=%+v", teaserOut.Attachments, teaserOut.Queued)
+	}
+
+	// 3. 2-episode partial match on 12-ep season (< 25% = 3) -> queued as sparse_coverage, NOT attached.
+	sparseOut, err := RunWaterfall(context.Background(), parts, matches[:1], WaterfallHooks{
+		VerifyEpisode1: func(_ context.Context, _ string, _ bool) (VerifyResult, error) {
+			return VerifyResult{Verdict: VerdictVerified, PlayabilityStatus: "OK", HasJaASR: true, HasJPSubTag: true}, nil
+		},
+		ResolvePlaylist: func(_ context.Context, playlistID string) (PlaylistResult, error) {
+			return PlaylistResult{PlaylistID: playlistID, Channel: "Muse Asia", Episodes: mockEps(2, "musePay0")}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("RunWaterfall sparse: %v", err)
+	}
+	if len(sparseOut.Attachments) != 0 {
+		t.Fatalf("sparse playlist must not auto-attach, got %+v", sparseOut.Attachments)
+	}
+	if len(sparseOut.Queued) != 1 || sparseOut.Queued[0].Reason != "sparse_coverage" {
+		t.Fatalf("expected 1 sparse_coverage candidate, got %+v", sparseOut.Queued)
 	}
 }

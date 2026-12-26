@@ -297,9 +297,10 @@ func (s *Scanner) DiscoverYouTubeForMediaWithDebug(ctx context.Context, mediaID 
 
 	// 2. Run strict Tier 1 (Muse Asia) -> Tier 2 (Ani-One Asia) waterfall.
 	outcome, err := youtube.RunWaterfall(ctx, wfParts, matches, youtube.WaterfallHooks{
-		Pace:            s.paceYouTube,
-		VerifyEpisode1:  s.yt.VerifyFirstEpisode,
-		ResolvePlaylist: s.yt.ResolvePlaylist,
+		Pace:                   s.paceYouTube,
+		VerifyEpisode1:         s.yt.VerifyFirstEpisode,
+		VerifyEpisode2Playable: s.yt.CheckVideoPlayable,
+		ResolvePlaylist:        s.yt.ResolvePlaylist,
 	})
 	if err != nil {
 		return res, err

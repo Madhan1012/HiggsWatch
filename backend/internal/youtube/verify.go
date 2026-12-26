@@ -174,3 +174,56 @@ func (c *Client) VerifyFirstEpisodeWithOpts(ctx context.Context, videoID string,
 	debug.FreeOSMemory()
 	return res, perr
 }
+
+// PlayabilityCheckResult is a lightweight playability-only outcome used for
+// Episode 2 paywall/ULTRA spot-checks and license-alive probes.
+type PlayabilityCheckResult struct {
+	Playable      bool
+	Status        string
+	Reason        string
+	IsMembersOnly bool
+}
+
+// ParsePlayabilityOnly decodes playabilityStatus from a watch-page HTML body.
+func ParsePlayabilityOnly(html []byte) (PlayabilityCheckResult, error) {
+	js, err := extractBalancedJSON(html, []byte("var ytInitialPlayerResponse ="), []byte("ytInitialPlayerResponse ="))
+	if err != nil {
+		return PlayabilityCheckResult{}, err
+	}
+	var pr struct {
+		PlayabilityStatus struct {
+			Status string `json:"status"`
+			Reason string `json:"reason"`
+		} `json:"playabilityStatus"`
+	}
+	if err := json.Unmarshal(js, &pr); err != nil {
+		return PlayabilityCheckResult{}, fmt.Errorf("ytInitialPlayerResponse JSON: %w", err)
+	}
+	status := strings.TrimSpace(pr.PlayabilityStatus.Status)
+	reason := strings.TrimSpace(pr.PlayabilityStatus.Reason)
+	lower := strings.ToLower(status + " " + reason)
+	isMembers := strings.Contains(lower, "member") || strings.Contains(lower, "ultra") ||
+		strings.Contains(lower, "join this channel") || status == "LOGIN_REQUIRED"
+	return PlayabilityCheckResult{
+		Playable:      status == "OK",
+		Status:        status,
+		Reason:        reason,
+		IsMembersOnly: isMembers,
+	}, nil
+}
+
+// CheckVideoPlayable fetches a watch page and verifies playabilityStatus == "OK".
+func (c *Client) CheckVideoPlayable(ctx context.Context, videoID string) (PlayabilityCheckResult, error) {
+	if !validVideoID(videoID) {
+		return PlayabilityCheckResult{}, fmt.Errorf("invalid video ID %q", videoID)
+	}
+	u := c.base + "/watch?v=" + url.QueryEscape(videoID)
+	body, err := c.fetchChecked(ctx, u)
+	if err != nil {
+		return PlayabilityCheckResult{}, err
+	}
+	res, perr := ParsePlayabilityOnly(body)
+	body = nil
+	debug.FreeOSMemory()
+	return res, perr
+}

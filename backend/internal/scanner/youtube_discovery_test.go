@@ -29,7 +29,7 @@ func TestTwoStageYouTubeAutoDiscoveryEndToEnd(t *testing.T) {
 		case r.URL.Path == "/watch":
 			vid := r.URL.Query().Get("v")
 			switch vid {
-			case "uzakiEp1Vid":
+			case "uzakiEp1Vid", "uzakiEp2Vid":
 				_, _ = w.Write([]byte(`<script>var ytInitialPlayerResponse = {"playabilityStatus":{"status":"OK"},"videoDetails":{"title":"Uzaki-chan Wants to Hang Out! - Episode 01 [English Sub]"},"captions":{"playerCaptionsTracklistRenderer":{"captionTracks":[{"languageCode":"ja","kind":"asr"}]}}};</script>`))
 			case "compEp1Vid1", "compEp1Vid2":
 				_, _ = w.Write([]byte(`<script>var ytInitialPlayerResponse = {"playabilityStatus":{"status":"OK"},"videoDetails":{"title":"Competing Show - Episode 01 [English Sub]"},"captions":{"playerCaptionsTracklistRenderer":{"captionTracks":[{"languageCode":"ja","kind":"asr"}]}}};</script>`))
@@ -43,7 +43,8 @@ func TestTwoStageYouTubeAutoDiscoveryEndToEnd(t *testing.T) {
 			if listID == "PLUzakiMuse01" {
 				_, _ = w.Write([]byte(`<script>var ytInitialData = {"contents":{"playlistVideoListRenderer":{"contents":[
 					{"playlistVideoRenderer":{"videoId":"uzakiEp1Vid","title":{"simpleText":"Uzaki-chan Wants to Hang Out! - Episode 01 [English Sub]"},"lengthSeconds":"1420","shortBylineText":{"simpleText":"Muse Asia"}}},
-					{"playlistVideoRenderer":{"videoId":"uzakiEp2Vid","title":{"simpleText":"Uzaki-chan Wants to Hang Out! - Episode 02 [English Sub]"},"lengthSeconds":"1420","shortBylineText":{"simpleText":"Muse Asia"}}}
+					{"playlistVideoRenderer":{"videoId":"uzakiEp2Vid","title":{"simpleText":"Uzaki-chan Wants to Hang Out! - Episode 02 [English Sub]"},"lengthSeconds":"1420","shortBylineText":{"simpleText":"Muse Asia"}}},
+					{"playlistVideoRenderer":{"videoId":"uzakiEp3Vid","title":{"simpleText":"Uzaki-chan Wants to Hang Out! - Episode 03 [English Sub]"},"lengthSeconds":"1420","shortBylineText":{"simpleText":"Muse Asia"}}}
 				]}}};</script>`))
 				return
 			}
@@ -155,8 +156,8 @@ func TestTwoStageYouTubeAutoDiscoveryEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DiscoverYouTubeForMedia uzaki: %v", err)
 	}
-	if res.LinkedParts != 1 || res.LinkedEps != 2 {
-		t.Fatalf("expected 1 linked part / 2 eps, got %+v", res)
+	if res.LinkedParts != 1 || res.LinkedEps != 3 {
+		t.Fatalf("expected 1 linked part / 3 eps, got %+v", res)
 	}
 	reloaded, err := svc.GetMedia(uzaki.ID)
 	if err != nil {
@@ -165,7 +166,7 @@ func TestTwoStageYouTubeAutoDiscoveryEndToEnd(t *testing.T) {
 	if reloaded.Parts[0].Current != 5 {
 		t.Errorf("current_ep must never be altered, got %v", reloaded.Parts[0].Current)
 	}
-	if reloaded.Parts[0].YouTubePlaylistID != "PLUzakiMuse01" || len(reloaded.Parts[0].Episodes) != 2 {
+	if reloaded.Parts[0].YouTubePlaylistID != "PLUzakiMuse01" || len(reloaded.Parts[0].Episodes) != 3 {
 		t.Errorf("unexpected linked part: %+v", reloaded.Parts[0])
 	}
 
