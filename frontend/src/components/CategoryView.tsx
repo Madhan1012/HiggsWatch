@@ -52,6 +52,7 @@ interface CategoryViewProps {
   viewMode?: ViewMode;
   onViewModeChange?: (mode: ViewMode) => void;
   onOpenEntry: (entryId: string) => void;
+  onQuickIncrement?: (entryId: string) => void;
   onMoveEntryToSection: (entryId: string, targetSectionId: string) => void;
   onReorderColumn: (
     category: MainCategory,
@@ -72,6 +73,7 @@ export function CategoryView({
   viewMode: controlledViewMode,
   onViewModeChange,
   onOpenEntry,
+  onQuickIncrement,
   onMoveEntryToSection,
   onReorderColumn,
   onReorderSections,
@@ -701,6 +703,7 @@ export function CategoryView({
                           sections={state.sections}
                           draggable
                           onOpen={onOpenEntry}
+                          onQuickIncrement={onQuickIncrement}
                           onDragStart={handleCardDragStart}
                           onDragEnd={handleCardDragEnd}
                         />

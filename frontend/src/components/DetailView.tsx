@@ -51,6 +51,8 @@ import {
 } from '../utils/playback';
 import { YouTubeTheaterModal } from './YouTubeTheaterModal';
 import { MonochromeSelect } from './MonochromeSelect';
+import { RatingPopover } from './RatingPopover';
+import { StatusBadge } from './StatusBadge';
 import { ConfirmDialog } from './ConfirmDialog';
 import { MediaCard } from './MediaCard';
 
@@ -1361,25 +1363,18 @@ export function DetailView({
                   />
                 </div>
 
-                {/* Manual Rating Dropdown */}
-                <div>
-                  <label htmlFor="detail-rating-select" className="sr-only">
-                    My Rating
-                  </label>
-                  <MonochromeSelect
-                    id="detail-rating-select"
-                    testId="detail-rating-select"
-                    variant="hero"
-                    align="right"
-                    value={entry.rating}
-                    options={RATING_TIERS.map((tier) => ({ value: tier, label: tier }))}
-                    onChange={(nextRating) =>
-                      onUpdateFlags(entry.id, {
-                        rating: nextRating as RatingTier,
-                      })
-                    }
-                  />
-                </div>
+                {/* Interactive Frosted 1-10 Star Rating Popover */}
+                <RatingPopover
+                  value={entry.rating}
+                  variant="hero"
+                  align="right"
+                  testId="detail-rating-select"
+                  onChange={(nextRating) =>
+                    onUpdateFlags(entry.id, {
+                      rating: nextRating,
+                    })
+                  }
+                />
               </div>
 
               {/* Subtle Monochrome Labels Row + Quick Add */}

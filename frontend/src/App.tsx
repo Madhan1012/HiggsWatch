@@ -15,6 +15,7 @@ import {
   createId,
   deleteEntryFromState,
   deleteSectionWithReassignment,
+  getActivePart,
   getCategorySections,
   moveEntryToSection,
   reorderCategorySections,
@@ -1425,6 +1426,14 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
               resolvedTheme={resolved}
               defaultQuickSlot={userPrefs.defaultHomeQuickSlot}
               onOpenEntry={openEntryDetail}
+              onQuickIncrement={(entryId) => {
+                const target = state.entries.find((e) => e.id === entryId);
+                const part = target ? getActivePart(target) : null;
+                if (target && part) {
+                  handleUpdatePartCounter(target.id, part.id, 'increment', 1);
+                  showNotice(`${target.title} +1`);
+                }
+              }}
               onNavigateCategory={(category) =>
                 navigate({ view: 'category', category })
               }
@@ -1443,6 +1452,14 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
                 handleCategoryViewModeChange(route.category, mode)
               }
               onOpenEntry={openEntryDetail}
+              onQuickIncrement={(entryId) => {
+                const target = state.entries.find((e) => e.id === entryId);
+                const part = target ? getActivePart(target) : null;
+                if (target && part) {
+                  handleUpdatePartCounter(target.id, part.id, 'increment', 1);
+                  showNotice(`${target.title} +1`);
+                }
+              }}
               onMoveEntryToSection={handleMoveEntryToSection}
               onReorderColumn={handleReorderColumn}
               onReorderSections={handleReorderSections}

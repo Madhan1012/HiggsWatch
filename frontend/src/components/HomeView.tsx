@@ -18,6 +18,7 @@ interface HomeViewProps {
   resolvedTheme: ResolvedTheme;
   defaultQuickSlot: QuickStatusSlot;
   onOpenEntry: (entryId: string) => void;
+  onQuickIncrement?: (entryId: string) => void;
   onNavigateCategory: (category: MainCategory) => void;
   onOpenAdd: () => void;
 }
@@ -41,12 +42,14 @@ function HorizontalPosterRail({
   sections,
   showCategoryBadge = false,
   onOpenEntry,
+  onQuickIncrement,
   testId,
 }: {
   entries: MediaEntry[];
   sections: CategorySection[];
   showCategoryBadge?: boolean;
   onOpenEntry: (entryId: string) => void;
+  onQuickIncrement?: (entryId: string) => void;
   testId?: string;
 }) {
   const railRef = useRef<HTMLDivElement>(null);
@@ -106,6 +109,7 @@ function HorizontalPosterRail({
             showCategoryBadge={showCategoryBadge}
             className="w-[280px] shrink-0 snap-start sm:w-[300px] lg:w-[320px]"
             onOpen={onOpenEntry}
+            onQuickIncrement={onQuickIncrement}
           />
         ))}
       </div>
@@ -133,6 +137,7 @@ export function HomeView({
   resolvedTheme,
   defaultQuickSlot,
   onOpenEntry,
+  onQuickIncrement,
   onNavigateCategory,
   onOpenAdd,
 }: HomeViewProps) {
@@ -274,6 +279,7 @@ export function HomeView({
               sections={state.sections}
               showCategoryBadge
               onOpenEntry={onOpenEntry}
+              onQuickIncrement={onQuickIncrement}
               testId="home-unified-rail"
             />
         ) : (
@@ -346,6 +352,7 @@ export function HomeView({
                 sections={state.sections}
                 showCategoryBadge={false}
                 onOpenEntry={onOpenEntry}
+                onQuickIncrement={onQuickIncrement}
               />
             </section>
           ))}

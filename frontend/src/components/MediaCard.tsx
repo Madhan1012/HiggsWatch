@@ -1,4 +1,5 @@
 import React from 'react';
+import { Play, Plus } from 'lucide-react';
 import {
   formatCardProgress,
   getActivePart,
@@ -17,30 +18,24 @@ interface MediaCardProps {
   entry: MediaEntry;
   sections?: CategorySection[];
   showCategoryBadge?: boolean;
+  showProgress?: boolean;
   draggable?: boolean;
   className?: string;
   onOpen: (entryId: string) => void;
+  onQuickIncrement?: (entryId: string) => void;
   onDragStart?: (e: React.DragEvent, entryId: string) => void;
   onDragEnd?: () => void;
 }
 
-/**
- * 1:1 Apple TV "Up Next" Poster Card
- * - Rest state: crisp rounded-[14px] widescreen artwork, subtle bottom inner shadow,
- *   thin 3px Apple TV progress bar for finite Anime parts (and Completed Manga with total;
- *   never shown for Movies or ongoing/non-completed Manga), 15px semibold title,
- *   and single quiet metadata line.
- * - Hover state: smooth spring scale(1.03), ambient radial glow (Dark Mode),
- *   frosted Rating capsule top-right, and crisp Open pill bottom-right.
- * - STRICTLY ZERO +1 buttons or episode steppers.
- */
 export function MediaCard({
   entry,
   sections,
   showCategoryBadge = false,
+  showProgress = true,
   draggable = false,
   className = 'w-full',
   onOpen,
+  onQuickIncrement,
   onDragStart,
   onDragEnd,
 }: MediaCardProps) {
@@ -158,7 +153,7 @@ export function MediaCard({
         />
 
         {/* Thin 3px Apple TV Up Next progress bar (Anime/Manga with finite total only) */}
-        {progressPct !== null && (
+        {showProgress && progressPct !== null && (
           <div
             aria-hidden="true"
             data-testid={`card-progress-${entry.id}`}
@@ -201,11 +196,33 @@ export function MediaCard({
           </span>
         </div>
 
-        {/* Hover-revealed Open pill (bottom-right) */}
-        <div className="pointer-events-none absolute right-2.5 bottom-3 opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-visible:opacity-100">
-          <span className="inline-flex items-center rounded-full bg-white px-3 py-1 text-[11px] font-semibold text-black shadow-md">
-            Open
+        {/* Hover-revealed Watch/Open pill + circular +1 glass icon (bottom) */}
+        <div className="pointer-events-none absolute inset-x-2.5 bottom-3 flex items-center justify-between gap-2 opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-visible:opacity-100">
+          <span className="inline-flex items-center gap-1 rounded-full bg-white px-3 py-1 text-[11px] font-semibold text-black shadow-md">
+            {(activePart?.youtubePlaylistId || entry.youtubeVideoId) && (
+              <Play className="h-2.5 w-2.5 fill-current" />
+            )}
+            <span>
+              {activePart?.youtubePlaylistId || entry.youtubeVideoId
+                ? 'Watch'
+                : 'Open'}
+            </span>
           </span>
+          {onQuickIncrement && entry.category !== 'movie' && activePart && (
+            <button
+              type="button"
+              data-testid={`card-quick-inc-${entry.id}`}
+              aria-label={`Increment ${entry.title} by 1`}
+              title="+1"
+              onClick={(e) => {
+                e.stopPropagation();
+                onQuickIncrement(entry.id);
+              }}
+              className="pointer-events-auto hidden h-7 w-7 items-center justify-center rounded-full border border-white/25 bg-black/50 text-white backdrop-blur-md transition-transform hover:scale-105 hover:bg-black/70 sm:inline-flex cursor-pointer"
+            >
+              <Plus className="h-3.5 w-3.5" strokeWidth={2.5} />
+            </button>
+          )}
         </div>
       </div>
 
