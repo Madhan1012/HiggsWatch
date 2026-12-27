@@ -22,6 +22,7 @@ interface AudioPlayerContextValue {
   shuffle: boolean;
   repeat: RepeatMode;
   playTracks: (tracks: MusicTrack[], startIndex?: number, opts?: { shuffle?: boolean }) => void;
+  syncPlaylistQueueOrder: (playlistId: string, orderedTracks: MusicTrack[]) => void;
   togglePlay: () => void;
   pause: () => void;
   next: () => void;
@@ -230,6 +231,26 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
     []
   );
 
+  const syncPlaylistQueueOrder = useCallback(
+    (playlistId: string, orderedTracks: MusicTrack[]) => {
+      setQueue((prevQ) => {
+        if (prevQ.length === 0) return prevQ;
+        const allFromPlaylist = prevQ.every(
+          (t) => t.source === 'offline' && t.playlistId === playlistId
+        );
+        if (!allFromPlaylist) return prevQ;
+        setCurrentIndex((curIdx) => {
+          const active = curIdx >= 0 && curIdx < prevQ.length ? prevQ[curIdx] : null;
+          if (!active) return curIdx;
+          const nextIdx = orderedTracks.findIndex((t) => t.id === active.id);
+          return nextIdx >= 0 ? nextIdx : curIdx;
+        });
+        return orderedTracks;
+      });
+    },
+    []
+  );
+
   const selectQueueIndex = useCallback((index: number) => {
     if (index >= 0 && index < queue.length) {
       setCurrentIndex(index);
@@ -330,6 +351,7 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
       shuffle,
       repeat,
       playTracks,
+      syncPlaylistQueueOrder,
       togglePlay,
       pause,
       next,
@@ -353,6 +375,7 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
       shuffle,
       repeat,
       playTracks,
+      syncPlaylistQueueOrder,
       togglePlay,
       pause,
       next,

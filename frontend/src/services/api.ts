@@ -326,7 +326,7 @@ export interface JellyfinPlaybackInfo {
   subtitleTracks: JellyfinMediaStream[];
 }
 
-export type MusicSourceKind = 'jellyfin' | 'local';
+export type MusicSourceKind = 'jellyfin' | 'local' | 'offline';
 
 export interface MusicPlaylist {
   id: string;
@@ -361,6 +361,7 @@ export interface MusicArtist {
 export interface MusicTrack {
   id: string;
   source: MusicSourceKind;
+  playlistId?: string;
   title: string;
   artist?: string;
   album?: string;
