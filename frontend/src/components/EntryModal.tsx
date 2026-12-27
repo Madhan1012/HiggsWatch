@@ -251,7 +251,17 @@ export function EntryModal({
       setPartTotal('');
     }
 
-    window.setTimeout(() => titleRef.current?.focus(), 30);
+    const timer = window.setTimeout(() => {
+      const el = titleRef.current;
+      if (!el) return;
+      if (mode === 'add') {
+        el.focus();
+      } else {
+        el.setSelectionRange(0, 0);
+        el.scrollLeft = 0;
+      }
+    }, 30);
+    return () => window.clearTimeout(timer);
   }, [open, mode, editingEntry?.id, editingEntry?.sectionId, defaultCategory]);
 
   // Keep subcategory & section valid ONLY when user switches category away from the entry's own category
