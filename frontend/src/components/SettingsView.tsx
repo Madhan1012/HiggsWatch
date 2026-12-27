@@ -1035,7 +1035,7 @@ export function SettingsView({
                                 className="h-4 w-4"
                               />
                             </span>
-                            <div className="min-w-0">
+                            <div className="min-w-0 flex-1">
                               <div className="flex items-center gap-2">
                                 <span
                                   className="h-2 w-2 shrink-0 rounded-full"
@@ -1049,18 +1049,20 @@ export function SettingsView({
                                 >
                                   {sec.name}
                                 </p>
+                              </div>
+                              <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                                <p
+                                  className="tabular-nums text-[12px]"
+                                  style={{ color: 'var(--label-3)' }}
+                                >
+                                  {count} {count === 1 ? 'entry' : 'entries'}
+                                </p>
                                 {sec.isRewatchColumn && (
-                                  <span className="tv-capsule rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.04em]">
+                                  <span className="tv-capsule shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.04em]">
                                     {CATEGORY_LABELS[secCategory].quickRewatch}
                                   </span>
                                 )}
                               </div>
-                              <p
-                                className="tabular-nums text-[12px]"
-                                style={{ color: 'var(--label-3)' }}
-                              >
-                                {count} {count === 1 ? 'entry' : 'entries'}
-                              </p>
                             </div>
                           </div>
 
