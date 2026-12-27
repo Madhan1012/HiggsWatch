@@ -81,8 +81,8 @@ export function MusicMiniPlayer({ sidebarCollapsed = false }: MusicMiniPlayerPro
           aria-label="Up Next Queue"
           className="fixed right-4 bottom-[86px] z-[45] flex max-h-[60vh] w-[min(92vw,380px)] flex-col overflow-hidden rounded-[20px] shadow-2xl backdrop-blur-xl"
           style={{
-            backgroundColor: 'var(--surface-1)',
-            border: '1px solid var(--hairline)',
+            backgroundColor: 'var(--vibrancy-strong)',
+            border: '1px solid var(--hairline-strong)',
             color: 'var(--label)',
           }}
         >
@@ -174,7 +174,7 @@ export function MusicMiniPlayer({ sidebarCollapsed = false }: MusicMiniPlayerPro
             sidebarCollapsed ? 'lg:left-[68px]' : 'lg:left-[236px]'
           }`}
           style={{
-            backgroundColor: 'color-mix(in srgb, var(--surface-1) 86%, transparent)',
+            backgroundColor: 'var(--vibrancy-strong)',
             borderColor: 'var(--hairline)',
             color: 'var(--label)',
             paddingBottom: 'max(env(safe-area-inset-bottom, 8px), 8px)',
