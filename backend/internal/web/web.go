@@ -53,7 +53,7 @@ func Handler() (http.Handler, error) {
 		}
 
 		ext := strings.ToLower(path.Ext(clean))
-		if clean == "manifest.json" {
+		if clean == "manifest.json" || clean == "manifest.webmanifest" {
 			w.Header().Set("Content-Type", "application/manifest+json; charset=utf-8")
 		} else if ct := mime.TypeByExtension(ext); ct != "" {
 			w.Header().Set("Content-Type", ct)
@@ -65,8 +65,8 @@ func Handler() (http.Handler, error) {
 
 		if strings.HasPrefix(clean, "assets/") {
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-		} else if clean == "sw.js" || clean == "manifest.json" {
-			w.Header().Set("Cache-Control", "no-cache")
+		} else if clean == "sw.js" {
+			w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
 		} else {
 			w.Header().Set("Cache-Control", "no-cache")
 		}

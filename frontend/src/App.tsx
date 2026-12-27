@@ -18,8 +18,16 @@ import {
   parseHomeLayout,
   type HomeLayoutConfig,
 } from './utils/homeLayout';
-import { apiClient } from './services/api';
-import { getOfflineLibrarySummary } from './services/offlineMusicDb';
+import { apiClient, type BootstrapResponse } from './services/api';
+import {
+  getOfflineLibrarySummary,
+  requestPersistentStorage,
+} from './services/offlineMusicDb';
+import {
+  loadBootstrapSnapshot,
+  patchBootstrapSnapshotPreferences,
+  saveBootstrapSnapshot,
+} from './services/offlineSnapshot';
 import {
   createEmptyState,
   createId,
@@ -49,24 +57,68 @@ const DEFAULT_USER_PREFS: UserPreferences = {
   defaultCategoryFilterRailOpen: false,
 };
 
+function extractUserPrefs(boot: BootstrapResponse | null): UserPreferences {
+  const p = boot?.preferences;
+  if (!p) return DEFAULT_USER_PREFS;
+  return {
+    defaultHomeQuickSlot:
+      p.defaultHomeQuickSlot === 'to_watch' ||
+      p.defaultHomeQuickSlot === 'watching' ||
+      p.defaultHomeQuickSlot === 'rewatch'
+        ? p.defaultHomeQuickSlot
+        : 'watching',
+    defaultCategoryFilterRailOpen: Boolean(p.defaultCategoryFilterRailOpen),
+    musicEnabled: Boolean(p.musicEnabled),
+    musicJellyfinEnabled: p.musicJellyfinEnabled ?? true,
+    musicLocalEnabled: Boolean(p.musicLocalEnabled),
+    musicLocalDir: p.musicLocalDir ?? '',
+    musicDefaultBitrate: p.musicDefaultBitrate ?? 192000,
+  };
+}
+
 export default function App() {
   const { preference, resolved, setPreference } = useTheme();
 
-  const [state, setState] = useState<HiggsWatchState>(() => createEmptyState());
+  const initialSnapshotRef = useRef<BootstrapResponse | null | undefined>(undefined);
+  if (initialSnapshotRef.current === undefined) {
+    initialSnapshotRef.current = loadBootstrapSnapshot();
+  }
+  const initialSnap = initialSnapshotRef.current;
+
+  const [state, setState] = useState<HiggsWatchState>(() =>
+    initialSnap
+      ? {
+          version: initialSnap.version,
+          entries: initialSnap.entries,
+          sections: initialSnap.sections,
+          subcategories: initialSnap.subcategories,
+        }
+      : createEmptyState()
+  );
   const stateRef = useRef(state);
   stateRef.current = state;
 
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [offlineMode, setOfflineMode] = useState(false);
+  // Hydrate immediately from local snapshot (zero blank spinner screen when cached)
+  const [loading, setLoading] = useState(!initialSnap);
+  const [serverOffline, setServerOffline] = useState(false);
+  const [reconnecting, setReconnecting] = useState(false);
+  const [hasOfflineMusic, setHasOfflineMusic] = useState(false);
 
   const [route, setRoute] = useState<AppRoute>({ view: 'home' });
 
-  const [userPrefs, setUserPrefs] = useState<UserPreferences>(DEFAULT_USER_PREFS);
-  const [homeLayout, setHomeLayout] = useState<HomeLayoutConfig>(DEFAULT_HOME_LAYOUT);
+  const [userPrefs, setUserPrefs] = useState<UserPreferences>(() =>
+    extractUserPrefs(initialSnap)
+  );
+  const [homeLayout, setHomeLayout] = useState<HomeLayoutConfig>(() =>
+    parseHomeLayout(initialSnap?.preferences?.homeLayoutJson)
+  );
   const [homeCustomizeOpen, setHomeCustomizeOpen] = useState(false);
-  const [lastExportedAt, setLastExportedAt] = useState<string | null>(null);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
+  const [lastExportedAt, setLastExportedAt] = useState<string | null>(
+    () => initialSnap?.preferences?.lastExportedAt || null
+  );
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(
+    () => Boolean(initialSnap?.preferences?.sidebarCollapsed)
+  );
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   // In-place Spotlight Search Overlay (NEVER navigates away from current page)
@@ -74,7 +126,7 @@ export default function App() {
 
   // Right-side filter rail on Category pages
   const [categoryFilterOpen, setCategoryFilterOpen] = useState<boolean>(
-    DEFAULT_USER_PREFS.defaultCategoryFilterRailOpen
+    () => extractUserPrefs(initialSnap).defaultCategoryFilterRailOpen
   );
 
   // Modals
@@ -166,93 +218,93 @@ export default function App() {
     }, 2800);
   }, []);
 
-  const hydrateFromServer = useCallback(async () => {
-    setLoading(true);
-    setLoadError(null);
-    try {
-      const boot = await apiClient.bootstrap();
-      setOfflineMode(false);
-      setState({
-        version: boot.version,
-        entries: boot.entries,
-        sections: boot.sections,
-        subcategories: boot.subcategories,
-      });
-      if (boot.preferences) {
-        if (
-          boot.preferences.theme === 'dark' ||
-          boot.preferences.theme === 'light' ||
-          boot.preferences.theme === 'auto'
-        ) {
-          setPreference(boot.preferences.theme);
+  const hydrateFromServer = useCallback(
+    async (opts?: { manualRetry?: boolean }) => {
+      const hasCached = Boolean(loadBootstrapSnapshot());
+      if (!hasCached && !opts?.manualRetry) {
+        setLoading(true);
+      }
+      if (opts?.manualRetry) {
+        setReconnecting(true);
+      }
+      try {
+        // Strict 2000ms timeout so Tailscale-OFF hanging DNS on iPhone enters Offline Mode fast
+        const boot = await apiClient.bootstrap({ timeoutMs: 2000 });
+        setServerOffline(false);
+        saveBootstrapSnapshot(boot);
+        setState({
+          version: boot.version,
+          entries: boot.entries,
+          sections: boot.sections,
+          subcategories: boot.subcategories,
+        });
+        if (boot.preferences) {
+          if (
+            boot.preferences.theme === 'dark' ||
+            boot.preferences.theme === 'light' ||
+            boot.preferences.theme === 'auto'
+          ) {
+            setPreference(boot.preferences.theme);
+          }
+          const nextUserPrefs = extractUserPrefs(boot);
+          setUserPrefs(nextUserPrefs);
+          setHomeLayout(parseHomeLayout(boot.preferences.homeLayoutJson));
+          setCategoryFilterOpen(nextUserPrefs.defaultCategoryFilterRailOpen);
+          setSidebarCollapsed(Boolean(boot.preferences.sidebarCollapsed));
+          setLastExportedAt(boot.preferences.lastExportedAt || null);
         }
-        const nextUserPrefs: UserPreferences = {
-          defaultHomeQuickSlot:
-            boot.preferences.defaultHomeQuickSlot === 'to_watch' ||
-            boot.preferences.defaultHomeQuickSlot === 'watching' ||
-            boot.preferences.defaultHomeQuickSlot === 'rewatch'
-              ? boot.preferences.defaultHomeQuickSlot
-              : 'watching',
-          defaultCategoryFilterRailOpen: Boolean(
-            boot.preferences.defaultCategoryFilterRailOpen
-          ),
-          musicEnabled: Boolean(boot.preferences.musicEnabled),
-          musicJellyfinEnabled: boot.preferences.musicJellyfinEnabled ?? true,
-          musicLocalEnabled: Boolean(boot.preferences.musicLocalEnabled),
-          musicLocalDir: boot.preferences.musicLocalDir ?? '',
-          musicDefaultBitrate: boot.preferences.musicDefaultBitrate ?? 192000,
-        };
-        setUserPrefs(nextUserPrefs);
-        setHomeLayout(parseHomeLayout(boot.preferences.homeLayoutJson));
-        setCategoryFilterOpen(nextUserPrefs.defaultCategoryFilterRailOpen);
-        setSidebarCollapsed(Boolean(boot.preferences.sidebarCollapsed));
-        setLastExportedAt(boot.preferences.lastExportedAt || null);
+        if (opts?.manualRetry) {
+          showNotice('Reconnected to HiggsWatch server');
+        }
+      } catch {
+        setServerOffline(true);
+        if (!hasCached) {
+          // First-ever cold boot with Tailscale off: open straight to Offline Music
+          setRoute({ view: 'music' });
+        }
+        if (opts?.manualRetry) {
+          showNotice('Server offline — reconnect Tailscale to sync');
+        }
+      } finally {
+        setLoading(false);
+        setReconnecting(false);
       }
-    } catch (err) {
-      const summary = await getOfflineLibrarySummary().catch(() => ({
-        playlists: [],
-        totalTracks: 0,
-        totalBytes: 0,
-        storageUsedMB: 0,
-      }));
-      if (summary.totalTracks > 0) {
-        setOfflineMode(true);
-        setLoadError(null);
-      } else {
-        setLoadError(
-          err instanceof Error ? err.message : 'Unable to reach HiggsWatch server'
-        );
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, [setPreference]);
+    },
+    [setPreference, showNotice]
+  );
 
   useEffect(() => {
+    void requestPersistentStorage();
+    void getOfflineLibrarySummary()
+      .then((s) => setHasOfflineMusic(s.totalTracks > 0))
+      .catch(() => {});
     void hydrateFromServer();
   }, [hydrateFromServer]);
 
   const handleChangeTheme = useCallback(
     (next: ThemePreference) => {
       setPreference(next);
-      void apiClient.updatePreferences({ theme: next }).catch((err) => {
-        showNotice(
-          `Theme sync failed: ${err instanceof Error ? err.message : 'error'}`
-        );
+      patchBootstrapSnapshotPreferences({ theme: next });
+      if (serverOffline) return;
+      void apiClient.updatePreferences({ theme: next }).catch(() => {
+        showNotice('Server offline — reconnect Tailscale to sync');
       });
     },
-    [setPreference, showNotice]
+    [setPreference, serverOffline, showNotice]
   );
 
   const handleToggleSidebarCollapse = useCallback(() => {
     setSidebarCollapsed((prev) => {
       const next = !prev;
-      void apiClient
-        .updatePreferences({ sidebarCollapsed: next })
-        .catch(() => {});
+      patchBootstrapSnapshotPreferences({ sidebarCollapsed: next });
+      if (!serverOffline) {
+        void apiClient
+          .updatePreferences({ sidebarCollapsed: next })
+          .catch(() => {});
+      }
       return next;
     });
-  }, []);
+  }, [serverOffline]);
 
   const handleChangeUserPrefs = useCallback(
     (patch: Partial<UserPreferences>) => {
@@ -260,27 +312,34 @@ export default function App() {
       if (patch.defaultCategoryFilterRailOpen !== undefined) {
         setCategoryFilterOpen(patch.defaultCategoryFilterRailOpen);
       }
-      void apiClient.updatePreferences(patch).catch((err) => {
-        showNotice(
-          `Preference sync failed: ${err instanceof Error ? err.message : 'error'}`
-        );
+      patchBootstrapSnapshotPreferences(patch);
+      if (serverOffline) {
+        showNotice('Server offline — reconnect Tailscale to sync');
+        return;
+      }
+      void apiClient.updatePreferences(patch).catch(() => {
+        showNotice('Server offline — reconnect Tailscale to sync');
       });
     },
-    [showNotice]
+    [serverOffline, showNotice]
   );
 
   const handleUpdateHomeLayout = useCallback(
     (next: HomeLayoutConfig) => {
       setHomeLayout(next);
+      const serialized = JSON.stringify(next);
+      patchBootstrapSnapshotPreferences({ homeLayoutJson: serialized });
+      if (serverOffline) {
+        showNotice('Server offline — reconnect Tailscale to sync');
+        return;
+      }
       void apiClient
-        .updatePreferences({ homeLayoutJson: JSON.stringify(next) })
-        .catch((err) => {
-          showNotice(
-            `Home layout sync failed: ${err instanceof Error ? err.message : 'error'}`
-          );
+        .updatePreferences({ homeLayoutJson: serialized })
+        .catch(() => {
+          showNotice('Server offline — reconnect Tailscale to sync');
         });
     },
-    [showNotice]
+    [serverOffline, showNotice]
   );
 
   // Global keyboard shortcuts: Cmd/Ctrl+K or '/' opens in-place Spotlight Search overlay
@@ -1369,8 +1428,11 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
   // ============================================================
 
   const { currentTrack } = useAudioPlayer();
+  const musicTabVisible = Boolean(
+    userPrefs.musicEnabled || serverOffline || hasOfflineMusic
+  );
   const hasMiniPlayer = Boolean(
-    currentTrack && (userPrefs.musicEnabled || currentTrack.source === 'offline' || offlineMode)
+    currentTrack && (musicTabVisible || currentTrack.source === 'offline')
   );
 
   const topBarTitle =
@@ -1406,97 +1468,6 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
     );
   }
 
-  if (offlineMode) {
-    return (
-      <div
-        data-testid="offline-mode-shell"
-        className="flex h-[100dvh] w-screen flex-col overflow-hidden"
-        style={{ backgroundColor: 'var(--bg, #000000)', color: 'var(--label, #F5F5F7)' }}
-      >
-        <header
-          className="flex shrink-0 items-center justify-between border-b px-4 py-3 backdrop-blur-xl sm:px-6"
-          style={{
-            borderColor: 'var(--hairline)',
-            backgroundColor: 'color-mix(in srgb, var(--surface-1) 86%, transparent)',
-            paddingTop: 'max(env(safe-area-inset-top, 12px), 12px)',
-          }}
-        >
-          <div className="flex items-center gap-2.5">
-            <h1 className="font-display text-[17px] font-bold tracking-tight">
-              HiggsWatch Music
-            </h1>
-            <span
-              data-testid="offline-mode-badge"
-              className="rounded-full px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide"
-              style={{
-                backgroundColor: 'var(--surface-2)',
-                color: 'var(--label-2)',
-                boxShadow: 'inset 0 0 0 1px var(--hairline)',
-              }}
-            >
-              Offline Mode
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => void hydrateFromServer()}
-            className="tv-btn-glass min-h-[40px] rounded-full px-4 text-[12.5px] font-semibold cursor-pointer"
-          >
-            Reconnect
-          </button>
-        </header>
-
-        <main
-          className={`min-h-0 flex-1 overflow-y-auto overflow-x-hidden ${
-            hasMiniPlayer ? 'pb-24' : ''
-          }`}
-        >
-          <MusicView
-            preferences={userPrefs}
-            onOpenSettings={() => void hydrateFromServer()}
-            offlineOnly
-          />
-        </main>
-
-        <MusicMiniPlayer />
-      </div>
-    );
-  }
-
-  if (loadError) {
-    return (
-      <div
-        className="flex h-screen w-screen flex-col items-center justify-center gap-4 px-6 text-center"
-        style={{ backgroundColor: 'var(--bg, #000000)', color: 'var(--label, #F5F5F7)' }}
-      >
-        <h1 className="font-display text-[20px] font-bold">
-          Unable to connect to HiggsWatch
-        </h1>
-        <p className="max-w-md text-[13.5px] opacity-70">{loadError}</p>
-        <div className="flex flex-wrap items-center justify-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => void hydrateFromServer()}
-            className="tv-btn-primary min-h-[44px] rounded-full px-5 text-[13px] font-semibold cursor-pointer sm:min-h-[38px]"
-          >
-            Retry
-          </button>
-          <button
-            type="button"
-            data-testid="open-offline-music-btn"
-            onClick={() => {
-              setLoadError(null);
-              setOfflineMode(true);
-            }}
-            className="tv-btn-glass min-h-[44px] rounded-full px-5 text-[13px] font-semibold cursor-pointer sm:min-h-[38px]"
-          >
-            Open Offline Music
-          </button>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div
       data-testid="app-shell"
@@ -1508,10 +1479,16 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
         route={route}
         collapsed={sidebarCollapsed}
         mobileOpen={mobileMenuOpen}
-        musicEnabled={Boolean(userPrefs.musicEnabled)}
+        musicEnabled={musicTabVisible}
         counts={counts}
         onNavigate={navigate}
-        onOpenAdd={() => openAddModal()}
+        onOpenAdd={() => {
+          if (serverOffline) {
+            showNotice('Server offline — reconnect Tailscale to sync');
+            return;
+          }
+          openAddModal();
+        }}
         onToggleCollapse={handleToggleSidebarCollapse}
         onCloseMobile={() => setMobileMenuOpen(false)}
       />
@@ -1534,6 +1511,9 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
             filterActive={categoryFilterOpen}
             showSectionManager={showSectionManagerBtn}
             showHomeCustomize={route.view === 'home'}
+            serverOffline={serverOffline}
+            reconnecting={reconnecting}
+            onRetryConnect={() => void hydrateFromServer({ manualRetry: true })}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
             onOpenSearch={() => setSpotlightOpen(true)}
             onOpenHomeCustomize={() => setHomeCustomizeOpen(true)}
@@ -1623,9 +1603,10 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
             />
           )}
 
-          {route.view === 'music' && userPrefs.musicEnabled && (
+          {route.view === 'music' && musicTabVisible && (
             <MusicView
               preferences={userPrefs}
+              offlineOnly={serverOffline}
               onOpenSettings={() => navigate({ view: 'settings' })}
             />
           )}
@@ -1756,7 +1737,7 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
           {notice}
         </div>
       )}
-      {(userPrefs.musicEnabled || currentTrack?.source === 'offline') && <MusicMiniPlayer />}
+      {(musicTabVisible || currentTrack?.source === 'offline') && <MusicMiniPlayer />}
     </div>
   );
 }

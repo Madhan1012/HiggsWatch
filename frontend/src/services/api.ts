@@ -391,32 +391,50 @@ export interface JellyfinSyncResult {
 
 async function requestJson<T>(
   input: string,
-  init?: RequestInit
+  init?: RequestInit,
+  opts?: { timeoutMs?: number }
 ): Promise<T> {
   const headers = new Headers(init?.headers);
   if (init?.body !== undefined && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
-  const res = await fetch(input, { ...init, headers });
-  if (!res.ok) {
-    let message = `Request failed (${res.status})`;
-    try {
-      const data = (await res.json()) as { error?: string };
-      if (data?.error) message = data.error;
-    } catch {
-      // ignore parse failure
+
+  let controller: AbortController | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let signal = init?.signal;
+
+  if (opts?.timeoutMs && opts.timeoutMs > 0 && !signal) {
+    controller = new AbortController();
+    signal = controller.signal;
+    timer = setTimeout(() => controller?.abort(), opts.timeoutMs);
+  }
+
+  try {
+    const res = await fetch(input, { ...init, headers, signal });
+    if (!res.ok) {
+      let message = `Request failed (${res.status})`;
+      try {
+        const data = (await res.json()) as { error?: string };
+        if (data?.error) message = data.error;
+      } catch {
+        // ignore parse failure
+      }
+      throw new Error(message);
     }
-    throw new Error(message);
+    if (res.status === 204) {
+      return undefined as T;
+    }
+    return (await res.json()) as T;
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
   }
-  if (res.status === 204) {
-    return undefined as T;
-  }
-  return (await res.json()) as T;
 }
 
 export const apiClient = {
-  bootstrap(): Promise<BootstrapResponse> {
-    return requestJson<BootstrapResponse>('/api/v1/bootstrap');
+  bootstrap(opts?: { timeoutMs?: number }): Promise<BootstrapResponse> {
+    return requestJson<BootstrapResponse>('/api/v1/bootstrap', undefined, opts);
   },
 
   getMedia(id: string): Promise<MediaEntry> {

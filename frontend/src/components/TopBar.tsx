@@ -5,6 +5,7 @@ import {
   Menu,
   Search,
   SlidersHorizontal,
+  WifiOff,
 } from 'lucide-react';
 import type { ResolvedTheme } from '../types/media';
 
@@ -17,6 +18,9 @@ interface TopBarProps {
   filterActive: boolean;
   showSectionManager: boolean;
   showHomeCustomize?: boolean;
+  serverOffline?: boolean;
+  reconnecting?: boolean;
+  onRetryConnect?: () => void;
   onOpenMobileMenu: () => void;
   onOpenSearch: () => void;
   onOpenHomeCustomize?: () => void;
@@ -39,6 +43,9 @@ export function TopBar({
   filterActive,
   showSectionManager,
   showHomeCustomize = false,
+  serverOffline = false,
+  reconnecting = false,
+  onRetryConnect,
   onOpenMobileMenu,
   onOpenSearch,
   onOpenHomeCustomize,
@@ -103,8 +110,23 @@ export function TopBar({
           </h1>
         </div>
 
-        {/* Right: Search ⌘K + contextual Category controls ONLY */}
+        {/* Right: Offline Pill (when Tailscale off) + Search ⌘K + contextual Category controls */}
         <div className="flex shrink-0 items-center gap-2">
+          {serverOffline && onRetryConnect && (
+            <button
+              type="button"
+              data-testid="topbar-offline-pill"
+              onClick={onRetryConnect}
+              disabled={reconnecting}
+              aria-label="Server offline — tap to reconnect"
+              title="Server offline — tap to retry connection"
+              className={`${glassBtn} flex h-10 min-h-[40px] items-center gap-1.5 rounded-full px-3 text-[12px] font-semibold cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60 sm:h-9 sm:min-h-0`}
+            >
+              <WifiOff className={`h-3.5 w-3.5 shrink-0 ${reconnecting ? 'animate-pulse' : ''}`} />
+              <span>{reconnecting ? 'Connecting…' : 'Offline'}</span>
+            </button>
+          )}
+
           <button
             type="button"
             data-testid="topbar-search-btn"
