@@ -1569,16 +1569,16 @@ export function DetailView({
                 {entry.labels.map((label) => (
                   <span
                     key={label}
-                    className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 text-[11.5px] font-medium text-white/85"
+                    className="inline-flex min-h-[36px] items-center gap-0.5 rounded-full bg-white/10 pl-3 pr-1 py-0.5 text-[12px] font-medium text-white/85 sm:min-h-[28px] sm:pl-2.5 sm:text-[11.5px]"
                   >
                     <span>{label}</span>
                     <button
                       type="button"
                       onClick={() => handleRemoveLabel(label)}
                       aria-label={`Remove label ${label}`}
-                      className="opacity-60 hover:opacity-100 cursor-pointer"
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-full opacity-70 transition-colors hover:bg-white/15 hover:opacity-100 cursor-pointer sm:h-6 sm:w-6"
                     >
-                      <X className="h-3 w-3" />
+                      <X className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
                     </button>
                   </span>
                 ))}
@@ -1587,9 +1587,9 @@ export function DetailView({
                   <button
                     type="button"
                     onClick={() => setAddingLabel(true)}
-                    className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 text-[11.5px] font-medium text-white/75 transition-colors hover:bg-white/20 hover:text-white cursor-pointer"
+                    className="inline-flex min-h-[36px] items-center gap-1 rounded-full bg-white/10 px-3 py-1 text-[12px] font-medium text-white/75 transition-colors hover:bg-white/20 hover:text-white cursor-pointer sm:min-h-[28px] sm:px-2.5 sm:text-[11.5px]"
                   >
-                    <Plus className="h-3 w-3" />
+                    <Plus className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
                     <span>Label</span>
                   </button>
                 ) : (

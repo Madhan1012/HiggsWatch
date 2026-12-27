@@ -213,9 +213,9 @@ export function MediaCard({
                 e.stopPropagation();
                 onQuickIncrement(entry.id);
               }}
-              className="pointer-events-auto hidden h-7 w-7 items-center justify-center tv-btn-icon-glass sm:inline-flex cursor-pointer"
+              className="pointer-events-auto hidden h-9 w-9 items-center justify-center tv-btn-icon-glass sm:inline-flex cursor-pointer"
             >
-              <Plus className="h-3.5 w-3.5" strokeWidth={2.5} />
+              <Plus className="h-4 w-4" strokeWidth={2.5} />
             </button>
           )}
         </div>

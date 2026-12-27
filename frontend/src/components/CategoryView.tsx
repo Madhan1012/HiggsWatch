@@ -503,7 +503,7 @@ export function CategoryView({
                   aria-pressed={viewMode === 'list'}
                   title="List view"
                   onClick={() => handleSetViewMode('list')}
-                  className="flex h-7 w-8 items-center justify-center rounded-full transition-all cursor-pointer"
+                  className="flex h-10 w-11 items-center justify-center rounded-full transition-all cursor-pointer sm:h-8 sm:w-9"
                   style={{
                     backgroundColor:
                       viewMode === 'list' ? 'var(--seg-thumb)' : 'transparent',
@@ -524,7 +524,7 @@ export function CategoryView({
                   aria-pressed={viewMode === 'kanban'}
                   title="Kanban board view"
                   onClick={() => handleSetViewMode('kanban')}
-                  className="flex h-7 w-8 items-center justify-center rounded-full transition-all cursor-pointer"
+                  className="flex h-10 w-11 items-center justify-center rounded-full transition-all cursor-pointer sm:h-8 sm:w-9"
                   style={{
                     backgroundColor:
                       viewMode === 'kanban' ? 'var(--seg-thumb)' : 'transparent',
@@ -546,7 +546,7 @@ export function CategoryView({
                 onClick={() => onOpenSectionManager(category)}
                 aria-label="Manage sub-sections"
                 title="Manage sub-sections"
-                className="tv-btn-glass flex h-8 w-8 items-center justify-center rounded-full cursor-pointer"
+                className="tv-btn-glass flex h-10 w-10 items-center justify-center rounded-full cursor-pointer sm:h-8 sm:w-8"
               >
                 <Columns3 className="h-3.5 w-3.5" />
               </button>
