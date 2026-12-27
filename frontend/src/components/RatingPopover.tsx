@@ -137,10 +137,11 @@ export function RatingPopover({
             role="dialog"
             aria-label="Rate entry"
             data-testid="rating-popover-panel"
-            className="tv-glass-panel animate-tv-modal fixed z-[90] w-[286px] rounded-[18px] p-3.5"
+            className="tv-vibrancy-strong animate-tv-modal fixed z-[90] w-[286px] rounded-[18px] p-3.5"
             style={{
               top: pos.top,
               left: pos.left,
+              border: '1px solid var(--hairline-strong)',
               boxShadow: 'var(--shadow-modal)',
             }}
           >
