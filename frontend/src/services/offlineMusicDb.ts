@@ -272,16 +272,17 @@ export async function reorderOfflinePlaylistTracks(
   const db = await openDb();
   const tx = db.transaction([STORE_PLAYLISTS], 'readwrite');
   const store = tx.objectStore(STORE_PLAYLISTS);
-  const existing = await idbReq<OfflinePlaylistRecord | undefined>(
-    store.get(playlistId)
-  );
-  if (existing) {
-    store.put({
-      ...existing,
-      trackIds: orderedTrackIds,
-      updatedAt: new Date().toISOString(),
-    });
-  }
+  const req = store.get(playlistId);
+  req.onsuccess = () => {
+    const existing = req.result as OfflinePlaylistRecord | undefined;
+    if (existing) {
+      store.put({
+        ...existing,
+        trackIds: orderedTrackIds,
+        updatedAt: new Date().toISOString(),
+      });
+    }
+  };
   await txDone(tx);
   db.close();
 }
@@ -295,10 +296,13 @@ export async function updateOfflineTrackDuration(
     const db = await openDb();
     const tx = db.transaction([STORE_TRACKS], 'readwrite');
     const store = tx.objectStore(STORE_TRACKS);
-    const existing = await idbReq<OfflineTrackRecord | undefined>(store.get(trackId));
-    if (existing && Math.abs((existing.duration || 0) - duration) >= 1) {
-      store.put({ ...existing, duration: Math.round(duration) });
-    }
+    const req = store.get(trackId);
+    req.onsuccess = () => {
+      const existing = req.result as OfflineTrackRecord | undefined;
+      if (existing && Math.abs((existing.duration || 0) - duration) >= 1) {
+        store.put({ ...existing, duration: Math.round(duration) });
+      }
+    };
     await txDone(tx);
     db.close();
   } catch {
@@ -316,19 +320,22 @@ export async function deleteOfflineTrack(
   const trStore = tx.objectStore(STORE_TRACKS);
 
   trStore.delete(trackId);
-  const pl = await idbReq<OfflinePlaylistRecord | undefined>(plStore.get(playlistId));
-  if (pl) {
-    const nextIds = pl.trackIds.filter((id) => id !== trackId);
-    if (nextIds.length === 0) {
-      plStore.delete(playlistId);
-    } else {
-      plStore.put({
-        ...pl,
-        trackIds: nextIds,
-        updatedAt: new Date().toISOString(),
-      });
+  const req = plStore.get(playlistId);
+  req.onsuccess = () => {
+    const pl = req.result as OfflinePlaylistRecord | undefined;
+    if (pl) {
+      const nextIds = pl.trackIds.filter((id) => id !== trackId);
+      if (nextIds.length === 0) {
+        plStore.delete(playlistId);
+      } else {
+        plStore.put({
+          ...pl,
+          trackIds: nextIds,
+          updatedAt: new Date().toISOString(),
+        });
+      }
     }
-  }
+  };
   await txDone(tx);
   db.close();
 }
@@ -339,13 +346,14 @@ export async function deleteOfflinePlaylist(playlistId: string): Promise<void> {
   const plStore = tx.objectStore(STORE_PLAYLISTS);
   const trStore = tx.objectStore(STORE_TRACKS);
 
-  const tracks = await idbReq<OfflineTrackRecord[]>(
-    trStore.index('by_playlist').getAll(playlistId)
-  );
-  for (const tr of tracks) {
-    trStore.delete(tr.id);
-  }
-  plStore.delete(playlistId);
+  const req = trStore.index('by_playlist').getAll(playlistId);
+  req.onsuccess = () => {
+    const tracks = (req.result as OfflineTrackRecord[] | undefined) ?? [];
+    for (const tr of tracks) {
+      trStore.delete(tr.id);
+    }
+    plStore.delete(playlistId);
+  };
   await txDone(tx);
   db.close();
 }

@@ -381,7 +381,9 @@ export function MusicView({
     }
   };
 
-  // Pointer-event touch/mouse drag-and-drop reordering for offline playlists
+  // Pointer-event touch/mouse drag-and-drop reordering for offline playlists.
+  // Uses window-level pointermove/pointerup listeners so DOM node reordering never
+  // drops pointer capture on iOS Safari or Chromium.
   const handleDragPointerDown = (
     e: React.PointerEvent<HTMLButtonElement>,
     idx: number,
@@ -389,69 +391,74 @@ export function MusicView({
   ) => {
     e.preventDefault();
     e.stopPropagation();
-    e.currentTarget.setPointerCapture(e.pointerId);
     dragIndexRef.current = idx;
     setDraggingId(trackId);
-  };
 
-  const handleDragPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
-    const curIdx = dragIndexRef.current;
-    if (curIdx < 0) return;
+    const onMove = (ev: PointerEvent) => {
+      const curIdx = dragIndexRef.current;
+      if (curIdx < 0) return;
 
-    const pointerY = e.clientY;
-    const rows = rowRefs.current;
-    let targetIdx = curIdx;
+      const pointerY = ev.clientY;
+      const rows = rowRefs.current;
+      let targetIdx = curIdx;
 
-    for (let i = 0; i < rows.length; i++) {
-      const el = rows[i];
-      if (!el) continue;
-      const rect = el.getBoundingClientRect();
-      const midY = rect.top + rect.height / 2;
-      if (i < curIdx && pointerY < midY) {
-        targetIdx = i;
-        break;
-      }
-      if (i > curIdx && pointerY > midY) {
-        targetIdx = i;
-      }
-    }
-
-    if (targetIdx !== curIdx) {
-      dragIndexRef.current = targetIdx;
-      setCollectionTracks((prev) => {
-        if (
-          curIdx < 0 ||
-          curIdx >= prev.length ||
-          targetIdx < 0 ||
-          targetIdx >= prev.length
-        ) {
-          return prev;
+      for (let i = 0; i < rows.length; i++) {
+        const el = rows[i];
+        if (!el) continue;
+        const rect = el.getBoundingClientRect();
+        const midY = rect.top + rect.height / 2;
+        if (i < curIdx && pointerY < midY) {
+          targetIdx = i;
+          break;
         }
-        const next = [...prev];
-        const [moved] = next.splice(curIdx, 1);
-        next.splice(targetIdx, 0, moved);
-        return next.map((tr, i) => ({ ...tr, trackNumber: i + 1 }));
-      });
-    }
-  };
+        if (i > curIdx && pointerY > midY) {
+          targetIdx = i;
+        }
+      }
 
-  const handleDragPointerEnd = async (e: React.PointerEvent<HTMLButtonElement>) => {
-    if (dragIndexRef.current < 0) return;
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    }
-    dragIndexRef.current = -1;
-    setDraggingId(null);
+      if (targetIdx !== curIdx) {
+        dragIndexRef.current = targetIdx;
+        const prev = collectionTracksRef.current;
+        if (
+          curIdx >= 0 &&
+          curIdx < prev.length &&
+          targetIdx >= 0 &&
+          targetIdx < prev.length
+        ) {
+          const next = [...prev];
+          const [moved] = next.splice(curIdx, 1);
+          next.splice(targetIdx, 0, moved);
+          const renumbered = next.map((tr, i) => ({ ...tr, trackNumber: i + 1 }));
+          collectionTracksRef.current = renumbered;
+          setCollectionTracks(renumbered);
+        }
+      }
+    };
 
-    if (selected?.source === 'offline') {
-      const ordered = collectionTracksRef.current;
-      await reorderOfflinePlaylistTracks(
-        selected.id,
-        ordered.map((t) => t.id)
-      );
-      syncPlaylistQueueOrder(selected.id, ordered);
-      await hydrateOfflineLibrary();
-    }
+    const onEnd = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onEnd);
+      window.removeEventListener('pointercancel', onEnd);
+
+      if (dragIndexRef.current < 0) return;
+      dragIndexRef.current = -1;
+      setDraggingId(null);
+
+      if (selected?.source === 'offline') {
+        const ordered = collectionTracksRef.current;
+        void reorderOfflinePlaylistTracks(
+          selected.id,
+          ordered.map((t) => t.id)
+        ).then(() => {
+          syncPlaylistQueueOrder(selected.id, ordered);
+          return hydrateOfflineLibrary();
+        });
+      }
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onEnd);
+    window.addEventListener('pointercancel', onEnd);
   };
 
   const mergedPlaylists = useMemo(() => {
@@ -532,9 +539,6 @@ export function MusicView({
                   data-testid={`drag-handle-${idx}`}
                   aria-label={`Drag to reorder ${tr.title}`}
                   onPointerDown={(e) => handleDragPointerDown(e, idx, tr.id)}
-                  onPointerMove={handleDragPointerMove}
-                  onPointerUp={(e) => void handleDragPointerEnd(e)}
-                  onPointerCancel={(e) => void handleDragPointerEnd(e)}
                   className="flex min-h-[44px] min-w-[44px] shrink-0 touch-none select-none items-center justify-center rounded-[10px] opacity-65 transition-opacity hover:opacity-100 active:opacity-100 cursor-grab active:cursor-grabbing"
                   style={{ color: 'var(--label-2)' }}
                 >
@@ -643,7 +647,7 @@ export function MusicView({
     );
   };
 
-  // Standard ZIP file picker (iPhone Safari & Home Screen PWA compatible — no webkitdirectory)
+  // Standard ZIP file picker (iPhone Safari & Home Screen PWA compatible)
   const hiddenZipInput = (
     <input
       ref={zipInputRef}
