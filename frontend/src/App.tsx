@@ -19,6 +19,7 @@ import {
   type HomeLayoutConfig,
 } from './utils/homeLayout';
 import { apiClient } from './services/api';
+import { getOfflineLibrarySummary } from './services/offlineMusicDb';
 import {
   createEmptyState,
   createId,
@@ -57,6 +58,7 @@ export default function App() {
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [offlineMode, setOfflineMode] = useState(false);
 
   const [route, setRoute] = useState<AppRoute>({ view: 'home' });
 
@@ -169,6 +171,7 @@ export default function App() {
     setLoadError(null);
     try {
       const boot = await apiClient.bootstrap();
+      setOfflineMode(false);
       setState({
         version: boot.version,
         entries: boot.entries,
@@ -206,9 +209,20 @@ export default function App() {
         setLastExportedAt(boot.preferences.lastExportedAt || null);
       }
     } catch (err) {
-      setLoadError(
-        err instanceof Error ? err.message : 'Unable to reach HiggsWatch server'
-      );
+      const summary = await getOfflineLibrarySummary().catch(() => ({
+        playlists: [],
+        totalTracks: 0,
+        totalBytes: 0,
+        storageUsedMB: 0,
+      }));
+      if (summary.totalTracks > 0) {
+        setOfflineMode(true);
+        setLoadError(null);
+      } else {
+        setLoadError(
+          err instanceof Error ? err.message : 'Unable to reach HiggsWatch server'
+        );
+      }
     } finally {
       setLoading(false);
     }
@@ -1355,7 +1369,9 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
   // ============================================================
 
   const { currentTrack } = useAudioPlayer();
-  const hasMiniPlayer = Boolean(userPrefs.musicEnabled && currentTrack);
+  const hasMiniPlayer = Boolean(
+    currentTrack && (userPrefs.musicEnabled || currentTrack.source === 'offline' || offlineMode)
+  );
 
   const topBarTitle =
     route.view === 'home'
@@ -1390,6 +1406,63 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
     );
   }
 
+  if (offlineMode) {
+    return (
+      <div
+        data-testid="offline-mode-shell"
+        className="flex h-[100dvh] w-screen flex-col overflow-hidden"
+        style={{ backgroundColor: 'var(--bg, #000000)', color: 'var(--label, #F5F5F7)' }}
+      >
+        <header
+          className="flex shrink-0 items-center justify-between border-b px-4 py-3 backdrop-blur-xl sm:px-6"
+          style={{
+            borderColor: 'var(--hairline)',
+            backgroundColor: 'color-mix(in srgb, var(--surface-1) 86%, transparent)',
+            paddingTop: 'max(env(safe-area-inset-top, 12px), 12px)',
+          }}
+        >
+          <div className="flex items-center gap-2.5">
+            <h1 className="font-display text-[17px] font-bold tracking-tight">
+              HiggsWatch Music
+            </h1>
+            <span
+              data-testid="offline-mode-badge"
+              className="rounded-full px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide"
+              style={{
+                backgroundColor: 'var(--surface-2)',
+                color: 'var(--label-2)',
+                boxShadow: 'inset 0 0 0 1px var(--hairline)',
+              }}
+            >
+              Offline Mode
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void hydrateFromServer()}
+            className="tv-btn-glass min-h-[40px] rounded-full px-4 text-[12.5px] font-semibold cursor-pointer"
+          >
+            Reconnect
+          </button>
+        </header>
+
+        <main
+          className={`min-h-0 flex-1 overflow-y-auto overflow-x-hidden ${
+            hasMiniPlayer ? 'pb-24' : ''
+          }`}
+        >
+          <MusicView
+            preferences={userPrefs}
+            onOpenSettings={() => void hydrateFromServer()}
+            offlineOnly
+          />
+        </main>
+
+        <MusicMiniPlayer />
+      </div>
+    );
+  }
+
   if (loadError) {
     return (
       <div
@@ -1400,13 +1473,26 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
           Unable to connect to HiggsWatch
         </h1>
         <p className="max-w-md text-[13.5px] opacity-70">{loadError}</p>
-        <button
-          type="button"
-          onClick={() => void hydrateFromServer()}
-          className="tv-btn-primary h-9 rounded-full px-5 text-[13px] font-semibold cursor-pointer"
-        >
-          Retry
-        </button>
+        <div className="flex flex-wrap items-center justify-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => void hydrateFromServer()}
+            className="tv-btn-primary min-h-[44px] rounded-full px-5 text-[13px] font-semibold cursor-pointer sm:min-h-[38px]"
+          >
+            Retry
+          </button>
+          <button
+            type="button"
+            data-testid="open-offline-music-btn"
+            onClick={() => {
+              setLoadError(null);
+              setOfflineMode(true);
+            }}
+            className="tv-btn-glass min-h-[44px] rounded-full px-5 text-[13px] font-semibold cursor-pointer sm:min-h-[38px]"
+          >
+            Open Offline Music
+          </button>
+        </div>
       </div>
     );
   }
@@ -1670,7 +1756,7 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
           {notice}
         </div>
       )}
-      {userPrefs.musicEnabled && <MusicMiniPlayer />}
+      {(userPrefs.musicEnabled || currentTrack?.source === 'offline') && <MusicMiniPlayer />}
     </div>
   );
 }
