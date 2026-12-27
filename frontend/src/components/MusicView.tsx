@@ -92,8 +92,14 @@ export function MusicView({
   onOpenSettings,
   offlineOnly = false,
 }: MusicViewProps) {
-  const { currentTrack, playing, playTracks, togglePlay, syncPlaylistQueueOrder } =
-    useAudioPlayer();
+  const {
+    currentTrack,
+    playing,
+    playTracks,
+    togglePlay,
+    setExpanded,
+    syncPlaylistQueueOrder,
+  } = useAudioPlayer();
 
   const [tab, setTab] = useState<MusicSubTab>('playlists');
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>(
@@ -540,7 +546,7 @@ export function MusicView({
                 type="button"
                 onClick={() => {
                   if (isCurrent) {
-                    togglePlay();
+                    setExpanded(true);
                   } else {
                     playTracks(list, idx);
                   }
@@ -565,6 +571,12 @@ export function MusicView({
                     <Music className="h-4 w-4 opacity-60" />
                   )}
                   <span
+                    onClick={(e) => {
+                      if (isCurrent) {
+                        e.stopPropagation();
+                        togglePlay();
+                      }
+                    }}
                     className={`absolute inset-0 flex items-center justify-center bg-black/55 text-white transition-opacity ${
                       isCurrent ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
                     }`}
