@@ -1,249 +1,226 @@
 # HiggsWatch
 
-A lightweight, self-hosted personal media ledger for tracking **Anime**, **Manga** (including Manhwa, Manhua, and Novels), and **Movies** — designed with a strict monochrome Apple TV / visionOS frosted-glass interface, a single static Go + SQLite binary, and a low-RAM runtime footprint.
+**A lightweight, self-hosted media ledger for Anime, Manga, and Movies — with
+optional YouTube and Jellyfin playback and a built-in music player, in a single
+low-memory static binary.**
 
----
+HiggsWatch tracks what you're watching, reading, and planning to watch next.
+It fills in artwork, synopses, episode/chapter counts, and playback links
+automatically, runs entirely on your own machine, and collects no telemetry.
+
+- **Single binary** — Go backend + embedded React frontend + SQLite database.
+  No separate database server, no Docker required.
+- **Low footprint** — typically ~10–20 MB RAM in production
+  (`MemoryHigh=32M`, `MemoryMax=45M` in the sample systemd unit).
+- **Localhost-first** — binds to `127.0.0.1` by default. Expose it to your
+  own devices via Tailscale Serve if you want remote access.
+- **Installable PWA** — works on desktop and phone, light and dark themes.
+
+> A detailed architecture and feature reference lives in
+> [`docs/WORKING.md`](docs/WORKING.md).
 
 ## Features
 
-- **Frosted Glass UI & Customizable Home**
-  - **Customizable Home** with an icon-only frosted Customize drawer persisted via SQLite `home_layout_json`: toggle and reorder 11 modular rails (**Continue Watching**, **Continue Reading**, **Ready to Watch (YouTube)**, **Marinate**, **Up Next**, **Rewatch & Reread**, **Top Rated**, **Recently Updated**, and **Browse Anime / Manga / Movies**), pick the Hero Spotlight source (or Compact Mode to hide the hero), auto-hide sparse rails (`< 2` items), and configure per-rail item caps (`6 / 10 / 15`).
-  - **Two-Tier Pill System & Glass Chrome:** Solid high-contrast primary CTAs, translucent frosted glass secondary pills with `1px` specular borders, circular glass icon buttons, and `backdrop-blur-xl` floating panels/drawers across Dark & Light themes (zero native `<select>` elements).
-  - **Category Views** (Anime, Manga, Movies) with **List** and **Kanban** modes persisted per category, custom intra-column manual ordering, drag-and-drop + touch move sheet, frosted collapsible filter rail, and section/subcategory management.
-  - **Clean Poster Cards** (`2:3` vertical Manga, `16:9` widescreen Anime/Movies) with below-card translucent frosted hover actions (`Watch` / `Open` + circular `+1` quick-increment), viewport-windowed lazy loading, and zero-pillarbox cover fallbacks.
-  - **Rich Detail Pages:** Seamless 2-column atmospheric hero with 2:3 cover poster preserved on all categories, right-side **Frosted Info Card**, collapsible inline **Personal Notes**, sticky frosted mini-bar on scroll, portalized **1–10 Star Rating Popover**, distinct pure-monochrome **Status Badges**, and category-specific lower bodies:
-    - **Anime:** Interactive frosted **Episode Grid** (watched/next-up/unwatched tiles with cleaned episode titles & durations), cour-aligned steppers (`+1 / +3 / +12`), and **Next Airing Episode** pill.
-    - **Movies:** **Cinematic Showcase** with prominent synopsis, **Film Specs** card, `Watched` toggle, and **Related** row.
-    - **Manga:** **Reading Dashboard Split** with chapter-aligned steppers (`+1 / +5 / +10 / +25` + `Catch Up`), Arc/Volume breakdown, and Marinate notes.
-  - **Spotlight Search (`⌘K`)**, **Undo Delete** (`Ctrl+Z` / 6-second toast), and **Installable PWA** with mobile-safe typography (`>= 16px` inputs, `>= 44px` touch targets).
+- **Organised library** — Anime, Manga, and Movies with customisable sections
+  (To Watch, Watching/Reading, Completed, Rewatch/Reread, Dropped, …),
+  subcategories, labels, ratings, and related titles. List and Kanban views,
+  drag-and-drop ordering, undo delete.
+- **Customisable home screen** — toggle and reorder rails (Continue Watching,
+  Ready to Watch, Marinate, Top Rated, …), choose the Hero Spotlight source
+  (or hide it), and auto-hide nearly-empty rails.
+- **Automatic metadata** — AniList, MangaDex, and MangaUpdates lookups for
+  anime/manga, and optional TMDB/Fanart.tv for movies: artwork, synopsis,
+  release year, season/part structure, and latest chapter counts. Ambiguous
+  matches go to a review queue instead of overwriting your data.
+- **Playback that follows your library**
+  - *YouTube*: automatic discovery of official-channel playlists
+    (Muse Asia / Ani-One Asia) with episode verification, or paste any
+    playlist/video link manually with a season-mapping preview.
+  - *Jellyfin* (optional): link your local episodes/movies and stream them
+    in-app over HLS with audio/subtitle track selection.
+  - *Music* (optional): browse and play music from Jellyfin and/or a local
+    folder, with a persistent mini-player and Up Next queue.
+- **Bulk tools** — add many titles at once from a `.txt` file or pasted list
+  (typo-tolerant matching), export name-only lists per category, full
+  JSON export/import, and automatic rotating SQLite backups.
 
-- **Zero-Key Metadata Auto-Fill & Ongoing Chapter Tracking**
-  - **Anime:** AniList GraphQL search with franchise deduplication, step-through `PREQUEL`/`SEQUEL` BFS multi-season resolution, split-cour labeling, and automatic plain-text `synopsis` + `release_year` persistence (zero extra API calls).
-  - **Manga:** AniList + MangaDex (Volume 1 cover preference, `synopsis` & `release_year`) + **MangaUpdates API v1** for ongoing `latest_chapter` counts (`Ch. 116 / 145+` vs. finished `Ch. 303 / 303`).
-  - **Movies:** TMDb (`overview`, `release_date`, official posters/backdrops when `HIGGSWATCH_TMDB_TOKEN` is configured) and Fanart.tv v3.2 (when `HIGGSWATCH_FANART_KEY` is configured).
-  - **Non-Destructive Refresh:** Edit-mode `Refresh Metadata` preserves custom display titles by default, protects `manual` artwork unless explicitly overwritten, and never overwrites user progress (`current_ep`).
+## Requirements
 
-- **Routine Metadata Scanner & Review Queue**
-  - Configurable background scanner with field-level toggles (`cover`, `banner`, `parts`, `subcategory`, `labels`, `related`), scope filters, and batch sizes (`10 | 15 | 20 | 50 | All`).
-  - Pinned external IDs (`anilist_id`, `mangadex_id`, `tmdb_id`, `mangaupdates_id`) bypass title search.
-  - Ambiguous or low-confidence matches are queued in a visual **Review & Pick Match** panel instead of overwriting data.
-
-- **Two-Stage Official YouTube Discovery, Unified Import & `MediaTheater`**
-  - **Local Channel Catalog:** Keyless `/playlists` indexer covering **Muse Asia** (primary, treated as burned-in English-sub by default) and **Ani-One Asia** (fallback), with optional **Muse India** / **Ani-One India** channels, 21-day verification caching (`ep1_status`/`verified_at`), fast incremental weekly sync, and manual `Full Re-Index` (`?full=1`).
-  - **Strict Verification & Guards:** Episode 1 caption/playability check + Episode 2 paywall/ULTRA spot-check probe, minimum episode coverage floor (`max(3, 25% of total_eps)`) + 1-episode sampler drop, Roman numeral / `Cour` / `Part` / `X` sequel hint parsing, cross-season spillover guard, and `?debug=1` decision trace.
-  - **Unified Link Import Pipeline:** Instant `0 ms` local catalog preview pill + auto-link on Add Entry save; universal manual paste box with dry-run season mapping preview, **Auto-distribute** vs. **Pin-to-season** toggle, and `youtube_source_locked` protection; plus JSON backup/import paced background hydration and smart airing-only resync.
-  - **Source-Agnostic `MediaTheater`:** Frosted inline theater shell (desktop) or external YouTube launch with return prompt, plus channel-scoped manual fallback links (`Search Muse Asia ↗` & `Search Ani-One ↗`). Optional read-only Jellyfin integration remains disabled by default.
-
-- **Automated Rotating SQLite Backups**
-  - Live-safe snapshots via `VACUUM INTO` written to `~/.local/share/higgswatch/backups/`, keeping the latest `N` copies (default `7`) on an `off | daily | weekly` schedule, plus full JSON export/import.
-
----
-
-## Architecture
-
-```mermaid
-flowchart LR
-    Browser["Browser / Mobile PWA"] -->|HTTPS via Tailscale or HTTP localhost| Server["higgswatch (Go net/http)"]
-    Server --> Static["Embedded React SPA (embed.FS)"]
-    Server --> SQLite["SQLite (modernc.org/sqlite, DELETE mode)"]
-    Server --> Meta["AniList / MangaDex / MangaUpdates / TMDb / Fanart.tv"]
-    Server --> YT["Official YouTube Channel Catalog"]
-    Server -. optional .-> JF["Local Jellyfin Server"]
-```
-
-| Layer | Technology |
-| --- | --- |
-| **Backend** | Go `1.26` (`CGO_ENABLED=0`), stdlib `net/http` (`http.ServeMux`) |
-| **Database** | Pure-Go SQLite (`modernc.org/sqlite`), single file (`PRAGMA journal_mode = DELETE`) |
-| **Frontend** | React `19`, TypeScript, Vite `8`, Tailwind CSS `4`, `lucide-react` |
-| **Packaging** | Single static binary (`~13 MB`) with embedded `frontend/dist` via `embed.FS` |
-| **Runtime Footprint** | `GOMEMLIMIT=28MiB`, `MemoryHigh=32M`, `MemoryMax=45M` (typical RSS: `~15–17 MB`) |
-
-### SQLite Pragmas & Migrations
-
-SQLite is configured with `SetMaxOpenConns(1)`, `journal_mode = DELETE` (no `-wal`/`-shm` sidecars), `foreign_keys = ON`, `busy_timeout = 5000`, and `cache_size = -2000` (~2 MB cache cap). Embedded migrations in [`backend/migrations/`](backend/migrations/) run automatically via `PRAGMA user_version`:
-
-| Version | File | Summary |
+| Tool | Version | Needed for |
 | --- | --- | --- |
-| `1` | `001_init.sql` | Core `sections`, `subcategories`, `media`, `parts`, `media_labels`, `media_relations`, `preferences` |
-| `2` | `002_artwork_provenance.sql` | Split `banner_url`, provenance columns, artwork flags, and scanner preferences |
-| `3` | `003_v1_1_upgrades.sql` | Intra-column `position`, pinned external IDs, next airing fields, `scanner_review_queue`, backup prefs |
-| `4` | `004_manga_latest_chapter.sql` | Ongoing Manga `latest_chapter`, `mangaupdates_id`, and `chapter_count_source` |
-| `5` | `005_playback_sources.sql` | YouTube playlist/video IDs, episode mappings, and optional Jellyfin linkage |
-| `6` | `006_youtube_catalog.sql` | Persisted AniList `alt_titles_json`, `youtube_catalog`, and `youtube_candidates` queue |
-| `7` | `007_alpha_schema.sql` | `media.{synopsis,release_year,notes}`, `parts.youtube_source_locked`, `youtube_catalog.{ep1_status,verified_at}`, and `home_layout_json` |
+| Go | 1.26+ | Building the binary |
+| Node.js + npm | recent LTS | Building the frontend |
+| SQLite | — | Not required (embedded); only the `sqlite3` CLI is handy for manual checks |
 
----
+No API keys are required for the core app. TMDB and Fanart.tv keys are
+optional and only improve movie metadata/artwork. See
+[Configuration](#configuration).
 
-## Official Artwork Provenance Policy
+## Installation
 
-Automated lookups and the routine scanner only accept **HTTPS** URLs from four allow-listed CDNs and validate MIME type and real image header dimensions without decoding full pixel buffers into RAM:
-
-- `s4.anilist.co`
-- `uploads.mangadex.org` (`/covers/` paths only — chapter `/data/` and `/data-saver/` paths are rejected)
-- `image.tmdb.org`
-- `assets.fanart.tv`
-
-- **Portrait covers:** `height > width`, aspect ratio in `[0.55, 0.85]`, `width >= 300px`.
-- **Hero banners:** `width > height`, aspect ratio `>= 1.5`, `width >= 1000px`.
-- **Manual protection:** User-provided artwork is tagged `manual` and never overwritten unless explicitly allowed.
-- **No blobs on disk:** Only validated URLs are stored; MangaUpdates is used strictly for chapter counts and publication status, never images.
-
----
-
-## Quick Start
-
-### Build the Single Binary
+### 1. Build
 
 ```bash
+git clone https://github.com/Madhan1012/HiggsWatch.git
+cd HiggsWatch
 ./scripts/build.sh
 ```
 
-This builds `frontend/dist`, syncs assets into `backend/internal/web/dist`, and compiles `bin/higgswatch` (`CGO_ENABLED=0 -trimpath -ldflags="-s -w"`).
+This builds the frontend, embeds it into the backend, and produces a single
+static binary at `./bin/higgswatch` (~14 MB).
 
-### Local Development
+### 2. Run
 
 ```bash
-# Terminal 1: Go backend on http://127.0.0.1:6021
-cd backend && go run ./cmd/higgswatch
-
-# Terminal 2: Vite dev server with /api & /healthz proxy to :6021
-cd frontend && npm install --legacy-peer-deps && npm run dev
+./bin/higgswatch
+# HiggsWatch is now at http://127.0.0.1:6021
 ```
 
-### Run as a `systemd --user` Service
+On first run it creates the database at
+`~/.local/share/higgswatch/higgswatch.db` (override with `HIGGSWATCH_DB`)
+and seeds the default sections — it never seeds dummy library entries.
 
-Copy [`systemd/higgswatch.service`](systemd/higgswatch.service) to `~/.config/systemd/user/higgswatch.service`, adjust paths if needed, and enable it:
+### 3. Run as a service (systemd user unit)
 
 ```bash
+mkdir -p ~/.config/systemd/user
+cp systemd/higgswatch.service ~/.config/systemd/user/
+# Edit WorkingDirectory / ExecStart paths in the unit if your clone is elsewhere.
 systemctl --user daemon-reload
 systemctl --user enable --now higgswatch
 
-# Day-to-day operations
 systemctl --user status higgswatch
-systemctl --user restart higgswatch
-systemctl --user stop higgswatch
 journalctl --user -u higgswatch -f
 ```
 
-### Expose via Tailscale Serve (Optional)
+### 4. Optional: access from your phone via Tailscale
 
-Expose localhost port `6021` over HTTPS on your Tailnet (e.g., `https://<node>.<tailnet>.ts.net:6021`) without conflicting with services bound to `:443`:
+HiggsWatch has no built-in user accounts; it is designed for a trusted,
+private network. To reach it from your other devices:
 
 ```bash
-# First time (requires root, or configure `sudo tailscale set --operator=$USER` once)
 sudo tailscale serve --bg --https=6021 http://127.0.0.1:6021
-
-# Helper script once operator permissions are configured
-./scripts/tailscale-expose.sh status
+# or, once operator permissions are set up:
 ./scripts/tailscale-expose.sh enable
-./scripts/tailscale-expose.sh disable
 ```
-
----
 
 ## Configuration
 
-See [`.env.example`](.env.example) for a starter template.
-
-### Environment Variables
+Copy [`.env.example`](.env.example) as a starting point, or set variables in
+the systemd unit. The server also reads flags `--cover-source-priority` and
+`--force-overwrite-manual` (see `docs/WORKING.md`).
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `HIGGSWATCH_HOST` | `127.0.0.1` | Listen address (localhost-first by default) |
-| `HIGGSWATCH_PORT` | `6021` | TCP port (fails loudly if already bound) |
-| `HIGGSWATCH_DB` | `$XDG_DATA_HOME/higgswatch/higgswatch.db` (`~/.local/share/higgswatch/higgswatch.db`) | SQLite database path (parent dir created `0700`) |
-| `HIGGSWATCH_LOG` | `info` | Log level (`debug`, `info`, `warn`, `error`) |
-| `HIGGSWATCH_TMDB_TOKEN` | *(unset)* | Optional TMDb API Bearer token for Movie/TV metadata & artwork |
-| `HIGGSWATCH_FANART_KEY` | *(unset)* | Optional Fanart.tv v3.2 API key for Movie/TV artwork |
+| `HIGGSWATCH_HOST` | `127.0.0.1` | Listen address |
+| `HIGGSWATCH_PORT` | `6021` | Listen port (fails loudly if already in use) |
+| `HIGGSWATCH_DB` | `~/.local/share/higgswatch/higgswatch.db` | SQLite database path |
+| `HIGGSWATCH_LOG` | `info` | `debug` \| `info` \| `warn` \| `error` |
+| `HIGGSWATCH_TMDB_TOKEN` | *(unset)* | Optional TMDB API token for movie metadata/artwork |
+| `HIGGSWATCH_FANART_KEY` | *(unset)* | Optional Fanart.tv API key for movie artwork |
 
-### CLI Flags
+**Security note:** HiggsWatch is a single-user app with no login of its own.
+Keep it on localhost or behind Tailscale/a trusted proxy, and protect the
+database file — service credentials you enter in Settings (e.g. a Jellyfin
+API key) are stored in it.
 
-| Flag | Default | Purpose |
-| --- | --- | --- |
-| `--cover-source-priority` | *(unset)* | Override source priority (e.g. `manga=anilist,mangadex;anime=anilist,tmdb;movie=tmdb,fanart`) |
-| `--force-overwrite-manual` | `false` | Allow the routine scanner to overwrite `manual`-tagged artwork |
+## Using the app
 
----
+- **Home** — Continue Watching/Reading rails and shortcuts into each
+  category. Use the frosted **Customize** button to toggle/reorder rails,
+  pick the hero source, set how many items each rail shows, and auto-hide
+  sparse rails. Layout is saved per-install in the database.
+- **Anime / Manga / Movies** — browse in list or Kanban view, filter by
+  section/subcategory/label, reorder cards, and use quick `+1` steppers.
+  Open any title for its detail page: synopsis, personal notes, status and
+  star rating, episode grid (anime), reading progress (manga), or film
+  specs (movies).
+- **Add titles** — **Add Entry** searches AniList/MangaDex/TMDB as you type.
+  A local YouTube preview pill tells you instantly if a playlist is already
+  catalogued. For big imports, use **Bulk Add by Names** in Settings:
+  upload a `.txt` (one name per line, typos OK) or paste a list.
+- **Music** (when enabled in Settings) — Playlists, Albums, Artists, and
+  Tracks from Jellyfin and/or a local folder, with a persistent mini-player.
+- **Search** — press `⌘K` / `Ctrl+K` for spotlight search across the library.
 
-## REST API Overview
+### Settings at a glance
 
-All JSON endpoints live under `/api/v1` (plus `GET /healthz`).
+**Account & Settings** is where everything configurable lives:
 
-| Group | Endpoints |
+| Area | What it does |
 | --- | --- |
-| **Health & Bootstrap** | `GET /healthz`, `GET /api/v1/bootstrap` |
-| **Media & Ordering** | `POST /api/v1/media`, `GET /api/v1/media/{id}`, `PATCH /api/v1/media/{id}`, `DELETE /api/v1/media/{id}`, `PUT /api/v1/media/reorder`, `POST /api/v1/media/undo-delete` |
-| **Parts & Relations** | `POST /api/v1/media/{id}/parts`, `PATCH /api/v1/parts/{id}`, `DELETE /api/v1/parts/{id}`, `POST /api/v1/media/{id}/relations/{targetId}`, `DELETE /api/v1/media/{id}/relations/{targetId}` |
-| **Taxonomy** | `POST /api/v1/sections`, `PUT /api/v1/sections/reorder`, `PATCH /api/v1/sections/{id}`, `DELETE /api/v1/sections/{id}`, `POST /api/v1/subcategories`, `PATCH /api/v1/subcategories/{id}`, `DELETE /api/v1/subcategories/{id}` |
-| **Preferences & Data** | `GET /api/v1/preferences`, `PATCH /api/v1/preferences`, `GET /api/v1/export`, `POST /api/v1/import`, `POST /api/v1/reset` |
-| **Metadata Lookup** | `GET /api/v1/lookup?category=<anime\|manga\|movie>&q=<query>`, `GET /api/v1/lookup/detail?category=...&provider=...&id=...` |
-| **Routine Scanner** | `GET /api/v1/scanner/status`, `POST /api/v1/scanner/run`, `POST /api/v1/scanner/stop`, `PATCH /api/v1/scanner/config`, `GET /api/v1/scanner/review`, `POST /api/v1/scanner/review/{mediaId}/search`, `POST /api/v1/scanner/review/{mediaId}/resolve`, `DELETE /api/v1/scanner/review/{mediaId}` |
-| **Backups** | `GET /api/v1/backups`, `POST /api/v1/backups/run`, `PATCH /api/v1/backups/config` |
-| **YouTube Playback** | `POST /api/v1/parts/{partId}/youtube`, `POST /api/v1/parts/{partId}/youtube/sync`, `DELETE /api/v1/parts/{partId}/youtube`, `POST /api/v1/media/{id}/youtube`, `POST /api/v1/media/{id}/youtube/preview`, `POST /api/v1/media/{id}/youtube/discover[?debug=1]`, `GET /api/v1/youtube/catalog/status`, `POST /api/v1/youtube/catalog/sync[?full=1]`, `POST /api/v1/youtube/catalog/preview`, `PATCH /api/v1/youtube/config`, `GET /api/v1/youtube/candidates`, `POST /api/v1/youtube/candidates/{id}/approve`, `DELETE /api/v1/youtube/candidates/{id}` |
-| **Jellyfin (Optional)** | `GET /api/v1/jellyfin/config`, `PATCH /api/v1/jellyfin/config`, `POST /api/v1/jellyfin/test`, `GET /api/v1/jellyfin/search`, `POST /api/v1/jellyfin/sync`, `POST /api/v1/media/{id}/jellyfin`, `DELETE /api/v1/media/{id}/jellyfin` |
+| Overview & Appearance | Library counts, Dark/Light/System theme, home quick filter and browsing defaults |
+| Sections & Subcategories | Create, rename, reorder, and delete the columns used by each category |
+| Data & Backup | Export a full JSON backup or name-only `.txt` lists (Anime/Manga/Movies/Music); import a JSON backup; bulk-add titles by name |
+| Metadata Scanner | Scheduled background refresh of artwork/metadata, with a review queue for ambiguous matches |
+| Automated Backups | Automatic rotating SQLite snapshots (off/daily/weekly, keep last N) |
+| Playback Sources | YouTube discovery/catalog sync and candidates; Jellyfin connection, sync, and unmatched-item import; Music sources |
+| Danger Zone | Clear the local library (exports are recommended first) |
 
----
-
-## Project Layout
-
-```text
-HiggsWatch/
-├── backend/
-│   ├── cmd/higgswatch/      # Main entrypoint & CLI flags
-│   ├── internal/
-│   │   ├── api/             # HTTP handlers & routing
-│   │   ├── artwork/         # CDN allow-list & low-RAM header geometry validator
-│   │   ├── backup/          # Rotating VACUUM INTO SQLite backups
-│   │   ├── config/          # Environment configuration loader
-│   │   ├── db/              # SQLite init, pragmas, migrations, seeding
-│   │   ├── jellyfin/        # Optional local Jellyfin client
-│   │   ├── lookup/          # AniList, MangaDex, MangaUpdates, TMDb, Fanart.tv
-│   │   ├── models/          # Domain structs & JSON DTOs
-│   │   ├── scanner/         # Background metadata scanner & review queue
-│   │   ├── service/         # Business logic, transactions, undo ring buffer
-│   │   ├── web/             # Embedded SPA static asset handler
-│   │   └── youtube/         # Playlist catalog indexer, matcher & verifier
-│   └── migrations/          # Embedded numbered SQL migrations (001–007)
-├── docs/                    # Roadmap notes & release verification reports
-├── frontend/
-│   ├── public/              # PWA manifest, monochrome icons, service worker
-│   ├── scripts/             # Playback logic verification script
-│   └── src/                 # React components, hooks, API client, types
-├── scripts/
-│   ├── build.sh             # Production frontend + static Go binary build
-│   ├── migrate_opentodo.py  # One-time OpenToDo import helper (stdlib only)
-│   └── tailscale-expose.sh  # Tailscale Serve enable/disable/status helper
-└── systemd/
-    └── higgswatch.service   # systemd --user unit template
-```
-
----
-
-## Backup & Restore
+## Data, backups, and integrity
 
 ```bash
-# Single-file SQLite copy (safe because journal_mode = DELETE)
+# Database and automatic backups
+~/.local/share/higgswatch/higgswatch.db
+~/.local/share/higgswatch/backups/
+
+# Manual backup (the DB uses a single-file journal mode, so a copy is safe)
 cp ~/.local/share/higgswatch/higgswatch.db ~/higgswatch-backup-$(date +%F).db
 
-# Trigger an immediate rotating VACUUM INTO backup via API
+# Trigger a rotating backup and verify integrity
 curl -fsS -X POST http://127.0.0.1:6021/api/v1/backups/run
-
-# Export full JSON snapshot
-curl -fsS http://127.0.0.1:6021/api/v1/export -o ~/higgswatch-backup-$(date +%F).json
-
-# Check SQLite integrity (read-only)
 sqlite3 "file:$HOME/.local/share/higgswatch/higgswatch.db?mode=ro" "PRAGMA integrity_check;"
 ```
 
----
+Full JSON export/import (including YouTube/Jellyfin playback IDs) is also
+available in Settings → Data & Backup and via `GET /api/v1/export` /
+`POST /api/v1/import`.
 
-## Verification & Tests
+## Development
 
 ```bash
-# Backend static analysis & race-enabled unit tests
+# Production-style build (frontend + static binary)
+./scripts/build.sh
+
+# Backend only, with live checks
 cd backend && go vet ./... && go test -race ./...
 
-# Frontend type-check, production build & playback logic checks
+# Frontend only
+cd frontend && npm install --legacy-peer-deps && npm run dev   # http://127.0.0.1:3000, proxies API to :6021
 cd frontend && npx tsc --noEmit && npm run build && npm run test:playback
+
+# Run the backend for development
+cd backend && go run ./cmd/higgswatch   # http://127.0.0.1:6021
 ```
+
+## Project layout
+
+```text
+HiggsWatch/
+├── backend/                 # Go server (API, SQLite, lookups, playback, scanners)
+│   ├── cmd/higgswatch/      # Entry point and CLI flags
+│   ├── internal/            # api, db, service, lookup, youtube, jellyfin, music, …
+│   └── migrations/          # Numbered SQLite migrations (001–008)
+├── frontend/                # React + TypeScript + Vite PWA
+│   └── src/components/      # Home, Category, Detail, Music, Settings, MediaTheater, …
+├── docs/WORKING.md          # Detailed architecture & behaviour reference
+├── scripts/                 # build.sh, tailscale-expose.sh
+└── systemd/higgswatch.service
+```
+
+## Troubleshooting
+
+- **Port already in use** — HiggsWatch exits immediately rather than hopping
+  ports. Stop the other process or set `HIGGSWATCH_PORT`.
+- **Service logs** — `journalctl --user -u higgswatch -f`.
+- **Health check** — `curl http://127.0.0.1:6021/healthz`.
+- **Something looks wrong with the data** — check
+  `PRAGMA integrity_check`, restore from `~/.local/share/higgswatch/backups/`
+  or a JSON export, and see `docs/WORKING.md` §16–17.
+
+## Contributing
+
+Issues and pull requests are welcome. Please run the backend tests
+(`go vet ./... && go test -race ./...`) and frontend checks
+(`npx tsc --noEmit && npm run build && npm run test:playback`) before
+submitting, and keep changes focused.
