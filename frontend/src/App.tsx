@@ -1555,6 +1555,7 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
               state={state}
               resolvedTheme={resolved}
               filterRailOpen={categoryFilterOpen}
+              onCloseFilterRail={() => setCategoryFilterOpen(false)}
               viewMode={categoryViewMode}
               onViewModeChange={(mode) =>
                 handleCategoryViewModeChange(route.category, mode)

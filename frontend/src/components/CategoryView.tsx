@@ -49,6 +49,7 @@ interface CategoryViewProps {
   state: HiggsWatchState;
   resolvedTheme: ResolvedTheme;
   filterRailOpen: boolean;
+  onCloseFilterRail?: () => void;
   viewMode?: ViewMode;
   onViewModeChange?: (mode: ViewMode) => void;
   onOpenEntry: (entryId: string) => void;
@@ -70,6 +71,7 @@ export function CategoryView({
   state,
   resolvedTheme,
   filterRailOpen,
+  onCloseFilterRail,
   viewMode: controlledViewMode,
   onViewModeChange,
   onOpenEntry,
@@ -270,6 +272,18 @@ export function CategoryView({
     selectedSubcategory !== 'all' ||
     selectedRating !== 'all' ||
     selectedLabels.length > 0;
+
+  // Close mobile filter drawer on Escape
+  useEffect(() => {
+    if (!filterRailOpen || !onCloseFilterRail) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && window.matchMedia('(max-width: 1023px)').matches) {
+        onCloseFilterRail();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [filterRailOpen, onCloseFilterRail]);
 
   const handleCardDragStart = (e: React.DragEvent, entryId: string) => {
     setDraggingEntryId(entryId);
@@ -736,14 +750,44 @@ export function CategoryView({
           )}
         </div>
 
-        {/* Frosted Right-Side Filter Rail (Collapsed by default, toggled via TopBar Filter icon) */}
+        {/* Frosted Right-Side Filter Rail (Slide-over drawer <lg, sticky right rail >=lg) */}
         {filterRailOpen && (
-          <aside
-            aria-label="Category filters"
-            data-testid="category-filter-rail"
-            className="animate-tv-fade w-full shrink-0 lg:w-[230px]"
-          >
-            <div className="tv-glass-panel sticky top-20 space-y-5 rounded-[20px] p-4 pb-5">
+          <>
+            {/* Mobile / Tablet Portrait Backdrop */}
+            <button
+              type="button"
+              aria-label="Close filters backdrop"
+              onClick={() => onCloseFilterRail?.()}
+              className="animate-tv-fade fixed inset-0 z-[65] backdrop-blur-[8px] lg:hidden"
+              style={{ backgroundColor: 'var(--backdrop)' }}
+            />
+            <aside
+              aria-label="Category filters"
+              data-testid="category-filter-rail"
+              className="fixed inset-y-0 right-0 z-[70] flex w-[min(86vw,320px)] flex-col overflow-hidden border-l border-[var(--hairline-strong)] shadow-[var(--shadow-modal)] lg:static lg:z-auto lg:block lg:h-auto lg:w-[230px] lg:shrink-0 lg:overflow-visible lg:border-l-0 lg:shadow-none"
+            >
+              {/* Mobile Drawer Header */}
+              <div
+                className="tv-vibrancy-strong flex shrink-0 items-center justify-between gap-3 px-4 py-3.5 pt-[max(14px,env(safe-area-inset-top))] lg:hidden"
+                style={{ borderBottom: '1px solid var(--hairline)' }}
+              >
+                <span
+                  className="font-display text-[16px] font-bold"
+                  style={{ color: 'var(--label)' }}
+                >
+                  Filters
+                </span>
+                <button
+                  type="button"
+                  aria-label="Close filters"
+                  onClick={() => onCloseFilterRail?.()}
+                  className="tv-btn-icon-glass flex h-9 w-9 items-center justify-center cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="tv-vibrancy-strong tv-main-scroll flex-1 space-y-5 overflow-y-auto p-4 pb-[max(20px,env(safe-area-inset-bottom))] lg:sticky lg:top-20 lg:flex-none lg:overflow-visible lg:rounded-[20px] lg:border lg:border-[var(--glass-panel-border)] lg:pb-5">
               {/* Quick Status & Collapsible Other Sections */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
@@ -1036,8 +1080,9 @@ export function CategoryView({
                   <span>Reset filters</span>
                 </button>
               )}
-            </div>
-          </aside>
+              </div>
+            </aside>
+          </>
         )}
       </div>
     </div>
