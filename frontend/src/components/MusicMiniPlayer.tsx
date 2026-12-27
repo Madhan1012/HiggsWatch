@@ -25,12 +25,17 @@ function formatSec(sec: number): string {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
+interface MusicMiniPlayerProps {
+  sidebarCollapsed?: boolean;
+}
+
 /**
  * Persistent Apple TV / visionOS frosted bottom Mini-Player and collapsible
- * Up Next queue drawer. Stays docked across page navigation whenever a track
- * is loaded and hides completely when dismissed or when Music is disabled.
+ * Up Next queue drawer. Stays docked within the main content pane (never
+ * encroaching on the left sidebar on desktop, and layered beneath the mobile
+ * navigation drawer so Add Entry & Settings stay accessible at all times).
  */
-export function MusicMiniPlayer() {
+export function MusicMiniPlayer({ sidebarCollapsed = false }: MusicMiniPlayerProps) {
   const {
     queue,
     currentIndex,
@@ -74,7 +79,7 @@ export function MusicMiniPlayer() {
           data-testid="music-queue-drawer"
           role="dialog"
           aria-label="Up Next Queue"
-          className="fixed right-4 bottom-[86px] z-[65] flex max-h-[60vh] w-[min(92vw,380px)] flex-col overflow-hidden rounded-[20px] shadow-2xl backdrop-blur-xl"
+          className="fixed right-4 bottom-[86px] z-[45] flex max-h-[60vh] w-[min(92vw,380px)] flex-col overflow-hidden rounded-[20px] shadow-2xl backdrop-blur-xl"
           style={{
             backgroundColor: 'var(--surface-1)',
             border: '1px solid var(--hairline)',
@@ -159,13 +164,15 @@ export function MusicMiniPlayer() {
         </div>
       )}
 
-      {/* Docked Frosted Bottom Mini-Player (hidden while Apple Music sheet is expanded) */}
+      {/* Docked Frosted Bottom Mini-Player (contained within main tab pane; never overlaps sidebar) */}
       {!expanded && (
         <div
           data-testid="music-mini-player"
           role="region"
           aria-label="Music Mini Player"
-          className="fixed right-0 bottom-0 left-0 z-[60] border-t px-3 py-2 backdrop-blur-xl sm:px-5"
+          className={`fixed right-0 bottom-0 left-0 z-[40] border-t px-3 py-2 backdrop-blur-xl transition-[left] duration-200 ease-out sm:px-5 ${
+            sidebarCollapsed ? 'lg:left-[68px]' : 'lg:left-[236px]'
+          }`}
           style={{
             backgroundColor: 'color-mix(in srgb, var(--surface-1) 86%, transparent)',
             borderColor: 'var(--hairline)',

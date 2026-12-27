@@ -1737,7 +1737,9 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
           {notice}
         </div>
       )}
-      {(musicTabVisible || currentTrack?.source === 'offline') && <MusicMiniPlayer />}
+      {(musicTabVisible || currentTrack?.source === 'offline') && (
+        <MusicMiniPlayer sidebarCollapsed={sidebarCollapsed} />
+      )}
     </div>
   );
 }
