@@ -63,7 +63,9 @@ export default defineConfig(() => {
           }
 
           const precacheUrls = [...baseFiles, ...assetFiles];
+          let swSource = fs.readFileSync(swPath, 'utf-8');
           const hasher = crypto.createHash('sha256');
+          hasher.update(swSource);
           for (const u of precacheUrls) {
             hasher.update(u);
             if (u !== '/') {
@@ -73,7 +75,6 @@ export default defineConfig(() => {
           }
           const buildHash = hasher.digest('hex').slice(0, 10);
 
-          let swSource = fs.readFileSync(swPath, 'utf-8');
           swSource = swSource
             .replace(/__BUILD_HASH__/g, buildHash)
             .replace(/__PRECACHE_URLS__/g, JSON.stringify(precacheUrls));

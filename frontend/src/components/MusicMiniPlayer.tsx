@@ -42,6 +42,8 @@ export function MusicMiniPlayer() {
     shuffle,
     repeat,
     expanded,
+    playbackError,
+    clearPlaybackError,
     setExpanded,
     togglePlay,
     next,
@@ -171,6 +173,28 @@ export function MusicMiniPlayer() {
             paddingBottom: 'max(env(safe-area-inset-bottom, 8px), 8px)',
           }}
         >
+          {playbackError && (
+            <div
+              data-testid="music-playback-error"
+              role="alert"
+              className="mx-auto mb-2 flex max-w-[1400px] items-center justify-between gap-2 rounded-full px-3.5 py-1.5 text-[12px] font-medium"
+              style={{
+                backgroundColor: 'var(--surface-2)',
+                color: 'var(--label)',
+                boxShadow: 'inset 0 0 0 1px var(--hairline-strong)',
+              }}
+            >
+              <span className="truncate">{playbackError}</span>
+              <button
+                type="button"
+                aria-label="Dismiss playback error"
+                onClick={clearPlaybackError}
+                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full opacity-75 hover:opacity-100 cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
           <div className="mx-auto flex max-w-[1400px] items-center gap-3">
             {/* Track Artwork + Title/Artist — tap to expand full-screen Apple Music player */}
             <button

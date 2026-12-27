@@ -26,6 +26,8 @@ interface AudioPlayerContextValue {
   shuffle: boolean;
   repeat: RepeatMode;
   expanded: boolean;
+  playbackError: string | null;
+  clearPlaybackError: () => void;
   setExpanded: (open: boolean) => void;
   toggleExpanded: () => void;
   playTracks: (
@@ -81,6 +83,37 @@ function computeNextIndex(
   return -1;
 }
 
+function hasActiveServiceWorker(): boolean {
+  return typeof navigator !== 'undefined' && Boolean(navigator.serviceWorker?.controller);
+}
+
+function offlineSwAudioUrl(trackId: string): string {
+  return `/__offline_audio__/${encodeURIComponent(trackId)}.mp3`;
+}
+
+function ensureMp3Blob(blob: Blob): Blob {
+  return blob.type === 'audio/mpeg' ? blob : new Blob([blob], { type: 'audio/mpeg' });
+}
+
+function isAbortError(err: unknown): boolean {
+  if (!err) return false;
+  if (err instanceof DOMException && err.name === 'AbortError') return true;
+  if (typeof err === 'object' && 'name' in err && (err as { name?: string }).name === 'AbortError') {
+    return true;
+  }
+  return false;
+}
+
+function formatPlayError(err: unknown): string {
+  if (err instanceof DOMException) {
+    return `Playback error (${err.name})`;
+  }
+  if (err instanceof Error) {
+    return `Playback error: ${err.message}`;
+  }
+  return 'Playback failed — tap Play to retry';
+}
+
 export function AudioPlayerProvider({ children }: { children: React.ReactNode }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [queue, setQueue] = useState<MusicTrack[]>([]);
@@ -92,8 +125,9 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
   const [shuffle, setShuffle] = useState(false);
   const [repeat, setRepeat] = useState<RepeatMode>('off');
   const [expanded, setExpanded] = useState(false);
+  const [playbackError, setPlaybackError] = useState<string | null>(null);
 
-  // Refs for synchronous iOS background track transitions inside `ended`
+  // Refs for synchronous iOS user-gesture & lock-screen `ended` transitions
   const queueRef = useRef<MusicTrack[]>(queue);
   queueRef.current = queue;
   const currentIndexRef = useRef<number>(currentIndex);
@@ -103,13 +137,16 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
   const shuffleRef = useRef<boolean>(shuffle);
   shuffleRef.current = shuffle;
 
-  // Pre-staged Blob Object URLs for the next offline track (prevents iOS lock-screen suspension)
+  // Pre-staged / owned Blob Object URLs (fallback when SW controller is inactive)
   const stagedUrlRef = useRef<{ trackId: string; audioUrl: string } | null>(null);
   const activeOwnedUrlRef = useRef<string | null>(null);
   const syncSwappedTrackIdRef = useRef<string | null>(null);
+  const fallbackAttemptedRef = useRef<Set<string>>(new Set());
 
   const currentTrack =
     currentIndex >= 0 && currentIndex < queue.length ? queue[currentIndex] : null;
+
+  const clearPlaybackError = useCallback(() => setPlaybackError(null), []);
 
   const revokeStaged = useCallback(() => {
     if (stagedUrlRef.current) {
@@ -125,25 +162,118 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
     }
   }, []);
 
-  // Create single persistent HTMLAudioElement once at app root.
+  // Clean up any owned blob URLs on unmount
   useEffect(() => {
-    const el = new Audio();
-    el.preload = 'metadata';
-    el.volume = volume;
-    audioRef.current = el;
     return () => {
-      el.pause();
-      el.removeAttribute('src');
-      el.load();
-      audioRef.current = null;
       revokeStaged();
       revokeActiveOwned();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [revokeStaged, revokeActiveOwned]);
 
-  // Pre-stage the next offline track's Blob URL from IndexedDB whenever currentTrack changes.
+  // Resolves the best zero-network URL for an offline track (preferring SW 206 route on iOS/PWA).
+  const resolveTrackSrc = useCallback(
+    (track: MusicTrack): string => {
+      if (track.source === 'offline') {
+        if (hasActiveServiceWorker()) {
+          revokeActiveOwned();
+          return offlineSwAudioUrl(track.id);
+        }
+        if (stagedUrlRef.current?.trackId === track.id) {
+          revokeActiveOwned();
+          activeOwnedUrlRef.current = stagedUrlRef.current.audioUrl;
+          stagedUrlRef.current = null;
+          return activeOwnedUrlRef.current;
+        }
+        revokeActiveOwned();
+        return track.streamUrl;
+      }
+      revokeActiveOwned();
+      return track.streamUrl;
+    },
+    [revokeActiveOwned]
+  );
+
+  // Automatic fallback between SW 206 route and fresh IndexedDB audio/mpeg Blob URL
+  const tryOfflineFallback = useCallback(
+    async (track: MusicTrack, failedSrc: string): Promise<boolean> => {
+      if (track.source !== 'offline') return false;
+      if (fallbackAttemptedRef.current.has(track.id)) return false;
+      fallbackAttemptedRef.current.add(track.id);
+
+      const el = audioRef.current;
+      if (!el) return false;
+
+      try {
+        let altSrc: string | null = null;
+        if (failedSrc.includes('/__offline_audio__/')) {
+          const rec = await getOfflineTrack(track.id);
+          if (!rec) return false;
+          revokeActiveOwned();
+          const url = URL.createObjectURL(ensureMp3Blob(rec.audioBlob));
+          activeOwnedUrlRef.current = url;
+          altSrc = url;
+        } else if (hasActiveServiceWorker()) {
+          revokeActiveOwned();
+          altSrc = offlineSwAudioUrl(track.id);
+        }
+
+        if (!altSrc) return false;
+        el.removeAttribute('crossOrigin');
+        el.src = altSrc;
+        el.currentTime = 0;
+        el.load();
+        await el.play();
+        setPlaying(true);
+        setPlaybackError(null);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [revokeActiveOwned]
+  );
+
+  // Start a specific track synchronously inside a user tap or `ended` callback.
+  const startTrackImmediately = useCallback(
+    (track: MusicTrack) => {
+      const el = audioRef.current;
+      if (!el) return;
+      setPlaybackError(null);
+      fallbackAttemptedRef.current.delete(track.id);
+
+      // Never set crossOrigin on offline tracks (breaks iOS Safari blob / SW audio)
+      el.removeAttribute('crossOrigin');
+      const src = resolveTrackSrc(track);
+      el.src = src;
+      el.currentTime = 0;
+      setCurrentTime(0);
+      setDuration(track.durationSec ?? 0);
+
+      void el.play().then(
+        () => {
+          setPlaying(true);
+          setPlaybackError(null);
+        },
+        (err) => {
+          if (isAbortError(err)) return;
+          void tryOfflineFallback(track, src).then((recovered) => {
+            if (!recovered) {
+              setPlaying(false);
+              setPlaybackError(formatPlayError(err));
+            }
+          });
+        }
+      );
+    },
+    [resolveTrackSrc, tryOfflineFallback]
+  );
+
+  // Pre-stage next offline track Blob URL only when SW is NOT controlling the page.
   useEffect(() => {
+    if (hasActiveServiceWorker()) {
+      revokeStaged();
+      return;
+    }
     let cancelled = false;
     const q = queue;
     const nextIdx =
@@ -167,7 +297,7 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
     revokeStaged();
     void getOfflineTrack(nextTrack.id).then((rec) => {
       if (cancelled || !rec) return;
-      const audioUrl = URL.createObjectURL(rec.audioBlob);
+      const audioUrl = URL.createObjectURL(ensureMp3Blob(rec.audioBlob));
       stagedUrlRef.current = { trackId: rec.id, audioUrl };
     });
 
@@ -176,7 +306,7 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
     };
   }, [queue, currentIndex, repeat, revokeStaged]);
 
-  // Load new track when currentTrack changes (skip reload if already synchronously swapped on ended).
+  // Load new track when currentTrack changes (skip reload if already started synchronously).
   useEffect(() => {
     const el = audioRef.current;
     if (!el) return;
@@ -188,35 +318,17 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
       setPlaying(false);
       setCurrentTime(0);
       setDuration(0);
+      setPlaybackError(null);
       return;
     }
 
     if (syncSwappedTrackIdRef.current === currentTrack.id) {
       syncSwappedTrackIdRef.current = null;
-      setCurrentTime(0);
-      setDuration(currentTrack.durationSec ?? 0);
       return;
     }
 
-    // If this track was pre-staged, promote its owned URL so it stays valid even if view unmounts
-    if (stagedUrlRef.current?.trackId === currentTrack.id) {
-      revokeActiveOwned();
-      activeOwnedUrlRef.current = stagedUrlRef.current.audioUrl;
-      stagedUrlRef.current = null;
-      el.src = activeOwnedUrlRef.current;
-    } else {
-      revokeActiveOwned();
-      el.src = currentTrack.streamUrl;
-    }
-
-    el.currentTime = 0;
-    setCurrentTime(0);
-    setDuration(currentTrack.durationSec ?? 0);
-    void el.play().then(
-      () => setPlaying(true),
-      () => setPlaying(false)
-    );
-  }, [currentTrack?.id, currentTrack?.source, currentTrack?.streamUrl, revokeActiveOwned]);
+    startTrackImmediately(currentTrack);
+  }, [currentTrack?.id, currentTrack?.source, currentTrack?.streamUrl, revokeActiveOwned, startTrackImmediately]);
 
   // Sync volume.
   useEffect(() => {
@@ -236,7 +348,9 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
 
     if (rep === 'one' && el) {
       el.currentTime = 0;
-      void el.play().catch(() => {});
+      void el.play().catch((err) => {
+        if (!isAbortError(err)) setPlaybackError(formatPlayError(err));
+      });
       return;
     }
 
@@ -247,27 +361,12 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
     }
 
     const nextTrack = q[nextIdx];
-    if (el && nextTrack) {
-      // Synchronously swap audio.src & call play() inside the ended tick for iOS Lock Screen continuity
-      let nextSrc = nextTrack.streamUrl;
-      if (stagedUrlRef.current?.trackId === nextTrack.id) {
-        revokeActiveOwned();
-        activeOwnedUrlRef.current = stagedUrlRef.current.audioUrl;
-        stagedUrlRef.current = null;
-        nextSrc = activeOwnedUrlRef.current;
-      }
-      if (nextSrc) {
-        syncSwappedTrackIdRef.current = nextTrack.id;
-        el.src = nextSrc;
-        el.currentTime = 0;
-        void el.play().then(
-          () => setPlaying(true),
-          () => setPlaying(false)
-        );
-      }
+    if (nextTrack) {
+      syncSwappedTrackIdRef.current = nextTrack.id;
+      startTrackImmediately(nextTrack);
     }
     setCurrentIndex(nextIdx);
-  }, [revokeActiveOwned]);
+  }, [startTrackImmediately]);
 
   const next = useCallback(() => {
     advanceSyncIfPossible();
@@ -280,19 +379,27 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
       setCurrentTime(0);
       return;
     }
-    setCurrentIndex((idx) => {
-      if (queueRef.current.length === 0) return -1;
-      if (idx > 0) return idx - 1;
-      if (repeatRef.current === 'all') return queueRef.current.length - 1;
-      return 0;
-    });
-  }, []);
+    const q = queueRef.current;
+    const curIdx = currentIndexRef.current;
+    if (q.length === 0) return;
+    const prevIdx =
+      curIdx > 0 ? curIdx - 1 : repeatRef.current === 'all' ? q.length - 1 : 0;
+    const prevTrack = q[prevIdx];
+    if (prevTrack) {
+      syncSwappedTrackIdRef.current = prevTrack.id;
+      startTrackImmediately(prevTrack);
+    }
+    setCurrentIndex(prevIdx);
+  }, [startTrackImmediately]);
 
   // Audio DOM event listeners.
   useEffect(() => {
     const el = audioRef.current;
     if (!el) return;
-    const onPlay = () => setPlaying(true);
+    const onPlay = () => {
+      setPlaying(true);
+      setPlaybackError(null);
+    };
     const onPause = () => setPlaying(false);
     const onTime = () => setCurrentTime(el.currentTime || 0);
     const onMeta = () => {
@@ -305,6 +412,23 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
       }
     };
     const onEnded = () => advanceSyncIfPossible();
+    const onError = () => {
+      const mediaErr = el.error;
+      if (!mediaErr) return;
+      const cur = queueRef.current[currentIndexRef.current];
+      const failedSrc = el.currentSrc || el.src || '';
+      if (cur && cur.source === 'offline') {
+        void tryOfflineFallback(cur, failedSrc).then((recovered) => {
+          if (!recovered) {
+            setPlaying(false);
+            setPlaybackError(`Audio error code ${mediaErr.code} — tap Play to retry`);
+          }
+        });
+      } else {
+        setPlaying(false);
+        setPlaybackError(`Audio error code ${mediaErr.code}`);
+      }
+    };
 
     el.addEventListener('play', onPlay);
     el.addEventListener('pause', onPause);
@@ -312,6 +436,7 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
     el.addEventListener('loadedmetadata', onMeta);
     el.addEventListener('durationchange', onMeta);
     el.addEventListener('ended', onEnded);
+    el.addEventListener('error', onError);
     return () => {
       el.removeEventListener('play', onPlay);
       el.removeEventListener('pause', onPause);
@@ -319,8 +444,9 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
       el.removeEventListener('loadedmetadata', onMeta);
       el.removeEventListener('durationchange', onMeta);
       el.removeEventListener('ended', onEnded);
+      el.removeEventListener('error', onError);
     };
-  }, [advanceSyncIfPossible]);
+  }, [advanceSyncIfPossible, tryOfflineFallback]);
 
   // Auto-pause music whenever MediaTheater begins playing a video.
   useEffect(() => {
@@ -341,11 +467,24 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
     const el = audioRef.current;
     if (!el || !currentTrack) return;
     if (el.paused) {
-      void el.play().catch(() => {});
+      setPlaybackError(null);
+      if (el.error || !el.src) {
+        startTrackImmediately(currentTrack);
+        return;
+      }
+      void el.play().then(
+        () => setPlaying(true),
+        (err) => {
+          if (!isAbortError(err)) {
+            setPlaying(false);
+            setPlaybackError(formatPlayError(err));
+          }
+        }
+      );
     } else {
       el.pause();
     }
-  }, [currentTrack]);
+  }, [currentTrack, startTrackImmediately]);
 
   const seek = useCallback(
     (seconds: number) => {
@@ -358,6 +497,7 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
     [duration]
   );
 
+  // Starts playback synchronously inside the user tap callstack to satisfy iOS Safari gesture rules.
   const playTracks = useCallback(
     (
       tracks: MusicTrack[],
@@ -366,21 +506,33 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
     ) => {
       if (tracks.length === 0) return;
       const safeStart = Math.max(0, Math.min(startIndex, tracks.length - 1));
+      let nextQueue: MusicTrack[];
+      let nextIdx: number;
+
       if (opts?.shuffle) {
         const order = shuffleIndices(tracks.length, safeStart);
-        setQueue(order.map((i) => tracks[i]));
-        setCurrentIndex(0);
+        nextQueue = order.map((i) => tracks[i]);
+        nextIdx = 0;
         setShuffle(true);
       } else {
-        setQueue(tracks);
-        setCurrentIndex(safeStart);
+        nextQueue = tracks;
+        nextIdx = safeStart;
         setShuffle(false);
       }
+
+      const firstTrack = nextQueue[nextIdx];
+      if (firstTrack) {
+        syncSwappedTrackIdRef.current = firstTrack.id;
+        startTrackImmediately(firstTrack);
+      }
+
+      setQueue(nextQueue);
+      setCurrentIndex(nextIdx);
       if (opts?.expand) {
         setExpanded(true);
       }
     },
-    []
+    [startTrackImmediately]
   );
 
   const syncPlaylistQueueOrder = useCallback(
@@ -405,11 +557,20 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
 
   const toggleExpanded = useCallback(() => setExpanded((v) => !v), []);
 
-  const selectQueueIndex = useCallback((index: number) => {
-    if (index >= 0 && index < queueRef.current.length) {
-      setCurrentIndex(index);
-    }
-  }, []);
+  const selectQueueIndex = useCallback(
+    (index: number) => {
+      const q = queueRef.current;
+      if (index >= 0 && index < q.length) {
+        const target = q[index];
+        if (target) {
+          syncSwappedTrackIdRef.current = target.id;
+          startTrackImmediately(target);
+        }
+        setCurrentIndex(index);
+      }
+    },
+    [startTrackImmediately]
+  );
 
   const removeFromQueue = useCallback((index: number) => {
     setQueue((prevQ) => {
@@ -429,6 +590,7 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
     audioRef.current?.pause();
     revokeStaged();
     revokeActiveOwned();
+    setPlaybackError(null);
     setExpanded(false);
     setQueue([]);
     setCurrentIndex(-1);
@@ -444,22 +606,39 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
     setRepeat((r) => (r === 'off' ? 'all' : r === 'all' ? 'one' : 'off'));
   }, []);
 
-  // Native OS & Lock-Screen Controls (iOS Lock Screen, iPad Control Center, Linux MPRIS).
+  // Native OS & Lock-Screen Controls — strictly offline-safe artwork URLs for offline tracks.
   useEffect(() => {
     if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
     const ms = navigator.mediaSession;
     if (!currentTrack) {
-      ms.metadata = null;
-      ms.playbackState = 'none';
+      try {
+        ms.metadata = null;
+        ms.playbackState = 'none';
+      } catch {
+        // ignore
+      }
       return;
     }
     try {
-      const artSrc = currentTrack.artworkUrl
-        ? currentTrack.artworkUrl.startsWith('blob:') ||
+      let artSrc = '';
+      if (currentTrack.source === 'offline') {
+        if (
+          currentTrack.artworkUrl &&
+          (currentTrack.artworkUrl.startsWith('blob:') ||
+            currentTrack.artworkUrl.startsWith('data:'))
+        ) {
+          artSrc = currentTrack.artworkUrl;
+        } else {
+          // Precached local icon — zero network fetch
+          artSrc = '/icon-192.png';
+        }
+      } else if (currentTrack.artworkUrl) {
+        artSrc =
+          currentTrack.artworkUrl.startsWith('blob:') ||
           currentTrack.artworkUrl.startsWith('data:')
-          ? currentTrack.artworkUrl
-          : new URL(currentTrack.artworkUrl, window.location.origin).toString()
-        : '';
+            ? currentTrack.artworkUrl
+            : new URL(currentTrack.artworkUrl, window.location.origin).toString();
+      }
 
       ms.metadata = new MediaMetadata({
         title: currentTrack.title,
@@ -467,10 +646,10 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
         album: currentTrack.album || '',
         artwork: artSrc ? [{ src: artSrc, sizes: '512x512' }] : [],
       });
+      ms.playbackState = playing ? 'playing' : 'paused';
     } catch {
-      // ignore MediaMetadata constructor issues in older engines
+      // Never allow MediaSession failures to affect offline playback
     }
-    ms.playbackState = playing ? 'playing' : 'paused';
 
     const setHandler = (
       action: MediaSessionAction,
@@ -511,6 +690,8 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
       shuffle,
       repeat,
       expanded,
+      playbackError,
+      clearPlaybackError,
       setExpanded,
       toggleExpanded,
       playTracks,
@@ -538,6 +719,8 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
       shuffle,
       repeat,
       expanded,
+      playbackError,
+      clearPlaybackError,
       setExpanded,
       toggleExpanded,
       playTracks,
@@ -558,6 +741,14 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
 
   return (
     <AudioPlayerContext.Provider value={value}>
+      {/* DOM-attached playsInline audio element for reliable iOS Safari / standalone PWA playback */}
+      <audio
+        ref={audioRef}
+        data-testid="global-audio-element"
+        preload="metadata"
+        playsInline
+        className="hidden"
+      />
       {children}
     </AudioPlayerContext.Provider>
   );
