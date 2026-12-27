@@ -2987,7 +2987,7 @@ export function DetailView({
             style={{ backgroundColor: 'var(--backdrop)' }}
           />
           <div
-            className="tv-vibrancy-strong animate-tv-modal relative z-10 flex max-h-[82vh] w-full max-w-[520px] flex-col overflow-hidden rounded-[20px]"
+            className="tv-vibrancy-strong animate-tv-modal relative z-10 flex max-h-[82dvh] w-full max-w-[520px] flex-col overflow-hidden rounded-[20px]"
             style={{
               boxShadow:
                 'var(--shadow-modal), inset 0 0 0 1px var(--hairline-strong)',

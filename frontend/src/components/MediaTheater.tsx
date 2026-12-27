@@ -76,7 +76,7 @@ export function MediaTheater({
       data-testid={testId}
       data-source-type={sourceType}
     >
-      <div className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-[22px] border border-white/15 bg-neutral-950/95 text-white shadow-2xl backdrop-blur-xl">
+      <div className="flex max-h-[92dvh] w-full max-w-5xl flex-col overflow-hidden rounded-[22px] border border-white/15 bg-neutral-950/95 text-white shadow-2xl backdrop-blur-xl">
         {/* Frosted Top Bar */}
         <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3 sm:px-5 sm:py-3.5">
           <div className="min-w-0 flex-1">

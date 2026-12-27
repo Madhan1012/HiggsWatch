@@ -126,7 +126,11 @@ export function Sidebar({
     <div
       data-testid="sidebar-inner"
       className="tv-sidebar-vibrancy flex h-full w-full flex-col overflow-hidden select-none"
-      style={{ borderRight: '1px solid var(--hairline)' }}
+      style={{
+        borderRight: '1px solid var(--hairline)',
+        paddingTop: 'env(safe-area-inset-top, 0px)',
+        paddingBottom: 'env(safe-area-inset-bottom, 0px)',
+      }}
     >
       {/* Top Pinned h-14 Header Slot (Exact same Y in expanded & collapsed states) */}
       <div

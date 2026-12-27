@@ -229,7 +229,7 @@ export function SectionManagerModal({
 
       {/* 2-Column macOS Frosted Sheet (max-w-3xl) */}
       <div
-        className="tv-vibrancy-strong animate-tv-modal relative z-10 flex max-h-[86vh] w-full max-w-3xl flex-col overflow-hidden rounded-[20px]"
+        className="tv-vibrancy-strong animate-tv-modal relative z-10 flex max-h-[86dvh] w-full max-w-3xl flex-col overflow-hidden rounded-[20px]"
         style={{
           boxShadow:
             'var(--shadow-modal), inset 0 0 0 1px var(--hairline-strong)',

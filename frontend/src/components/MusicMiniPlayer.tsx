@@ -79,7 +79,7 @@ export function MusicMiniPlayer({ sidebarCollapsed = false }: MusicMiniPlayerPro
           data-testid="music-queue-drawer"
           role="dialog"
           aria-label="Up Next Queue"
-          className="fixed right-4 bottom-[86px] z-[45] flex max-h-[60vh] w-[min(92vw,380px)] flex-col overflow-hidden rounded-[20px] shadow-2xl backdrop-blur-xl"
+          className="fixed right-4 bottom-[86px] z-[45] flex max-h-[60dvh] w-[min(92vw,380px)] flex-col overflow-hidden rounded-[20px] shadow-2xl backdrop-blur-xl"
           style={{
             backgroundColor: 'var(--vibrancy-strong)',
             border: '1px solid var(--hairline-strong)',

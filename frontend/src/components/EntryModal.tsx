@@ -642,7 +642,7 @@ export function EntryModal({
       <form
         onSubmit={handleSubmit}
         noValidate
-        className="tv-vibrancy-strong animate-tv-modal relative z-10 flex max-h-[90vh] w-full max-w-[580px] flex-col overflow-hidden rounded-[20px]"
+        className="tv-vibrancy-strong animate-tv-modal relative z-10 flex max-h-[90dvh] w-full max-w-[580px] flex-col overflow-hidden rounded-[20px]"
         style={{
           boxShadow: 'var(--shadow-modal), inset 0 0 0 1px var(--hairline-strong)',
         }}

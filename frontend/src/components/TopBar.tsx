@@ -83,6 +83,7 @@ export function TopBar({
         borderBottom: isTransparentOverHero
           ? '1px solid transparent'
           : '1px solid var(--hairline)',
+        paddingTop: 'env(safe-area-inset-top, 0px)',
       }}
     >
       <div className="flex h-14 min-h-[56px] items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">

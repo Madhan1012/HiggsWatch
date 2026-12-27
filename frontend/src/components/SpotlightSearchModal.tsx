@@ -880,7 +880,7 @@ export function SpotlightSearchModal({
         <div
           ref={listRef}
           data-testid="spotlight-results"
-          className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2 sm:max-h-[55vh] sm:flex-none"
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2 sm:max-h-[55dvh] sm:flex-none"
           onTouchStart={() => inputRef.current?.blur()}
           onTouchMove={() => inputRef.current?.blur()}
         >

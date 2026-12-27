@@ -1456,7 +1456,7 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
   if (loading) {
     return (
       <div
-        className="flex h-screen w-screen flex-col items-center justify-center gap-3"
+        className="flex h-[100dvh] w-full flex-col items-center justify-center gap-3"
         style={{ backgroundColor: 'var(--bg, #000000)', color: 'var(--label, #F5F5F7)' }}
       >
         <div
@@ -1471,7 +1471,7 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
   return (
     <div
       data-testid="app-shell"
-      className="flex h-screen w-screen overflow-hidden"
+      className="flex h-[100dvh] w-full overflow-hidden"
       style={{ backgroundColor: 'var(--bg)', color: 'var(--label)' }}
     >
       {/* Left Fixed Collapsible Apple TV Sidebar (NEVER scrolls or gets cut off) */}
