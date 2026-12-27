@@ -764,7 +764,7 @@ export function CategoryView({
             <aside
               aria-label="Category filters"
               data-testid="category-filter-rail"
-              className="fixed inset-y-0 right-0 z-[70] flex w-[min(86vw,320px)] flex-col overflow-hidden border-l border-[var(--hairline-strong)] shadow-[var(--shadow-modal)] lg:static lg:z-auto lg:block lg:h-auto lg:w-[230px] lg:shrink-0 lg:overflow-visible lg:border-l-0 lg:shadow-none"
+              className="animate-tv-slide-right fixed inset-y-0 right-0 z-[70] flex w-[min(86vw,320px)] flex-col overflow-hidden border-l border-[var(--hairline-strong)] shadow-[var(--shadow-modal)] lg:static lg:z-auto lg:block lg:h-auto lg:w-[230px] lg:shrink-0 lg:overflow-visible lg:border-l-0 lg:shadow-none"
             >
               {/* Mobile Drawer Header */}
               <div

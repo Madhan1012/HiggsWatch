@@ -76,13 +76,13 @@ export function HomeCustomizeDrawer({
         type="button"
         aria-label="Close Customize drawer"
         onClick={onClose}
-        className="fixed inset-0 backdrop-blur-[10px]"
+        className="animate-tv-fade fixed inset-0 backdrop-blur-[10px]"
         style={{ backgroundColor: 'var(--backdrop)' }}
       />
 
       {/* Frosted Glass Drawer */}
       <div
-        className="tv-vibrancy-strong animate-tv-modal relative z-10 flex h-full w-full max-w-[420px] flex-col overflow-hidden"
+        className="tv-vibrancy-strong animate-tv-slide-right relative z-10 flex h-full w-full max-w-[420px] flex-col overflow-hidden"
         style={{
           borderLeft: '1px solid var(--hairline-strong)',
           boxShadow: 'var(--shadow-modal)',

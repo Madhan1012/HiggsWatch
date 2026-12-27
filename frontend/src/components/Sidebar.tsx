@@ -370,10 +370,10 @@ export function Sidebar({
             type="button"
             aria-label="Close menu backdrop"
             onClick={onCloseMobile}
-            className="fixed inset-0 backdrop-blur-[6px]"
+            className="animate-tv-fade fixed inset-0 backdrop-blur-[6px]"
             style={{ backgroundColor: 'var(--backdrop)' }}
           />
-          <div className="relative z-10 h-full w-[252px] max-w-[82vw]">
+          <div className="animate-tv-slide-left relative z-10 h-full w-[252px] max-w-[82vw]">
             {renderContent(false)}
           </div>
         </div>
