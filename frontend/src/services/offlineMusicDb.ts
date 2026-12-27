@@ -265,6 +265,49 @@ export async function putOfflineImportData(
   db.close();
 }
 
+/**
+ * Durably commits a single extracted MP3 track and appends its ID to the target
+ * playlist's `trackIds` (preserving any existing custom drag-and-drop order).
+ * Used by the streaming File.slice() importer so every track is saved immediately.
+ */
+export async function appendOfflineTrackToPlaylist(
+  playlistMeta: { id: string; name: string; order: number },
+  track: OfflineTrackRecord
+): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction([STORE_PLAYLISTS, STORE_TRACKS], 'readwrite');
+  const plStore = tx.objectStore(STORE_PLAYLISTS);
+  const trStore = tx.objectStore(STORE_TRACKS);
+
+  trStore.put(track);
+  const req = plStore.get(playlistMeta.id);
+  req.onsuccess = () => {
+    const existing = req.result as OfflinePlaylistRecord | undefined;
+    const now = new Date().toISOString();
+    if (existing) {
+      const nextTrackIds = existing.trackIds.includes(track.id)
+        ? existing.trackIds
+        : [...existing.trackIds, track.id];
+      plStore.put({
+        ...existing,
+        trackIds: nextTrackIds,
+        updatedAt: now,
+      });
+    } else {
+      plStore.put({
+        id: playlistMeta.id,
+        name: playlistMeta.name,
+        order: playlistMeta.order,
+        trackIds: [track.id],
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+  };
+  await txDone(tx);
+  db.close();
+}
+
 export async function reorderOfflinePlaylistTracks(
   playlistId: string,
   orderedTrackIds: string[]

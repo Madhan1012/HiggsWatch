@@ -125,6 +125,7 @@ export function MusicView({
   const [offlineTracks, setOfflineTracks] = useState<MusicTrack[]>([]);
   const [importProgress, setImportProgress] = useState<ZipImportProgress | null>(null);
   const [importToast, setImportToast] = useState<string | null>(null);
+  const [importError, setImportError] = useState<string | null>(null);
   const zipInputRef = useRef<HTMLInputElement | null>(null);
 
   // Track cover Blob Object URLs created by this view so we can revoke cleanly
@@ -280,12 +281,17 @@ export function MusicView({
     if (!file) return;
 
     setImportToast(null);
-    setImportProgress({ phase: 'reading', done: 0, total: 1, detail: 'Reading Music.zip…' });
+    setImportError(null);
+    setImportProgress({ phase: 'reading', done: 0, total: 1, detail: 'Reading ZIP directory…' });
     try {
       const res = await importMusicZipFile(file, (p) => setImportProgress(p));
       await hydrateOfflineLibrary();
 
-      if (res.importedCount === 0) {
+      if (res.warning) {
+        setImportError(res.warning);
+      }
+
+      if (res.importedCount === 0 && !res.warning) {
         if (res.skippedDuplicates > 0) {
           setImportToast(
             `All ${res.skippedDuplicates} MP3s already in your library (custom order preserved).`
@@ -297,7 +303,7 @@ export function MusicView({
               : 'No .mp3 files found inside ZIP.'
           );
         }
-      } else {
+      } else if (res.importedCount > 0) {
         const parts = [
           `Imported ${res.importedCount} MP3${res.importedCount === 1 ? '' : 's'} across ${res.playlistsTouched} playlist${res.playlistsTouched === 1 ? '' : 's'}`,
         ];
@@ -315,7 +321,7 @@ export function MusicView({
         setCollectionTracks(recs.map((r, i) => mapOfflineRecordToTrack(r, i + 1)));
       }
     } catch (err) {
-      setImportToast(
+      setImportError(
         err instanceof Error ? err.message : 'Unable to import Music.zip'
       );
     } finally {
@@ -871,12 +877,29 @@ export function MusicView({
                 </span>
               )}
             </div>
-            <p className="mt-0.5 text-[12.5px]" style={{ color: 'var(--label-2)' }}>
+            <p
+              data-testid={importProgress ? 'offline-import-progress' : undefined}
+              className="mt-0.5 truncate text-[12.5px]"
+              style={{ color: 'var(--label-2)' }}
+            >
               {importProgress
                 ? importProgress.detail ||
-                  `Processing ${importProgress.done}/${importProgress.total}…`
+                  `Importing ${importProgress.done} / ${importProgress.total}…`
                 : 'In iPhone Files, long-press your Music folder → tap Compress → select Music.zip here.'}
             </p>
+            {importProgress && importProgress.total > 0 && (
+              <div className="mt-2 h-1.5 w-full max-w-md overflow-hidden rounded-full bg-white/15">
+                <div
+                  className="h-full rounded-full bg-white/85 transition-[width] duration-150"
+                  style={{
+                    width: `${Math.min(
+                      100,
+                      Math.round((importProgress.done / importProgress.total) * 100)
+                    )}%`,
+                  }}
+                />
+              </div>
+            )}
             {importToast && (
               <p
                 data-testid="offline-import-toast"
@@ -885,6 +908,20 @@ export function MusicView({
               >
                 {importToast}
               </p>
+            )}
+            {importError && (
+              <div
+                data-testid="offline-import-error"
+                role="alert"
+                className="mt-2 rounded-[12px] px-3 py-2 text-[12.5px] font-medium"
+                style={{
+                  backgroundColor: 'var(--surface-2)',
+                  color: 'var(--label)',
+                  boxShadow: 'inset 0 0 0 1px var(--hairline-strong)',
+                }}
+              >
+                {importError}
+              </div>
             )}
           </div>
         </div>

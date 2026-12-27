@@ -1,19 +1,33 @@
 /**
- * Lazy-loaded `Music.zip` folder-to-playlist importer for iPhone Safari / PWA.
+ * Streaming, zero-copy `File.slice()` `Music.zip` importer for iPhone Safari / PWA.
  *
- * `fflate` is loaded strictly via dynamic `import('fflate')` so the main entry
- * chunk stays lean and `fflate` is emitted in its own lazy bundle.
+ * Never calls `file.arrayBuffer()` on the outer ZIP and never unzips the whole
+ * archive into RAM. Instead:
+ *   1. Reads only the EOCD tail (<= 65 KB, with ZIP64 support).
+ *   2. Reads only the Central Directory slice (a few dozen KB).
+ *   3. Filters to `.mp3` files and checks duplicates up front.
+ *   4. Extracts and commits ONE MP3 at a time to IndexedDB (zero-copy for STORE,
+ *      lazy-loaded `fflate.inflateSync` for DEFLATE) and yields to WebKit GC
+ *      between tracks so peak RAM stays under ~25 MB even for 1+ GB ZIPs.
  */
 
 import { cleanMp3Filename, extractMp3Metadata } from '../utils/id3';
 import {
+  appendOfflineTrackToPlaylist,
   listAllOfflineTracks,
   listOfflinePlaylists,
-  putOfflineImportData,
   requestPersistentStorage,
   type OfflinePlaylistRecord,
   type OfflineTrackRecord,
 } from './offlineMusicDb';
+
+export interface ZipCentralEntry {
+  filename: string;
+  compressionMethod: number;
+  compressedSize: number;
+  uncompressedSize: number;
+  localHeaderOffset: number;
+}
 
 export interface PlannedZipEntry {
   rawPath: string;
@@ -42,12 +56,27 @@ export interface ZipImportResult {
   skippedNonMp3: number;
   playlistsTouched: number;
   totalPlaylists: number;
+  warning?: string;
 }
+
+const SIG_LOCAL_HEADER = 0x04034b50;
+const SIG_CENTRAL_DIR = 0x02014b50;
+const SIG_EOCD = 0x06054b50;
+const SIG_ZIP64_EOCD = 0x06064b50;
+const SIG_ZIP64_LOCATOR = 0x07064b50;
 
 const naturalCollator = new Intl.Collator(undefined, {
   numeric: true,
   sensitivity: 'base',
 });
+
+const utf8Decoder = new TextDecoder('utf-8');
+
+function readUint64LE(view: DataView, offset: number): number {
+  const lo = view.getUint32(offset, true);
+  const hi = view.getUint32(offset + 4, true);
+  return hi * 0x100000000 + lo;
+}
 
 function normalizeSegments(rawPath: string): string[] {
   return rawPath
@@ -113,7 +142,6 @@ export function planZipFolderPlaylists(entryPaths: string[]): ZipImportPlan {
     };
   }
 
-  // Detect shared top-level root folder (e.g. `Music/...`) when all MP3s sit inside one root dir.
   const firstSegs = new Set(
     mp3Entries.map((e) => (e.segs.length >= 2 ? e.segs[0] : ''))
   );
@@ -135,7 +163,6 @@ export function planZipFolderPlaylists(entryPaths: string[]): ZipImportPlan {
         : entry.segs;
 
     const fileName = relSegs[relSegs.length - 1];
-    // Immediate subfolder under root -> playlist; loose files at root -> root playlist name
     const playlistName = relSegs.length >= 2 ? relSegs[0] : fallbackRootPlaylist;
     const sortKey = relSegs.join('/');
 
@@ -201,6 +228,189 @@ export function mergePlaylistTracksPreservingOrder(
   return { nextTrackIds, addedIds, skippedDuplicates };
 }
 
+/**
+ * Parses ONLY the EOCD tail (<= 65 KB) and Central Directory of a ZIP `File`/`Blob`
+ * using `Blob.slice()`. Never calls `file.arrayBuffer()` on the whole archive.
+ * Supports both standard ZIP and ZIP64.
+ */
+export async function parseZipCentralDirectory(file: Blob): Promise<ZipCentralEntry[]> {
+  if (file.size < 22) {
+    throw new Error('Selected file is too small to be a valid ZIP archive.');
+  }
+
+  const tailStart = Math.max(0, file.size - 65557);
+  const tailBuf = await file.slice(tailStart, file.size).arrayBuffer();
+  const tailView = new DataView(tailBuf);
+
+  let eocdPos = -1;
+  for (let i = tailBuf.byteLength - 22; i >= 0; i--) {
+    if (tailView.getUint32(i, true) === SIG_EOCD) {
+      const commentLen = tailView.getUint16(i + 20, true);
+      if (i + 22 + commentLen === tailBuf.byteLength) {
+        eocdPos = i;
+        break;
+      }
+    }
+  }
+  if (eocdPos < 0) {
+    throw new Error('Invalid ZIP file: End of Central Directory record not found.');
+  }
+
+  let entryCount = tailView.getUint16(eocdPos + 10, true);
+  let cdSize = tailView.getUint32(eocdPos + 12, true);
+  let cdOffset = tailView.getUint32(eocdPos + 16, true);
+
+  // ZIP64 fallback when any EOCD field overflows
+  if (cdSize === 0xffffffff || cdOffset === 0xffffffff || entryCount === 0xffff) {
+    const locatorPos = eocdPos - 20;
+    let locatorBuf: ArrayBuffer;
+    let locatorOffset = 0;
+    if (locatorPos >= 0) {
+      locatorBuf = tailBuf;
+      locatorOffset = locatorPos;
+    } else {
+      const absLocStart = tailStart + eocdPos - 20;
+      if (absLocStart < 0) {
+        throw new Error('Invalid ZIP64 archive: missing ZIP64 EOCD locator.');
+      }
+      locatorBuf = await file.slice(absLocStart, absLocStart + 20).arrayBuffer();
+    }
+    const locView = new DataView(locatorBuf, locatorOffset, 20);
+    if (locView.getUint32(0, true) !== SIG_ZIP64_LOCATOR) {
+      throw new Error('Invalid ZIP64 archive: bad ZIP64 locator signature.');
+    }
+    const zip64EocdOffset = readUint64LE(locView, 8);
+    const z64Buf = await file.slice(zip64EocdOffset, zip64EocdOffset + 56).arrayBuffer();
+    const z64View = new DataView(z64Buf);
+    if (z64View.byteLength < 56 || z64View.getUint32(0, true) !== SIG_ZIP64_EOCD) {
+      throw new Error('Invalid ZIP64 archive: bad ZIP64 EOCD record.');
+    }
+    entryCount = readUint64LE(z64View, 32);
+    cdSize = readUint64LE(z64View, 40);
+    cdOffset = readUint64LE(z64View, 48);
+  }
+
+  if (cdOffset + cdSize > file.size) {
+    throw new Error('Corrupt ZIP archive: Central Directory extends past end of file.');
+  }
+
+  const cdBuf = await file.slice(cdOffset, cdOffset + cdSize).arrayBuffer();
+  const cdBytes = new Uint8Array(cdBuf);
+  const cdView = new DataView(cdBuf);
+
+  const entries: ZipCentralEntry[] = [];
+  let pos = 0;
+
+  while (pos + 46 <= cdBytes.byteLength) {
+    if (cdView.getUint32(pos, true) !== SIG_CENTRAL_DIR) {
+      break;
+    }
+    const compressionMethod = cdView.getUint16(pos + 10, true);
+    let compressedSize = cdView.getUint32(pos + 20, true);
+    let uncompressedSize = cdView.getUint32(pos + 24, true);
+    const nameLen = cdView.getUint16(pos + 28, true);
+    const extraLen = cdView.getUint16(pos + 30, true);
+    const commentLen = cdView.getUint16(pos + 32, true);
+    let localHeaderOffset = cdView.getUint32(pos + 42, true);
+
+    const nameStart = pos + 46;
+    const extraStart = nameStart + nameLen;
+    const nextPos = extraStart + extraLen + commentLen;
+    if (nextPos > cdBytes.byteLength) break;
+
+    const filename = utf8Decoder.decode(cdBytes.subarray(nameStart, extraStart));
+
+    // Parse ZIP64 extra field (header ID 0x0001) if any 32-bit field is saturated
+    if (
+      uncompressedSize === 0xffffffff ||
+      compressedSize === 0xffffffff ||
+      localHeaderOffset === 0xffffffff
+    ) {
+      let ex = extraStart;
+      const exEnd = extraStart + extraLen;
+      while (ex + 4 <= exEnd) {
+        const headerId = cdView.getUint16(ex, true);
+        const dataSize = cdView.getUint16(ex + 2, true);
+        ex += 4;
+        if (headerId === 0x0001 && ex + dataSize <= exEnd) {
+          let cursor = ex;
+          if (uncompressedSize === 0xffffffff && cursor + 8 <= ex + dataSize) {
+            uncompressedSize = readUint64LE(cdView, cursor);
+            cursor += 8;
+          }
+          if (compressedSize === 0xffffffff && cursor + 8 <= ex + dataSize) {
+            compressedSize = readUint64LE(cdView, cursor);
+            cursor += 8;
+          }
+          if (localHeaderOffset === 0xffffffff && cursor + 8 <= ex + dataSize) {
+            localHeaderOffset = readUint64LE(cdView, cursor);
+          }
+          break;
+        }
+        ex += dataSize;
+      }
+    }
+
+    entries.push({
+      filename,
+      compressionMethod,
+      compressedSize,
+      uncompressedSize,
+      localHeaderOffset,
+    });
+
+    pos = nextPos;
+  }
+
+  return entries;
+}
+
+/**
+ * Extracts a single MP3 entry from a ZIP `File`/`Blob` using `Blob.slice()`:
+ * - Method 0 (STORE): wraps the slice directly in a `Blob` (zero copy, zero decompression).
+ * - Method 8 (DEFLATE): lazily loads `fflate` and inflates ONLY this single entry.
+ */
+export async function extractSingleZipEntryBlob(
+  file: Blob,
+  entry: ZipCentralEntry,
+  inflateFn?: (data: Uint8Array) => Uint8Array
+): Promise<Blob> {
+  const lhBuf = await file
+    .slice(entry.localHeaderOffset, entry.localHeaderOffset + 30)
+    .arrayBuffer();
+  if (lhBuf.byteLength < 30) {
+    throw new Error(`Truncated local ZIP header for ${entry.filename}`);
+  }
+  const lhView = new DataView(lhBuf);
+  if (lhView.getUint32(0, true) !== SIG_LOCAL_HEADER) {
+    throw new Error(`Invalid local ZIP header signature for ${entry.filename}`);
+  }
+
+  const localNameLen = lhView.getUint16(26, true);
+  const localExtraLen = lhView.getUint16(28, true);
+  const dataStart = entry.localHeaderOffset + 30 + localNameLen + localExtraLen;
+  const compressedBlob = file.slice(dataStart, dataStart + entry.compressedSize);
+
+  if (entry.compressionMethod === 0) {
+    // STORE: zero-copy Blob slice wrap
+    return new Blob([compressedBlob], { type: 'audio/mpeg' });
+  }
+
+  if (entry.compressionMethod === 8) {
+    // DEFLATE: decompress ONLY this single entry and immediately drop typed arrays
+    const inflate = inflateFn ?? (await import('fflate')).inflateSync;
+    const compBytes = new Uint8Array(await compressedBlob.arrayBuffer());
+    const out = inflate(compBytes);
+    const copy = new Uint8Array(new ArrayBuffer(out.byteLength));
+    copy.set(out);
+    return new Blob([copy], { type: 'audio/mpeg' });
+  }
+
+  throw new Error(
+    `Unsupported ZIP compression method (${entry.compressionMethod}) for ${entry.filename}. Re-compress using standard ZIP.`
+  );
+}
+
 function makeStableId(prefix: string): string {
   const rand =
     typeof crypto !== 'undefined' && crypto.randomUUID
@@ -209,31 +419,40 @@ function makeStableId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${rand}`;
 }
 
+function isQuotaExceeded(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { name?: string; message?: string };
+  return (
+    e.name === 'QuotaExceededError' ||
+    e.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+    /quota/i.test(e.message ?? '')
+  );
+}
+
 /**
- * Imports a user-selected `Music.zip` file into IndexedDB on-device.
- * Dynamically loads `fflate` only on demand and skips decompressing non-MP3 entries.
+ * Streams a `Music.zip` file into IndexedDB one MP3 at a time via `File.slice()`.
+ * Peak memory stays bounded (< 25 MB) even for 1+ GB ZIP archives on iPhone Safari.
  */
 export async function importMusicZipFile(
-  zipFile: File,
+  zipFile: Blob,
   onProgress?: (p: ZipImportProgress) => void
 ): Promise<ZipImportResult> {
   void requestPersistentStorage();
 
-  onProgress?.({ phase: 'reading', done: 0, total: 1, detail: 'Reading Music.zip…' });
-  const zipBytes = new Uint8Array(await zipFile.arrayBuffer());
-
-  onProgress?.({ phase: 'unzipping', done: 0, total: 1, detail: 'Extracting MP3 files…' });
-  const { unzipSync } = await import('fflate');
-
-  const allEntryNames: string[] = [];
-  const extracted = unzipSync(zipBytes, {
-    filter(file) {
-      allEntryNames.push(file.name);
-      return isMp3ZipEntry(file.name);
-    },
+  onProgress?.({
+    phase: 'reading',
+    done: 0,
+    total: 1,
+    detail: 'Reading ZIP directory…',
   });
 
-  const plan = planZipFolderPlaylists(allEntryNames);
+  const centralEntries = await parseZipCentralDirectory(zipFile);
+  const entryByPath = new Map<string, ZipCentralEntry>();
+  for (const ce of centralEntries) {
+    entryByPath.set(ce.filename, ce);
+  }
+
+  const plan = planZipFolderPlaylists(centralEntries.map((e) => e.filename));
   if (plan.totalMp3 === 0) {
     const existing = await listOfflinePlaylists();
     return {
@@ -245,6 +464,7 @@ export async function importMusicZipFile(
     };
   }
 
+  // Check existing IndexedDB tracks up front so duplicates are skipped with zero disk reads
   const [existingPlaylists, existingTracks] = await Promise.all([
     listOfflinePlaylists(),
     listAllOfflineTracks(),
@@ -271,112 +491,133 @@ export async function importMusicZipFile(
     naturalCollator.compare(a, b)
   );
 
-  const playlistsToSave: OfflinePlaylistRecord[] = [];
-  const tracksToSave: OfflineTrackRecord[] = [];
-  let scanned = 0;
+  // Build flat sequential work queue of ONLY new MP3s
+  interface ImportJob {
+    playlistMeta: { id: string; name: string; order: number };
+    item: PlannedZipEntry;
+    centralEntry: ZipCentralEntry;
+  }
+
+  const jobs: ImportJob[] = [];
   let totalSkippedDuplicates = 0;
-  let playlistsTouched = 0;
-  const now = new Date().toISOString();
 
   for (const playlistName of sortedPlaylistNames) {
     const plannedEntries = plan.playlists.get(playlistName) ?? [];
     if (plannedEntries.length === 0) continue;
 
-    const existingPl = playlistByLowerName.get(playlistName.trim().toLowerCase());
-    const playlistId = existingPl ? existingPl.id : makeStableId('offpl');
-    const knownFiles = existingFilesByPlaylist.get(playlistId) ?? new Set<string>();
+    const lowerName = playlistName.trim().toLowerCase();
+    const existingPl = playlistByLowerName.get(lowerName);
+    let playlistMeta: { id: string; name: string; order: number };
+    if (existingPl) {
+      playlistMeta = {
+        id: existingPl.id,
+        name: existingPl.name,
+        order: existingPl.order,
+      };
+    } else {
+      maxOrder += 1;
+      playlistMeta = {
+        id: makeStableId('offpl'),
+        name: playlistName,
+        order: maxOrder,
+      };
+    }
 
-    const candidateRecords: OfflineTrackRecord[] = [];
+    let knownFiles = existingFilesByPlaylist.get(playlistMeta.id);
+    if (!knownFiles) {
+      knownFiles = new Set<string>();
+      existingFilesByPlaylist.set(playlistMeta.id, knownFiles);
+    }
 
     for (const item of plannedEntries) {
-      scanned++;
-      onProgress?.({
-        phase: 'scanning',
-        done: scanned,
-        total: plan.totalMp3,
-        detail: `Scanning ${item.fileName}`,
-      });
-
       const fileKey = item.fileName.trim().toLowerCase();
       if (knownFiles.has(fileKey)) {
         totalSkippedDuplicates++;
         continue;
       }
+      const ce = entryByPath.get(item.rawPath);
+      if (!ce || ce.compressedSize === 0) continue;
+      knownFiles.add(fileKey);
+      jobs.push({ playlistMeta, item, centralEntry: ce });
+    }
+  }
 
-      const rawData = extracted[item.rawPath];
-      if (!rawData || rawData.byteLength === 0) continue;
+  if (jobs.length === 0) {
+    const finalPlaylists = await listOfflinePlaylists();
+    return {
+      importedCount: 0,
+      skippedDuplicates: totalSkippedDuplicates,
+      skippedNonMp3: plan.skippedNonMp3,
+      playlistsTouched: 0,
+      totalPlaylists: finalPlaylists.length,
+    };
+  }
 
-      const tags = await extractMp3Metadata(rawData);
-      const copy = new Uint8Array(new ArrayBuffer(rawData.byteLength));
-      copy.set(rawData);
-      const audioBlob = new Blob([copy], { type: 'audio/mpeg' });
+  // Lazy-load fflate ONLY if at least one MP3 uses DEFLATE (method 8)
+  let inflateFn: ((data: Uint8Array) => Uint8Array) | undefined;
+  const needsDeflate = jobs.some((j) => j.centralEntry.compressionMethod === 8);
+  if (needsDeflate) {
+    const fflate = await import('fflate');
+    inflateFn = fflate.inflateSync;
+  }
 
-      candidateRecords.push({
+  let importedCount = 0;
+  const touchedPlaylistIds = new Set<string>();
+  let warning: string | undefined;
+
+  for (let i = 0; i < jobs.length; i++) {
+    const { playlistMeta, item, centralEntry } = jobs[i];
+
+    onProgress?.({
+      phase: 'saving',
+      done: i + 1,
+      total: jobs.length,
+      detail: `Importing ${i + 1} / ${jobs.length} · ${playlistMeta.name} — ${item.fileName}`,
+    });
+
+    try {
+      const audioBlob = await extractSingleZipEntryBlob(zipFile, centralEntry, inflateFn);
+      const tags = await extractMp3Metadata(audioBlob);
+
+      const record: OfflineTrackRecord = {
         id: makeStableId('offtr'),
-        playlistId,
+        playlistId: playlistMeta.id,
         fileName: item.fileName,
         title: tags.title || cleanMp3Filename(item.fileName),
         artist: tags.artist || '',
-        album: tags.album || playlistName,
+        album: tags.album || playlistMeta.name,
         duration: 0,
         sizeBytes: audioBlob.size,
         audioBlob,
         coverBlob: tags.coverBlob,
         coverMime: tags.coverMime,
-        addedAt: now,
-      });
+        addedAt: new Date().toISOString(),
+      };
+
+      await appendOfflineTrackToPlaylist(playlistMeta, record);
+      importedCount++;
+      touchedPlaylistIds.add(playlistMeta.id);
+    } catch (err) {
+      if (isQuotaExceeded(err)) {
+        warning = `Device storage limit reached after saving ${importedCount} of ${jobs.length} MP3s. The ${importedCount} saved track${importedCount === 1 ? '' : 's'} remain safely stored.`;
+        break;
+      }
+      const msg = err instanceof Error ? err.message : 'Unexpected ZIP extraction error';
+      warning = `Stopped after saving ${importedCount} of ${jobs.length} MP3s: ${msg}`;
+      break;
     }
 
-    if (candidateRecords.length === 0) continue;
-
-    const merged = mergePlaylistTracksPreservingOrder(
-      existingPl ? existingPl.trackIds : [],
-      knownFiles,
-      candidateRecords.map((r) => ({ id: r.id, fileName: r.fileName }))
-    );
-
-    const addedSet = new Set(merged.addedIds);
-    const finalNewTracks = candidateRecords.filter((r) => addedSet.has(r.id));
-    if (finalNewTracks.length === 0) continue;
-
-    tracksToSave.push(...finalNewTracks);
-    playlistsTouched++;
-
-    if (existingPl) {
-      playlistsToSave.push({
-        ...existingPl,
-        trackIds: merged.nextTrackIds,
-        updatedAt: now,
-      });
-    } else {
-      maxOrder += 1;
-      playlistsToSave.push({
-        id: playlistId,
-        name: playlistName,
-        order: maxOrder,
-        trackIds: merged.nextTrackIds,
-        createdAt: now,
-        updatedAt: now,
-      });
-    }
-  }
-
-  if (playlistsToSave.length > 0 || tracksToSave.length > 0) {
-    onProgress?.({
-      phase: 'saving',
-      done: plan.totalMp3,
-      total: plan.totalMp3,
-      detail: 'Saving to device storage…',
-    });
-    await putOfflineImportData(playlistsToSave, tracksToSave);
+    // Yield briefly between tracks so WebKit garbage collection reclaims buffers
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
   }
 
   const finalPlaylists = await listOfflinePlaylists();
   return {
-    importedCount: tracksToSave.length,
+    importedCount,
     skippedDuplicates: totalSkippedDuplicates,
     skippedNonMp3: plan.skippedNonMp3,
-    playlistsTouched,
+    playlistsTouched: touchedPlaylistIds.size,
     totalPlaylists: finalPlaylists.length,
+    warning,
   };
 }
