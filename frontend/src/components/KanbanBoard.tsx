@@ -16,6 +16,9 @@ interface KanbanBoardProps {
   sections: CategorySection[];
   entries: MediaEntry[];
   sortMode: SortMode;
+  renderToolbar?: boolean;
+  missingCoverOnly?: boolean;
+  onToggleMissingCover?: () => void;
   onChangeSort: (mode: SortMode) => void;
   onOpenEntry: (entryId: string) => void;
   onMoveEntryToSection: (entryId: string, targetSectionId: string) => void;
@@ -39,12 +42,20 @@ export function KanbanBoard({
   sections,
   entries,
   sortMode,
+  renderToolbar = true,
+  missingCoverOnly: controlledMissingCoverOnly,
+  onToggleMissingCover,
   onChangeSort,
   onOpenEntry,
   onMoveEntryToSection,
   onReorderColumn,
 }: KanbanBoardProps) {
-  const [missingCoverOnly, setMissingCoverOnly] = useState(false);
+  const [internalMissingCoverOnly, setInternalMissingCoverOnly] = useState(false);
+  const missingCoverOnly = controlledMissingCoverOnly ?? internalMissingCoverOnly;
+  const toggleMissingCover = () => {
+    if (onToggleMissingCover) onToggleMissingCover();
+    else setInternalMissingCoverOnly((v) => !v);
+  };
   const [draggingEntryId, setDraggingEntryId] = useState<string | null>(null);
   const [draggingFromSectionId, setDraggingFromSectionId] = useState<string | null>(null);
   const [dragOverSectionId, setDragOverSectionId] = useState<string | null>(null);
@@ -189,13 +200,14 @@ export function KanbanBoard({
 
   return (
     <div data-testid={`kanban-board-${category}`} className="flex flex-col gap-3">
-      {/* Compact Monochrome Kanban Toolbar */}
+      {/* Compact Monochrome Kanban Toolbar (optional when hoisted into CategoryView toolbar) */}
+      {renderToolbar && (
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <button
           type="button"
           data-testid="kanban-missing-cover-toggle"
           aria-pressed={missingCoverOnly}
-          onClick={() => setMissingCoverOnly((v) => !v)}
+          onClick={toggleMissingCover}
           className="inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[12px] font-semibold transition-all cursor-pointer whitespace-nowrap"
           style={{
             backgroundColor: missingCoverOnly
@@ -236,6 +248,7 @@ export function KanbanBoard({
           />
         </div>
       </div>
+      )}
 
       {/* Phone (<768px) Compact Sticky Section Jumper Bar */}
       <div
@@ -265,7 +278,15 @@ export function KanbanBoard({
       </div>
 
       {/* Horizontal-scroll Columns (Desktop: 280px/296px; Phone: 86vw snap-center) */}
-      <div className="flex snap-x snap-mandatory gap-3.5 overflow-x-auto pb-4 md:snap-none">
+      <div
+        className="tv-main-scroll flex snap-x snap-mandatory gap-3.5 overflow-x-auto pb-4 md:snap-none"
+        style={{
+          WebkitMaskImage:
+            'linear-gradient(to right, #000 calc(100% - 36px), transparent)',
+          maskImage:
+            'linear-gradient(to right, #000 calc(100% - 36px), transparent)',
+        }}
+      >
         {sections.map((section) => {
           const cards = grouped.get(section.id) ?? [];
           const isOver = dragOverSectionId === section.id;
@@ -330,7 +351,7 @@ export function KanbanBoard({
               </div>
 
               {/* Independent Vertically Scrollable Cards List */}
-              <div className="flex flex-1 flex-col gap-2 overflow-y-auto p-2.5">
+              <div className="tv-main-scroll flex flex-1 flex-col gap-2 overflow-y-auto p-2.5">
                 {cards.length === 0 ? (
                   <p
                     className="px-2 py-8 text-center text-[12px]"

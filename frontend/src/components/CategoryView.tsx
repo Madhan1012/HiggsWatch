@@ -3,6 +3,7 @@ import {
   ChevronDown,
   Columns3,
   GripVertical,
+  ImageOff,
   LayoutGrid,
   RotateCcw,
   X,
@@ -121,6 +122,7 @@ export function CategoryView({
   const [selectedSubcategory, setSelectedSubcategory] = useState<string>('all');
   const [selectedLabels, setSelectedLabels] = useState<string[]>([]);
   const [selectedRating, setSelectedRating] = useState<RatingTier | 'all'>('all');
+  const [kanbanMissingCoverOnly, setKanbanMissingCoverOnly] = useState(false);
   const [internalViewMode, setInternalViewMode] = useState<ViewMode>(() =>
     readStoredViewMode(category)
   );
@@ -169,6 +171,7 @@ export function CategoryView({
     setSelectedSubcategory('all');
     setSelectedLabels([]);
     setSelectedRating('all');
+    setKanbanMissingCoverOnly(false);
     if (!controlledViewMode) {
       setInternalViewMode(readStoredViewMode(category));
     }
@@ -262,6 +265,11 @@ export function CategoryView({
     selectedLabels,
     sortMode,
   ]);
+
+  const kanbanMissingCoverCount = useMemo(
+    () => filteredEntries.filter((e) => !e.coverUrl || !e.coverUrl.trim()).length,
+    [filteredEntries]
+  );
 
   const sectionCountMap = useMemo(() => {
     const map = new Map<string, number>();
@@ -589,6 +597,33 @@ export function CategoryView({
                 </div>
               )}
 
+              {viewMode === 'kanban' && (
+                <button
+                  type="button"
+                  data-testid="kanban-missing-cover-toggle"
+                  aria-pressed={kanbanMissingCoverOnly}
+                  onClick={() => setKanbanMissingCoverOnly((v) => !v)}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[12px] font-semibold transition-all cursor-pointer whitespace-nowrap"
+                  style={{
+                    backgroundColor: kanbanMissingCoverOnly
+                      ? 'var(--cta-primary-bg)'
+                      : 'var(--surface-2)',
+                    color: kanbanMissingCoverOnly
+                      ? 'var(--cta-primary-fg)'
+                      : 'var(--label-2)',
+                    boxShadow: kanbanMissingCoverOnly
+                      ? 'none'
+                      : 'inset 0 0 0 1px var(--hairline)',
+                  }}
+                >
+                  <ImageOff className="h-3.5 w-3.5" />
+                  <span>Missing cover</span>
+                  <span className="tabular-nums opacity-75">
+                    {kanbanMissingCoverCount}
+                  </span>
+                </button>
+              )}
+
               {/* Active secondary filter chips inline when applied */}
               {selectedSubcategory !== 'all' && (
                 <button
@@ -626,6 +661,32 @@ export function CategoryView({
             </div>
 
             <div className="flex items-center gap-2">
+              {viewMode === 'kanban' && (
+                <div className="flex items-center gap-2">
+                  <label
+                    htmlFor="kanban-sort-select"
+                    className="text-[12px] font-medium"
+                    style={{ color: 'var(--label-2)' }}
+                  >
+                    Sort
+                  </label>
+                  <MonochromeSelect
+                    id="kanban-sort-select"
+                    testId="kanban-sort-select"
+                    value={sortMode}
+                    align="right"
+                    buttonClassName="flex h-8 items-center justify-between gap-2 rounded-full pl-3 pr-7 text-[12px] font-semibold cursor-pointer whitespace-nowrap"
+                    options={[
+                      { value: 'manual', label: 'Manual Order' },
+                      { value: 'updated_desc', label: 'Recently Updated' },
+                      { value: 'title_asc', label: 'Title' },
+                      { value: 'rating_desc', label: 'Rating' },
+                    ]}
+                    onChange={(val) => setSortMode(val as SortMode)}
+                  />
+                </div>
+              )}
+
               {viewMode === 'list' && (quickSlot === 'all' || quickSlot === 'custom') ? (
                 <button
                   type="button"
@@ -708,6 +769,9 @@ export function CategoryView({
               sections={sections}
               entries={filteredEntries}
               sortMode={sortMode}
+              renderToolbar={false}
+              missingCoverOnly={kanbanMissingCoverOnly}
+              onToggleMissingCover={() => setKanbanMissingCoverOnly((v) => !v)}
               onChangeSort={setSortMode}
               onOpenEntry={onOpenEntry}
               onMoveEntryToSection={onMoveEntryToSection}
