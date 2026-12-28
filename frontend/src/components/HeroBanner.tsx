@@ -137,7 +137,7 @@ export function HeroBanner({
       {/* Lower-left Apple TV Hero Lockup — aligned to px-8 lg:px-10 vertical axis */}
       <div
         className={`relative z-10 flex h-full w-full flex-col justify-end px-8 lg:px-10 ${
-          compact ? 'pt-14 pb-5' : 'pt-16 pb-8'
+          compact ? 'pt-20 pb-5 lg:pt-14' : 'pt-16 pb-8'
         }`}
       >
         <div className={`max-w-2xl pr-16 ${compact ? 'space-y-1.5' : 'space-y-2.5'}`}>
