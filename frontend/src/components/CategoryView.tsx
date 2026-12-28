@@ -16,7 +16,6 @@ import {
 import {
   CATEGORY_LABELS,
   RATING_TIERS,
-  SWATCH_HEX_MAP,
   type CategorySection,
   type HiggsWatchState,
   type MainCategory,
@@ -602,7 +601,7 @@ export function CategoryView({
                         style={{
                           color: isOver
                             ? 'var(--cta-primary-fg)'
-                            : SWATCH_HEX_MAP[sec.color],
+                            : 'var(--label-2)',
                         }}
                       >
                         <SectionIcon icon={sec.icon} className="h-3.5 w-3.5" />
@@ -676,7 +675,7 @@ export function CategoryView({
                       )}
                       <span
                         className="shrink-0"
-                        style={{ color: SWATCH_HEX_MAP[section.color] }}
+                        style={{ color: 'var(--label-2)' }}
                       >
                         <SectionIcon icon={section.icon} className="h-4 w-4" />
                       </span>
@@ -827,7 +826,7 @@ export function CategoryView({
                       >
                         <span className="flex min-w-0 items-center gap-2">
                           {secObj && (
-                            <span style={{ color: SWATCH_HEX_MAP[secObj.color] }}>
+                            <span style={{ color: active ? 'var(--label)' : 'var(--label-2)' }}>
                               <SectionIcon
                                 icon={secObj.icon}
                                 className="h-3.5 w-3.5"
@@ -884,7 +883,7 @@ export function CategoryView({
                               }}
                             >
                               <span className="flex min-w-0 items-center gap-2">
-                                <span style={{ color: SWATCH_HEX_MAP[sec.color] }}>
+                                <span style={{ color: active ? 'var(--label)' : 'var(--label-2)' }}>
                                   <SectionIcon
                                     icon={sec.icon}
                                     className="h-3.5 w-3.5"

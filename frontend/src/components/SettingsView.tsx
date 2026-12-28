@@ -32,7 +32,6 @@ import {
 } from '../services/storage';
 import {
   CATEGORY_LABELS,
-  SWATCH_HEX_MAP,
   type CategorySection,
   type HiggsWatchState,
   type IconKey,
@@ -44,7 +43,6 @@ import {
 } from '../types/media';
 import {
   SectionIcon,
-  VisualColorSwatchPicker,
   VisualIconPicker,
 } from './AppleIcons';
 import { AutomatedBackupsCard } from './AutomatedBackupsCard';
@@ -1010,8 +1008,8 @@ export function SettingsView({
                             <span
                               className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px]"
                               style={{
-                                backgroundColor: `${SWATCH_HEX_MAP[sec.color]}20`,
-                                color: SWATCH_HEX_MAP[sec.color],
+                                backgroundColor: 'var(--surface-2)',
+                                color: 'var(--label)',
                               }}
                             >
                               <SectionIcon
@@ -1021,12 +1019,6 @@ export function SettingsView({
                             </span>
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center gap-2">
-                                <span
-                                  className="h-2 w-2 shrink-0 rounded-full"
-                                  style={{
-                                    backgroundColor: SWATCH_HEX_MAP[sec.color],
-                                  }}
-                                />
                                 <p
                                   className="truncate text-[14px] font-semibold"
                                   style={{ color: 'var(--label)' }}
@@ -1095,16 +1087,16 @@ export function SettingsView({
                     >
                       {editingSecId ? 'Edit Section' : 'Create Section'}
                     </h3>
-                    {/* Live Pill Preview */}
+                    {/* Live Pill Preview (Strict Monochrome) */}
                     <span
                       className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12px] font-semibold"
                       style={{
-                        backgroundColor: `${SWATCH_HEX_MAP[secColorDraft]}1F`,
+                        backgroundColor: 'var(--surface-2)',
                         color: 'var(--label)',
-                        border: `1px solid ${SWATCH_HEX_MAP[secColorDraft]}55`,
+                        border: '1px solid var(--hairline)',
                       }}
                     >
-                      <span style={{ color: SWATCH_HEX_MAP[secColorDraft] }}>
+                      <span style={{ color: 'var(--label-2)' }}>
                         <SectionIcon
                           icon={secIconDraft}
                           className="h-3.5 w-3.5"
@@ -1167,20 +1159,6 @@ export function SettingsView({
                     <VisualIconPicker
                       value={secIconDraft}
                       onChange={setSecIconDraft}
-                    />
-                  </div>
-
-                  {/* Visual Apple Color Swatches (No Hex Input) */}
-                  <div className="space-y-2">
-                    <span
-                      className="block text-[12px] font-semibold"
-                      style={{ color: 'var(--label-2)' }}
-                    >
-                      Color
-                    </span>
-                    <VisualColorSwatchPicker
-                      value={secColorDraft}
-                      onChange={setSecColorDraft}
                     />
                   </div>
 

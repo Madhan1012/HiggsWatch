@@ -12,7 +12,6 @@ import {
 import { getCategorySections, getEffectiveSectionId } from '../services/storage';
 import {
   CATEGORY_LABELS,
-  SWATCH_HEX_MAP,
   type CategorySection,
   type HiggsWatchState,
   type IconKey,
@@ -21,7 +20,6 @@ import {
 } from '../types/media';
 import {
   SectionIcon,
-  VisualColorSwatchPicker,
   VisualIconPicker,
 } from './AppleIcons';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -367,7 +365,7 @@ export function SectionManagerModal({
                         className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px]"
                         style={{
                           backgroundColor: 'var(--surface-2)',
-                          color: SWATCH_HEX_MAP[sec.color],
+                          color: 'var(--label-2)',
                         }}
                       >
                         <SectionIcon icon={sec.icon} className="h-3.5 w-3.5" />
@@ -463,7 +461,7 @@ export function SectionManagerModal({
                     boxShadow: 'inset 0 0 0 1px var(--hairline)',
                   }}
                 >
-                  <span style={{ color: SWATCH_HEX_MAP[colorDraft] }}>
+                  <span style={{ color: 'var(--label-2)' }}>
                     <SectionIcon icon={iconDraft} className="h-3.5 w-3.5" />
                   </span>
                   <span className="max-w-[120px] truncate">
@@ -516,19 +514,6 @@ export function SectionManagerModal({
                   Icon
                 </span>
                 <VisualIconPicker value={iconDraft} onChange={setIconDraft} />
-              </div>
-
-              <div className="space-y-2">
-                <span
-                  className="block text-[12px] font-semibold"
-                  style={{ color: 'var(--label-2)' }}
-                >
-                  Color Swatch
-                </span>
-                <VisualColorSwatchPicker
-                  value={colorDraft}
-                  onChange={setColorDraft}
-                />
               </div>
 
               <label
