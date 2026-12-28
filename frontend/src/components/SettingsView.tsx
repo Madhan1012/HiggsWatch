@@ -659,20 +659,23 @@ export function SettingsView({
     : 0;
 
   return (
-    <div className="w-full px-0 md:px-6 md:py-6 lg:px-8">
+    <div
+      className="w-full px-0 md:px-6 md:py-6 lg:px-8"
+      style={{
+        background:
+          'radial-gradient(60% 40% at 70% 0%, rgba(255, 255, 255, 0.06), transparent)',
+      }}
+    >
       <div
         data-testid="settings-view"
-        className="mx-auto flex min-h-[calc(100vh-56px)] w-full max-w-[1040px] flex-1 flex-col md:min-h-[680px] md:flex-row md:overflow-hidden md:rounded-[22px] md:tv-glass-panel"
+        className="settings-sheet mx-auto flex min-h-[calc(100vh-56px)] w-full max-w-[1040px] flex-1 flex-col md:min-h-[680px] md:flex-row md:overflow-hidden md:rounded-[22px]"
       >
       {/* Left macOS System Settings Sidebar (w-[228px] shrink-0) */}
       <aside
         aria-label="Settings sections"
         data-testid="settings-sidebar"
-        className="w-full shrink-0 space-y-3 px-4 py-4 md:w-[228px] md:px-3.5 md:py-5"
-        style={{
-          borderRight: '1px solid var(--hairline)',
-          borderBottom: '1px solid var(--hairline)',
-        }}
+        className="w-full shrink-0 space-y-3 border-b px-4 py-4 md:w-[228px] md:border-r md:border-b-0 md:px-3.5 md:py-5"
+        style={{ borderColor: 'var(--hairline)' }}
       >
         {/* Settings Search */}
         <div className="relative">
