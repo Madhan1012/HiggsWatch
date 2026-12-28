@@ -114,6 +114,84 @@ function formatPlayError(err: unknown): string {
   return 'Playback failed — tap Play to retry';
 }
 
+const MEDIA_SESSION_ART_SIZE = 600;
+const MEDIA_SESSION_MIN_SQUARE = 512;
+
+interface NormalizedMediaArt {
+  src: string;
+  sizes: string;
+  type?: string;
+  ownedObjectUrl?: string;
+}
+
+function loadHtmlImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('Image decode failed'));
+    img.src = src;
+  });
+}
+
+/**
+ * Ensures an offline MP3 cover passed to MediaSession is a crisp 1:1 square
+ * (>= 512x512). Already-square large images are reused directly; smaller or
+ * non-square images are center-cropped (`object-cover`) onto a 600x600 JPEG.
+ */
+async function normalizeOfflineMediaSessionArt(
+  artUrl: string
+): Promise<NormalizedMediaArt> {
+  const img = await loadHtmlImage(artUrl);
+  const nw = img.naturalWidth;
+  const nh = img.naturalHeight;
+  if (nw <= 0 || nh <= 0) {
+    throw new Error('Invalid image dimensions');
+  }
+
+  if (nw === nh && nw >= MEDIA_SESSION_MIN_SQUARE) {
+    return { src: artUrl, sizes: `${nw}x${nh}` };
+  }
+
+  const cropSide = Math.min(nw, nh);
+  const sx = Math.floor((nw - cropSide) / 2);
+  const sy = Math.floor((nh - cropSide) / 2);
+
+  const canvas = document.createElement('canvas');
+  canvas.width = MEDIA_SESSION_ART_SIZE;
+  canvas.height = MEDIA_SESSION_ART_SIZE;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    return { src: artUrl, sizes: `${nw}x${nh}` };
+  }
+
+  ctx.drawImage(
+    img,
+    sx,
+    sy,
+    cropSide,
+    cropSide,
+    0,
+    0,
+    MEDIA_SESSION_ART_SIZE,
+    MEDIA_SESSION_ART_SIZE
+  );
+
+  const blob = await new Promise<Blob | null>((resolve) =>
+    canvas.toBlob((b) => resolve(b), 'image/jpeg', 0.9)
+  );
+  if (!blob) {
+    return { src: artUrl, sizes: `${nw}x${nh}` };
+  }
+
+  const ownedObjectUrl = URL.createObjectURL(blob);
+  return {
+    src: ownedObjectUrl,
+    sizes: `${MEDIA_SESSION_ART_SIZE}x${MEDIA_SESSION_ART_SIZE}`,
+    type: 'image/jpeg',
+    ownedObjectUrl,
+  };
+}
+
 export function AudioPlayerProvider({ children }: { children: React.ReactNode }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [queue, setQueue] = useState<MusicTrack[]>([]);
@@ -140,6 +218,10 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
   // Pre-staged / owned Blob Object URLs (fallback when SW controller is inactive)
   const stagedUrlRef = useRef<{ trackId: string; audioUrl: string } | null>(null);
   const activeOwnedUrlRef = useRef<string | null>(null);
+  const mediaSessionArtRef = useRef<{
+    sourceUrl: string;
+    art: NormalizedMediaArt;
+  } | null>(null);
   const syncSwappedTrackIdRef = useRef<string | null>(null);
   const fallbackAttemptedRef = useRef<Set<string>>(new Set());
 
@@ -162,13 +244,22 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
     }
   }, []);
 
+  const revokeMediaSessionArt = useCallback(() => {
+    const owned = mediaSessionArtRef.current?.art.ownedObjectUrl;
+    if (owned) {
+      URL.revokeObjectURL(owned);
+    }
+    mediaSessionArtRef.current = null;
+  }, []);
+
   // Clean up any owned blob URLs on unmount
   useEffect(() => {
     return () => {
       revokeStaged();
       revokeActiveOwned();
+      revokeMediaSessionArt();
     };
-  }, [revokeStaged, revokeActiveOwned]);
+  }, [revokeStaged, revokeActiveOwned, revokeMediaSessionArt]);
 
   // Resolves the best zero-network URL for an offline track (preferring SW 206 route on iOS/PWA).
   const resolveTrackSrc = useCallback(
@@ -606,11 +697,14 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
     setRepeat((r) => (r === 'off' ? 'all' : r === 'all' ? 'one' : 'off'));
   }, []);
 
-  // Native OS & Lock-Screen Controls — strictly offline-safe artwork URLs for offline tracks.
+  // Native OS & Lock-Screen Controls — strictly offline-safe & normalized 1:1 artwork.
   useEffect(() => {
     if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
     const ms = navigator.mediaSession;
+    let cancelled = false;
+
     if (!currentTrack) {
+      revokeMediaSessionArt();
       try {
         ms.metadata = null;
         ms.playbackState = 'none';
@@ -619,34 +713,83 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
       }
       return;
     }
+
+    const applyMetadata = (artwork: MediaImage[]) => {
+      try {
+        ms.metadata = new MediaMetadata({
+          title: currentTrack.title,
+          artist: currentTrack.artist || 'HiggsWatch Music',
+          album: currentTrack.album || '',
+          artwork,
+        });
+        ms.playbackState = playing ? 'playing' : 'paused';
+      } catch {
+        // Never allow MediaSession failures to affect offline playback
+      }
+    };
+
     try {
-      let artSrc = '';
       if (currentTrack.source === 'offline') {
-        if (
-          currentTrack.artworkUrl &&
-          (currentTrack.artworkUrl.startsWith('blob:') ||
-            currentTrack.artworkUrl.startsWith('data:'))
-        ) {
-          artSrc = currentTrack.artworkUrl;
-        } else {
+        const rawArt = currentTrack.artworkUrl;
+        const isLocalArt =
+          Boolean(rawArt) &&
+          (rawArt!.startsWith('blob:') || rawArt!.startsWith('data:'));
+
+        if (!isLocalArt || !rawArt) {
+          revokeMediaSessionArt();
           // Precached local icon — zero network fetch
-          artSrc = '/icon-192.png';
+          applyMetadata([
+            { src: '/icon-192.png', sizes: '192x192', type: 'image/png' },
+          ]);
+        } else if (mediaSessionArtRef.current?.sourceUrl === rawArt) {
+          const cached = mediaSessionArtRef.current.art;
+          applyMetadata([
+            {
+              src: cached.src,
+              sizes: cached.sizes,
+              ...(cached.type ? { type: cached.type } : {}),
+            },
+          ]);
+        } else {
+          revokeMediaSessionArt();
+          applyMetadata([{ src: rawArt, sizes: '512x512' }]);
+          void normalizeOfflineMediaSessionArt(rawArt)
+            .then((normalized) => {
+              if (cancelled) {
+                if (normalized.ownedObjectUrl) {
+                  URL.revokeObjectURL(normalized.ownedObjectUrl);
+                }
+                return;
+              }
+              revokeMediaSessionArt();
+              mediaSessionArtRef.current = {
+                sourceUrl: rawArt,
+                art: normalized,
+              };
+              applyMetadata([
+                {
+                  src: normalized.src,
+                  sizes: normalized.sizes,
+                  ...(normalized.type ? { type: normalized.type } : {}),
+                },
+              ]);
+            })
+            .catch(() => {
+              // Keep initial fallback metadata intact if canvas normalization fails
+            });
         }
       } else if (currentTrack.artworkUrl) {
-        artSrc =
+        revokeMediaSessionArt();
+        const artSrc =
           currentTrack.artworkUrl.startsWith('blob:') ||
           currentTrack.artworkUrl.startsWith('data:')
             ? currentTrack.artworkUrl
             : new URL(currentTrack.artworkUrl, window.location.origin).toString();
+        applyMetadata([{ src: artSrc, sizes: '512x512' }]);
+      } else {
+        revokeMediaSessionArt();
+        applyMetadata([]);
       }
-
-      ms.metadata = new MediaMetadata({
-        title: currentTrack.title,
-        artist: currentTrack.artist || 'HiggsWatch Music',
-        album: currentTrack.album || '',
-        artwork: artSrc ? [{ src: artSrc, sizes: '512x512' }] : [],
-      });
-      ms.playbackState = playing ? 'playing' : 'paused';
     } catch {
       // Never allow MediaSession failures to affect offline playback
     }
@@ -676,7 +819,11 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
       const offset = details.seekOffset ?? 10;
       seek((audioRef.current?.currentTime ?? 0) + offset);
     });
-  }, [currentTrack, playing, prev, next, seek]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentTrack, playing, prev, next, seek, revokeMediaSessionArt]);
 
   const value = useMemo<AudioPlayerContextValue>(
     () => ({
