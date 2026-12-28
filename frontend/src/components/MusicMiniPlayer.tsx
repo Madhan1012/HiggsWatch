@@ -25,6 +25,78 @@ function formatSec(sec: number): string {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
+interface MonochromeSliderProps {
+  ariaLabel: string;
+  min: number;
+  max: number;
+  step: number;
+  value: number;
+  onChange: (value: number) => void;
+  testId?: string;
+  thumbTestId?: string;
+  className?: string;
+}
+
+/**
+ * Cross-browser monochrome slider (identical in Zen/Firefox, Chromium, Safari).
+ * Visual track + centered white dot thumb sit beneath an invisible native range
+ * input so keyboard scrubbing and accessibility remain fully intact.
+ */
+function MonochromeSlider({
+  ariaLabel,
+  min,
+  max,
+  step,
+  value,
+  onChange,
+  testId,
+  thumbTestId,
+  className = '',
+}: MonochromeSliderProps) {
+  const safeMax = max > min ? max : min + 1;
+  const clamped = Math.max(min, Math.min(value, safeMax));
+  const pct = ((clamped - min) / (safeMax - min)) * 100;
+
+  return (
+    <div
+      data-testid={testId}
+      className={`group relative flex h-5 items-center select-none ${className}`}
+    >
+      <div
+        className="relative h-1 w-full rounded-full"
+        style={{ backgroundColor: 'var(--hairline-strong)' }}
+      >
+        <div
+          className="h-full rounded-full"
+          style={{
+            width: `${pct}%`,
+            backgroundColor: 'var(--label)',
+          }}
+        />
+        <span
+          aria-hidden="true"
+          data-testid={thumbTestId}
+          className="pointer-events-none absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full shadow transition-transform duration-150 group-hover:scale-125 group-active:scale-125"
+          style={{
+            left: `${pct}%`,
+            backgroundColor: 'var(--label)',
+          }}
+        />
+      </div>
+      <input
+        type="range"
+        aria-label={ariaLabel}
+        min={min}
+        max={safeMax}
+        step={step}
+        value={clamped}
+        onChange={(e) => onChange(Number(e.target.value))}
+        className="hw-range-reset absolute inset-0 h-full w-full cursor-pointer appearance-none opacity-0"
+      />
+    </div>
+  );
+}
+
 interface MusicMiniPlayerProps {
   sidebarCollapsed?: boolean;
 }
@@ -170,14 +242,14 @@ export function MusicMiniPlayer({ sidebarCollapsed = false }: MusicMiniPlayerPro
           data-testid="music-mini-player"
           role="region"
           aria-label="Music Mini Player"
-          className={`fixed right-0 bottom-0 left-0 z-[40] border-t px-3 py-2 backdrop-blur-xl transition-[left] duration-200 ease-out sm:px-5 ${
+          className={`fixed right-0 bottom-0 left-0 z-[40] min-h-[76px] border-t px-4 py-2.5 backdrop-blur-xl transition-[left] duration-200 ease-out sm:min-h-[82px] sm:px-5 ${
             sidebarCollapsed ? 'lg:left-[68px]' : 'lg:left-[236px]'
           }`}
           style={{
             backgroundColor: 'var(--vibrancy-strong)',
             borderColor: 'var(--hairline)',
             color: 'var(--label)',
-            paddingBottom: 'max(env(safe-area-inset-bottom, 8px), 8px)',
+            paddingBottom: 'max(env(safe-area-inset-bottom, 10px), 10px)',
           }}
         >
           {playbackError && (
@@ -202,8 +274,9 @@ export function MusicMiniPlayer({ sidebarCollapsed = false }: MusicMiniPlayerPro
               </button>
             </div>
           )}
-          <div className="mx-auto flex max-w-[1400px] items-center gap-3">
-            {/* Track Artwork + Title/Artist — tap to expand full-screen Apple Music player */}
+
+          <div className="mx-auto flex max-w-[1400px] items-center justify-between gap-2 sm:grid sm:grid-cols-[minmax(0,1fr)_minmax(300px,460px)_minmax(0,1fr)] sm:items-center sm:gap-6">
+            {/* Left Column: Track Artwork + Title/Artist — uses full left column without dead gap */}
             <button
               type="button"
               data-testid="mini-player-expand-btn"
@@ -212,7 +285,7 @@ export function MusicMiniPlayer({ sidebarCollapsed = false }: MusicMiniPlayerPro
                 setQueueOpen(false);
                 setExpanded(true);
               }}
-              className="group flex min-w-0 flex-1 items-center gap-3 rounded-[12px] p-1 text-left transition-colors hover:bg-white/[0.06] sm:max-w-[300px] cursor-pointer"
+              className="group flex min-h-[44px] min-w-0 flex-1 items-center gap-3 rounded-[12px] p-1 text-left transition-colors hover:bg-white/[0.06] sm:w-full sm:flex-initial cursor-pointer"
             >
               <div
                 className="relative flex aspect-square h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-[10px]"
@@ -244,150 +317,158 @@ export function MusicMiniPlayer({ sidebarCollapsed = false }: MusicMiniPlayerPro
               </div>
             </button>
 
-          {/* Center Transport + Scrubber */}
-          <div className="flex flex-col items-center gap-1 sm:flex-1">
-            <div className="flex items-center gap-1.5 sm:gap-2">
-              <button
-                type="button"
-                aria-label="Toggle shuffle"
-                aria-pressed={shuffle}
-                onClick={toggleShuffle}
-                className="hidden h-8 w-8 items-center justify-center rounded-full sm:flex cursor-pointer transition-opacity"
-                style={{
-                  backgroundColor: shuffle ? 'var(--cta-primary-bg)' : 'transparent',
-                  color: shuffle ? 'var(--cta-primary-fg)' : 'var(--label-2)',
-                }}
-              >
-                <Shuffle className="h-3.5 w-3.5" />
-              </button>
+            {/* Center Column: Transport Controls + Thin Custom Scrubber */}
+            <div className="flex shrink-0 flex-col items-center justify-center gap-2 sm:w-full">
+              <div className="flex items-center justify-center gap-1.5 sm:gap-2.5">
+                <button
+                  type="button"
+                  aria-label="Toggle shuffle"
+                  aria-pressed={shuffle}
+                  onClick={toggleShuffle}
+                  className="hidden h-8 w-8 items-center justify-center rounded-full transition-colors sm:flex cursor-pointer"
+                  style={{
+                    backgroundColor: shuffle ? 'var(--surface-2)' : 'transparent',
+                    color: shuffle ? 'var(--label)' : 'var(--label-2)',
+                    opacity: shuffle ? 1 : 0.72,
+                  }}
+                >
+                  <Shuffle className="h-3.5 w-3.5" />
+                </button>
 
-              <button
-                type="button"
-                aria-label="Previous track"
-                onClick={prev}
-                className="tv-btn-glass flex h-9 w-9 items-center justify-center rounded-full cursor-pointer"
-              >
-                <SkipBack className="h-4 w-4" />
-              </button>
+                <button
+                  type="button"
+                  aria-label="Previous track"
+                  onClick={prev}
+                  className="tv-btn-glass flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full sm:h-8 sm:min-h-0 sm:w-8 sm:min-w-0 cursor-pointer"
+                >
+                  <SkipBack className="h-4 w-4" />
+                </button>
 
-              <button
-                type="button"
-                data-testid="mini-player-play-pause"
-                aria-label={playing ? 'Pause' : 'Play'}
-                onClick={togglePlay}
-                className="tv-btn-primary flex h-10 w-10 items-center justify-center rounded-full cursor-pointer"
-              >
-                {playing ? (
-                  <Pause className="h-4 w-4 fill-current" />
-                ) : (
-                  <Play className="h-4 w-4 fill-current" />
-                )}
-              </button>
+                <button
+                  type="button"
+                  data-testid="mini-player-play-pause"
+                  aria-label={playing ? 'Pause' : 'Play'}
+                  onClick={togglePlay}
+                  className="tv-btn-primary flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full sm:h-9 sm:min-h-0 sm:w-9 sm:min-w-0 cursor-pointer"
+                >
+                  {playing ? (
+                    <Pause className="h-4 w-4 fill-current" />
+                  ) : (
+                    <Play className="h-4 w-4 fill-current" />
+                  )}
+                </button>
 
-              <button
-                type="button"
-                aria-label="Next track"
-                onClick={next}
-                className="tv-btn-glass flex h-9 w-9 items-center justify-center rounded-full cursor-pointer"
-              >
-                <SkipForward className="h-4 w-4" />
-              </button>
+                <button
+                  type="button"
+                  aria-label="Next track"
+                  onClick={next}
+                  className="tv-btn-glass flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full sm:h-8 sm:min-h-0 sm:w-8 sm:min-w-0 cursor-pointer"
+                >
+                  <SkipForward className="h-4 w-4" />
+                </button>
 
-              <button
-                type="button"
-                aria-label={`Repeat: ${repeat}`}
-                aria-pressed={repeat !== 'off'}
-                onClick={cycleRepeat}
-                className="hidden h-8 w-8 items-center justify-center rounded-full sm:flex cursor-pointer transition-opacity"
-                style={{
-                  backgroundColor: repeat !== 'off' ? 'var(--cta-primary-bg)' : 'transparent',
-                  color: repeat !== 'off' ? 'var(--cta-primary-fg)' : 'var(--label-2)',
-                }}
-              >
-                {repeat === 'one' ? (
-                  <Repeat1 className="h-3.5 w-3.5" />
-                ) : (
-                  <Repeat className="h-3.5 w-3.5" />
-                )}
-              </button>
+                <button
+                  type="button"
+                  aria-label={`Repeat: ${repeat}`}
+                  aria-pressed={repeat !== 'off'}
+                  onClick={cycleRepeat}
+                  className="hidden h-8 w-8 items-center justify-center rounded-full transition-colors sm:flex cursor-pointer"
+                  style={{
+                    backgroundColor: repeat !== 'off' ? 'var(--surface-2)' : 'transparent',
+                    color: repeat !== 'off' ? 'var(--label)' : 'var(--label-2)',
+                    opacity: repeat !== 'off' ? 1 : 0.72,
+                  }}
+                >
+                  {repeat === 'one' ? (
+                    <Repeat1 className="h-3.5 w-3.5" />
+                  ) : (
+                    <Repeat className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              </div>
+
+              {/* Scrubber Row (Desktop/Tablet) */}
+              <div className="hidden w-full items-center gap-2.5 sm:flex">
+                <span
+                  className="min-w-[30px] text-right tabular-nums text-[11px] font-medium"
+                  style={{ color: 'var(--label-2)' }}
+                >
+                  {formatSec(currentTime)}
+                </span>
+                <MonochromeSlider
+                  ariaLabel="Seek audio position"
+                  min={0}
+                  max={effectiveDuration || 1}
+                  step={1}
+                  value={Math.min(currentTime, effectiveDuration || 1)}
+                  onChange={seek}
+                  testId="mini-player-scrubber"
+                  thumbTestId="mini-player-scrubber-thumb"
+                  className="flex-1"
+                />
+                <span
+                  className="min-w-[30px] tabular-nums text-[11px] font-medium"
+                  style={{ color: 'var(--label-2)' }}
+                >
+                  {formatSec(effectiveDuration)}
+                </span>
+              </div>
             </div>
 
-            {/* Scrubber */}
-            <div className="hidden w-full max-w-md items-center gap-2 sm:flex">
-              <span className="tabular-nums text-[10.5px]" style={{ color: 'var(--label-3)' }}>
-                {formatSec(currentTime)}
-              </span>
-              <input
-                type="range"
-                aria-label="Seek audio position"
-                min={0}
-                max={effectiveDuration || 1}
-                step={1}
-                value={Math.min(currentTime, effectiveDuration || 1)}
-                onChange={(e) => seek(Number(e.target.value))}
-                className="h-1 flex-1 cursor-pointer accent-current"
-                style={{ color: 'var(--label)' }}
-              />
-              <span className="tabular-nums text-[10.5px]" style={{ color: 'var(--label-3)' }}>
-                {formatSec(effectiveDuration)}
-              </span>
+            {/* Right Column: Volume + Queue + Dismiss */}
+            <div className="flex shrink-0 items-center justify-end gap-1.5 sm:gap-3">
+              <div className="hidden items-center gap-2 md:flex">
+                <button
+                  type="button"
+                  aria-label={volume === 0 ? 'Unmute' : 'Mute'}
+                  onClick={() => setVolume(volume === 0 ? 0.85 : 0)}
+                  className="flex h-8 w-8 items-center justify-center rounded-full cursor-pointer"
+                  style={{ color: 'var(--label-2)' }}
+                >
+                  {volume === 0 ? (
+                    <VolumeX className="h-4 w-4" />
+                  ) : (
+                    <Volume2 className="h-4 w-4" />
+                  )}
+                </button>
+                <MonochromeSlider
+                  ariaLabel="Volume"
+                  min={0}
+                  max={1}
+                  step={0.02}
+                  value={volume}
+                  onChange={setVolume}
+                  testId="mini-player-volume"
+                  thumbTestId="mini-player-volume-thumb"
+                  className="w-24"
+                />
+              </div>
+
+              <button
+                type="button"
+                data-testid="mini-player-queue-btn"
+                aria-label="Toggle Up Next queue"
+                aria-pressed={queueOpen}
+                onClick={() => setQueueOpen((v) => !v)}
+                className="tv-btn-glass inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-full px-3 text-[12px] font-semibold sm:h-9 sm:min-h-0 sm:min-w-0 cursor-pointer"
+              >
+                <ListMusic className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Queue</span>
+              </button>
+
+              <button
+                type="button"
+                aria-label="Dismiss music player"
+                onClick={() => {
+                  setQueueOpen(false);
+                  dismiss();
+                }}
+                className="tv-btn-glass flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full sm:h-9 sm:min-h-0 sm:w-9 sm:min-w-0 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
             </div>
           </div>
-
-          {/* Right Controls: Volume (desktop) + Queue + Dismiss */}
-          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-            <div className="hidden items-center gap-1.5 md:flex">
-              <button
-                type="button"
-                aria-label={volume === 0 ? 'Unmute' : 'Mute'}
-                onClick={() => setVolume(volume === 0 ? 0.85 : 0)}
-                className="flex h-8 w-8 items-center justify-center rounded-full cursor-pointer"
-                style={{ color: 'var(--label-2)' }}
-              >
-                {volume === 0 ? (
-                  <VolumeX className="h-4 w-4" />
-                ) : (
-                  <Volume2 className="h-4 w-4" />
-                )}
-              </button>
-              <input
-                type="range"
-                aria-label="Volume"
-                min={0}
-                max={1}
-                step={0.05}
-                value={volume}
-                onChange={(e) => setVolume(Number(e.target.value))}
-                className="h-1 w-20 cursor-pointer accent-current"
-                style={{ color: 'var(--label)' }}
-              />
-            </div>
-
-            <button
-              type="button"
-              data-testid="mini-player-queue-btn"
-              aria-label="Toggle Up Next queue"
-              aria-pressed={queueOpen}
-              onClick={() => setQueueOpen((v) => !v)}
-              className="tv-btn-glass inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-[12px] font-semibold cursor-pointer"
-            >
-              <ListMusic className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Queue</span>
-            </button>
-
-            <button
-              type="button"
-              aria-label="Dismiss music player"
-              onClick={() => {
-                setQueueOpen(false);
-                dismiss();
-              }}
-              className="tv-btn-glass flex h-9 w-9 items-center justify-center rounded-full cursor-pointer"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
         </div>
       )}
     </>

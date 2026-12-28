@@ -114,14 +114,15 @@ function formatPlayError(err: unknown): string {
   return 'Playback failed — tap Play to retry';
 }
 
-const MEDIA_SESSION_ART_SIZE = 600;
-const MEDIA_SESSION_MIN_SQUARE = 512;
+const MEDIA_SESSION_WIDE_W = 1280;
+const MEDIA_SESSION_WIDE_H = 720;
+const MEDIA_SESSION_COVER_SIZE = 720;
+const MEDIA_SESSION_COVER_X = (MEDIA_SESSION_WIDE_W - MEDIA_SESSION_COVER_SIZE) / 2; // 280
 
 interface NormalizedMediaArt {
   src: string;
   sizes: string;
   type?: string;
-  ownedObjectUrl?: string;
 }
 
 function loadHtmlImage(src: string): Promise<HTMLImageElement> {
@@ -134,11 +135,15 @@ function loadHtmlImage(src: string): Promise<HTMLImageElement> {
 }
 
 /**
- * Ensures an offline MP3 cover passed to MediaSession is a crisp 1:1 square
- * (>= 512x512). Already-square large images are reused directly; smaller or
- * non-square images are center-cropped (`object-cover`) onto a 600x600 JPEG.
+ * Renders a WebKit-safe 16:9 (1280x720) ambient MediaSession artwork Data URL
+ * so iPhone Lock Screen widgets never show flat solid pillarbox bars:
+ *  1. Downscales cover onto tiny helper canvases (32x18 -> 128x72 -> 1280x720)
+ *     with high-quality smoothing + rgba(0,0,0,0.35) veil for a smooth blur.
+ *  2. Draws the original image center-cropped (`object-cover`) as a crisp
+ *     720x720 square centered at x=280, y=0 with a soft dark drop shadow.
+ *  3. Exports as JPEG (quality 0.88) Data URL — zero network requests.
  */
-async function normalizeOfflineMediaSessionArt(
+async function buildAmbientWideMediaSessionArt(
   artUrl: string
 ): Promise<NormalizedMediaArt> {
   const img = await loadHtmlImage(artUrl);
@@ -148,47 +153,98 @@ async function normalizeOfflineMediaSessionArt(
     throw new Error('Invalid image dimensions');
   }
 
-  if (nw === nh && nw >= MEDIA_SESSION_MIN_SQUARE) {
-    return { src: artUrl, sizes: `${nw}x${nh}` };
+  // Compute object-cover crop for 16:9 blurred ambient background
+  const wideRatio = MEDIA_SESSION_WIDE_W / MEDIA_SESSION_WIDE_H;
+  const srcRatio = nw / nh;
+  let bgSx = 0;
+  let bgSy = 0;
+  let bgSw = nw;
+  let bgSh = nh;
+  if (srcRatio > wideRatio) {
+    bgSw = nh * wideRatio;
+    bgSx = (nw - bgSw) / 2;
+  } else {
+    bgSh = nw / wideRatio;
+    bgSy = (nh - bgSh) / 2;
   }
 
-  const cropSide = Math.min(nw, nh);
-  const sx = Math.floor((nw - cropSide) / 2);
-  const sy = Math.floor((nh - cropSide) / 2);
+  // Pass 1: tiny 32x18 canvas for fast WebKit-safe blur
+  const tiny = document.createElement('canvas');
+  tiny.width = 32;
+  tiny.height = 18;
+  const tinyCtx = tiny.getContext('2d');
+  if (!tinyCtx) {
+    throw new Error('Canvas 2D context unavailable');
+  }
+  tinyCtx.imageSmoothingEnabled = true;
+  tinyCtx.imageSmoothingQuality = 'high';
+  tinyCtx.drawImage(img, bgSx, bgSy, bgSw, bgSh, 0, 0, tiny.width, tiny.height);
 
+  // Pass 2: intermediate 128x72 canvas to smooth out block edges
+  const mid = document.createElement('canvas');
+  mid.width = 128;
+  mid.height = 72;
+  const midCtx = mid.getContext('2d');
+  if (midCtx) {
+    midCtx.imageSmoothingEnabled = true;
+    midCtx.imageSmoothingQuality = 'high';
+    midCtx.drawImage(tiny, 0, 0, mid.width, mid.height);
+  }
+
+  // Final 1280x720 (16:9) canvas
   const canvas = document.createElement('canvas');
-  canvas.width = MEDIA_SESSION_ART_SIZE;
-  canvas.height = MEDIA_SESSION_ART_SIZE;
+  canvas.width = MEDIA_SESSION_WIDE_W;
+  canvas.height = MEDIA_SESSION_WIDE_H;
   const ctx = canvas.getContext('2d');
   if (!ctx) {
-    return { src: artUrl, sizes: `${nw}x${nh}` };
+    throw new Error('Canvas 2D context unavailable');
   }
+
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(midCtx ? mid : tiny, 0, 0, MEDIA_SESSION_WIDE_W, MEDIA_SESSION_WIDE_H);
+
+  // Darken ambient wings so they glow like Apple Music instead of flat bars
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+  ctx.fillRect(0, 0, MEDIA_SESSION_WIDE_W, MEDIA_SESSION_WIDE_H);
+
+  // Compute object-cover 1:1 center-crop for crisp 720x720 foreground cover
+  const cropSide = Math.min(nw, nh);
+  const sqSx = Math.floor((nw - cropSide) / 2);
+  const sqSy = Math.floor((nh - cropSide) / 2);
+
+  // Soft dark drop shadow separating the centered square cover from blurred wings
+  ctx.save();
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+  ctx.shadowBlur = 44;
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = 0;
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(
+    MEDIA_SESSION_COVER_X,
+    0,
+    MEDIA_SESSION_COVER_SIZE,
+    MEDIA_SESSION_COVER_SIZE
+  );
+  ctx.restore();
 
   ctx.drawImage(
     img,
-    sx,
-    sy,
+    sqSx,
+    sqSy,
     cropSide,
     cropSide,
+    MEDIA_SESSION_COVER_X,
     0,
-    0,
-    MEDIA_SESSION_ART_SIZE,
-    MEDIA_SESSION_ART_SIZE
+    MEDIA_SESSION_COVER_SIZE,
+    MEDIA_SESSION_COVER_SIZE
   );
 
-  const blob = await new Promise<Blob | null>((resolve) =>
-    canvas.toBlob((b) => resolve(b), 'image/jpeg', 0.9)
-  );
-  if (!blob) {
-    return { src: artUrl, sizes: `${nw}x${nh}` };
-  }
-
-  const ownedObjectUrl = URL.createObjectURL(blob);
+  const wideDataUrl = canvas.toDataURL('image/jpeg', 0.88);
   return {
-    src: ownedObjectUrl,
-    sizes: `${MEDIA_SESSION_ART_SIZE}x${MEDIA_SESSION_ART_SIZE}`,
+    src: wideDataUrl,
+    sizes: `${MEDIA_SESSION_WIDE_W}x${MEDIA_SESSION_WIDE_H}`,
     type: 'image/jpeg',
-    ownedObjectUrl,
   };
 }
 
@@ -244,11 +300,7 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
     }
   }, []);
 
-  const revokeMediaSessionArt = useCallback(() => {
-    const owned = mediaSessionArtRef.current?.art.ownedObjectUrl;
-    if (owned) {
-      URL.revokeObjectURL(owned);
-    }
+  const clearMediaSessionArtCache = useCallback(() => {
     mediaSessionArtRef.current = null;
   }, []);
 
@@ -257,9 +309,9 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
     return () => {
       revokeStaged();
       revokeActiveOwned();
-      revokeMediaSessionArt();
+      clearMediaSessionArtCache();
     };
-  }, [revokeStaged, revokeActiveOwned, revokeMediaSessionArt]);
+  }, [revokeStaged, revokeActiveOwned, clearMediaSessionArtCache]);
 
   // Resolves the best zero-network URL for an offline track (preferring SW 206 route on iOS/PWA).
   const resolveTrackSrc = useCallback(
@@ -697,14 +749,14 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
     setRepeat((r) => (r === 'off' ? 'all' : r === 'all' ? 'one' : 'off'));
   }, []);
 
-  // Native OS & Lock-Screen Controls — strictly offline-safe & normalized 1:1 artwork.
+  // Native OS & Lock-Screen Controls — offline-safe 16:9 ambient artwork with centered 1:1 cover.
   useEffect(() => {
     if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
     const ms = navigator.mediaSession;
     let cancelled = false;
 
     if (!currentTrack) {
-      revokeMediaSessionArt();
+      clearMediaSessionArtCache();
       try {
         ms.metadata = null;
         ms.playbackState = 'none';
@@ -729,66 +781,63 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
     };
 
     try {
-      if (currentTrack.source === 'offline') {
-        const rawArt = currentTrack.artworkUrl;
-        const isLocalArt =
-          Boolean(rawArt) &&
-          (rawArt!.startsWith('blob:') || rawArt!.startsWith('data:'));
+      const isOffline = currentTrack.source === 'offline';
+      const rawArt = currentTrack.artworkUrl;
+      const resolvedArt = !rawArt
+        ? ''
+        : isOffline
+        ? rawArt.startsWith('blob:') || rawArt.startsWith('data:')
+          ? rawArt
+          : ''
+        : rawArt.startsWith('blob:') || rawArt.startsWith('data:')
+        ? rawArt
+        : new URL(rawArt, window.location.origin).toString();
 
-        if (!isLocalArt || !rawArt) {
-          revokeMediaSessionArt();
+      if (!resolvedArt) {
+        clearMediaSessionArtCache();
+        if (isOffline) {
           // Precached local icon — zero network fetch
           applyMetadata([
             { src: '/icon-192.png', sizes: '192x192', type: 'image/png' },
           ]);
-        } else if (mediaSessionArtRef.current?.sourceUrl === rawArt) {
-          const cached = mediaSessionArtRef.current.art;
-          applyMetadata([
-            {
-              src: cached.src,
-              sizes: cached.sizes,
-              ...(cached.type ? { type: cached.type } : {}),
-            },
-          ]);
         } else {
-          revokeMediaSessionArt();
-          applyMetadata([{ src: rawArt, sizes: '512x512' }]);
-          void normalizeOfflineMediaSessionArt(rawArt)
-            .then((normalized) => {
-              if (cancelled) {
-                if (normalized.ownedObjectUrl) {
-                  URL.revokeObjectURL(normalized.ownedObjectUrl);
-                }
-                return;
-              }
-              revokeMediaSessionArt();
-              mediaSessionArtRef.current = {
-                sourceUrl: rawArt,
-                art: normalized,
-              };
-              applyMetadata([
-                {
-                  src: normalized.src,
-                  sizes: normalized.sizes,
-                  ...(normalized.type ? { type: normalized.type } : {}),
-                },
-              ]);
-            })
-            .catch(() => {
-              // Keep initial fallback metadata intact if canvas normalization fails
-            });
+          applyMetadata([]);
         }
-      } else if (currentTrack.artworkUrl) {
-        revokeMediaSessionArt();
-        const artSrc =
-          currentTrack.artworkUrl.startsWith('blob:') ||
-          currentTrack.artworkUrl.startsWith('data:')
-            ? currentTrack.artworkUrl
-            : new URL(currentTrack.artworkUrl, window.location.origin).toString();
-        applyMetadata([{ src: artSrc, sizes: '512x512' }]);
+      } else if (mediaSessionArtRef.current?.sourceUrl === resolvedArt) {
+        const cached = mediaSessionArtRef.current.art;
+        applyMetadata([
+          {
+            src: cached.src,
+            sizes: cached.sizes,
+            ...(cached.type ? { type: cached.type } : {}),
+          },
+        ]);
       } else {
-        revokeMediaSessionArt();
-        applyMetadata([]);
+        clearMediaSessionArtCache();
+        // Immediate fallback while 16:9 ambient canvas renders
+        applyMetadata(
+          isOffline
+            ? [{ src: '/icon-192.png', sizes: '192x192', type: 'image/png' }]
+            : [{ src: resolvedArt, sizes: '512x512' }]
+        );
+        void buildAmbientWideMediaSessionArt(resolvedArt)
+          .then((wideArt) => {
+            if (cancelled) return;
+            mediaSessionArtRef.current = {
+              sourceUrl: resolvedArt,
+              art: wideArt,
+            };
+            applyMetadata([
+              {
+                src: wideArt.src,
+                sizes: wideArt.sizes,
+                ...(wideArt.type ? { type: wideArt.type } : {}),
+              },
+            ]);
+          })
+          .catch(() => {
+            // Keep initial fallback metadata intact if canvas rendering fails
+          });
       }
     } catch {
       // Never allow MediaSession failures to affect offline playback
@@ -823,7 +872,7 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
     return () => {
       cancelled = true;
     };
-  }, [currentTrack, playing, prev, next, seek, revokeMediaSessionArt]);
+  }, [currentTrack, playing, prev, next, seek, clearMediaSessionArtCache]);
 
   const value = useMemo<AudioPlayerContextValue>(
     () => ({

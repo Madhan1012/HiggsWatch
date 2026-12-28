@@ -551,3 +551,37 @@
     transform: none !important;
   }
 }
+
+/* Cross-browser transparent range input reset (Zen/Firefox, Chromium, Safari) */
+.hw-range-reset {
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  appearance: none;
+  background: transparent;
+  margin: 0;
+}
+.hw-range-reset::-webkit-slider-runnable-track {
+  -webkit-appearance: none;
+  background: transparent;
+  border: none;
+}
+.hw-range-reset::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+.hw-range-reset::-moz-range-track {
+  background: transparent;
+  border: none;
+}
+.hw-range-reset::-moz-range-progress {
+  background: transparent;
+  border: none;
+}
+.hw-range-reset::-moz-range-thumb {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
