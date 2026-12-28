@@ -384,10 +384,8 @@ export function KanbanBoard({
                           setDragOverPos(pos);
                         }}
                         onClick={() => onOpenEntry(entry.id)}
-                        className="group relative flex min-h-[82px] items-center gap-3 rounded-[12px] p-2 transition-colors cursor-pointer"
+                        className="tv-glass-panel group relative flex min-h-[82px] items-center gap-3 rounded-[12px] p-2 transition-all hover:scale-[1.01] cursor-pointer"
                         style={{
-                          backgroundColor: 'var(--surface-2)',
-                          boxShadow: 'inset 0 0 0 1px var(--hairline)',
                           opacity: isDragging ? 0.45 : 1,
                           contentVisibility: 'auto',
                           containIntrinsicSize: 'auto 82px',
