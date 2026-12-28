@@ -12,15 +12,17 @@ import {
   Edit3,
   Film,
   GripVertical,
-  Layers,
   Loader2,
   Palette,
+  Play,
   Plus,
   RotateCcw,
-  Tags,
+  Search,
+  Sparkles,
   Trash2,
   Tv,
   Upload,
+  X,
 } from 'lucide-react';
 import { apiClient } from '../services/api';
 import { formatDateTime } from '../utils/formatDate';
@@ -54,7 +56,7 @@ import { SegmentedControl } from './SegmentedControl';
 
 const LAST_EXPORTED_KEY = 'higgswatch_last_exported_at';
 
-export type SettingsTab = 'overview' | 'sections' | 'subcategories' | 'data';
+export type SettingsTab = 'general' | 'library' | 'metadata' | 'playback' | 'data';
 
 interface SettingsViewProps {
   state: HiggsWatchState;
@@ -108,26 +110,37 @@ interface SettingsViewProps {
 const SETTINGS_TABS: ReadonlyArray<{
   key: SettingsTab;
   label: string;
+  keywords: string;
   icon: React.ReactNode;
 }> = [
   {
-    key: 'overview',
-    label: 'Appearance',
+    key: 'general',
+    label: 'General',
+    keywords: 'appearance theme dark light system home default browsing overview',
     icon: <Palette className="h-3.5 w-3.5" />,
   },
   {
-    key: 'sections',
-    label: 'Sections & Columns',
+    key: 'library',
+    label: 'Library',
+    keywords: 'sections columns subcategories labels bulk add names anime manga movies',
     icon: <Columns3 className="h-3.5 w-3.5" />,
   },
   {
-    key: 'subcategories',
-    label: 'Subcategories',
-    icon: <Tags className="h-3.5 w-3.5" />,
+    key: 'metadata',
+    label: 'Metadata',
+    keywords: 'scanner review queue cover banner schedule anilist mangadex tmdb',
+    icon: <Sparkles className="h-3.5 w-3.5" />,
+  },
+  {
+    key: 'playback',
+    label: 'Playback & Music',
+    keywords: 'youtube jellyfin music audio bitrate local folder theater',
+    icon: <Play className="h-3.5 w-3.5" />,
   },
   {
     key: 'data',
-    label: 'Data & Backup',
+    label: 'Backup & Data',
+    keywords: 'export import json backup snapshot vacuum danger zone reset clear',
     icon: <Database className="h-3.5 w-3.5" />,
   },
 ];
@@ -273,7 +286,7 @@ export function SettingsView({
   themePreference,
   userPrefs,
   lastExportedAt: lastExportedProp,
-  initialTab = 'overview',
+  initialTab = 'general',
   initialCategory = 'anime',
   onChangeTheme,
   onChangeUserPrefs,
@@ -295,6 +308,16 @@ export function SettingsView({
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
+  const [settingsQuery, setSettingsQuery] = useState('');
+  const [sectionEditorOpen, setSectionEditorOpen] = useState(false);
+
+  const filteredTabs = useMemo(() => {
+    const q = settingsQuery.trim().toLowerCase();
+    if (!q) return SETTINGS_TABS;
+    return SETTINGS_TABS.filter(
+      (t) => t.label.toLowerCase().includes(q) || t.keywords.includes(q)
+    );
+  }, [settingsQuery]);
   const [secCategory, setSecCategory] = useState<MainCategory>(initialCategory);
   const [subCategory, setSubCategory] = useState<MainCategory>(initialCategory);
 
@@ -388,9 +411,10 @@ export function SettingsView({
     setEditingSecId(null);
     setSecNameDraft('');
     setSecIconDraft('sparkles');
-    setSecColorDraft('blue');
+    setSecColorDraft('white');
     setSecRewatchDraft(false);
     setSecError(null);
+    setSectionEditorOpen(true);
   };
 
   const startEditSection = (sec: CategorySection) => {
@@ -400,6 +424,7 @@ export function SettingsView({
     setSecColorDraft(sec.color);
     setSecRewatchDraft(Boolean(sec.isRewatchColumn));
     setSecError(null);
+    setSectionEditorOpen(true);
   };
 
   const handleSaveSection = (e: React.FormEvent) => {
@@ -433,7 +458,10 @@ export function SettingsView({
         isRewatchColumn: secRewatchDraft,
       });
     }
-    startCreateSection();
+    setSectionEditorOpen(false);
+    setEditingSecId(null);
+    setSecNameDraft('');
+    setSecError(null);
   };
 
   const handleDropReorderSection = (targetId: string) => {
@@ -631,23 +659,57 @@ export function SettingsView({
     : 0;
 
   return (
-    <div
-      data-testid="settings-view"
-      className="flex min-h-[calc(100vh-56px)] w-full flex-1 flex-col md:flex-row"
-    >
-      {/* Left macOS System Settings Sidebar (w-[240px] shrink-0) */}
+    <div className="w-full px-0 md:px-6 md:py-6 lg:px-8">
+      <div
+        data-testid="settings-view"
+        className="mx-auto flex min-h-[calc(100vh-56px)] w-full max-w-[1040px] flex-1 flex-col md:min-h-[680px] md:flex-row md:overflow-hidden md:rounded-[22px] md:tv-glass-panel"
+      >
+      {/* Left macOS System Settings Sidebar (w-[228px] shrink-0) */}
       <aside
         aria-label="Settings sections"
         data-testid="settings-sidebar"
-        className="w-full shrink-0 px-4 py-5 md:w-[240px] md:px-3.5 md:py-7"
+        className="w-full shrink-0 space-y-3 px-4 py-4 md:w-[228px] md:px-3.5 md:py-5"
         style={{
           borderRight: '1px solid var(--hairline)',
           borderBottom: '1px solid var(--hairline)',
         }}
       >
+        {/* Settings Search */}
+        <div className="relative">
+          <Search
+            className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2"
+            style={{ color: 'var(--label-3)' }}
+          />
+          <input
+            type="search"
+            value={settingsQuery}
+            onChange={(e) => {
+              const q = e.target.value;
+              setSettingsQuery(q);
+              const trimmed = q.trim().toLowerCase();
+              if (trimmed) {
+                const match = SETTINGS_TABS.find(
+                  (t) => t.label.toLowerCase().includes(trimmed) || t.keywords.includes(trimmed)
+                );
+                if (match && match.key !== activeTab) {
+                  setActiveTab(match.key);
+                }
+              }
+            }}
+            placeholder="Search settings…"
+            aria-label="Search settings"
+            className="h-9 w-full rounded-[10px] pr-3 pl-8 text-[13px] focus:outline-none"
+            style={{
+              backgroundColor: 'var(--surface-2)',
+              color: 'var(--label)',
+              boxShadow: 'inset 0 0 0 1px var(--hairline)',
+            }}
+          />
+        </div>
+
         <div className="relative">
           <nav className="flex gap-1 overflow-x-auto pr-8 md:flex-col md:space-y-1 md:pr-0">
-            {SETTINGS_TABS.map((tab) => {
+            {filteredTabs.map((tab) => {
               const active = activeTab === tab.key;
               return (
                 <button
@@ -693,29 +755,29 @@ export function SettingsView({
         </div>
       </aside>
 
-      {/* Right Settings Detail Pane (flex-1 p-8 lg:p-10, full-width max-w-6xl) */}
+      {/* Right Settings Detail Pane */}
       <div
         data-testid="settings-detail-pane"
-        className="min-w-0 flex-1 p-6 sm:p-8 lg:p-10"
+        className="min-w-0 flex-1 p-5 sm:p-7 lg:p-8"
       >
-        <div className="w-full max-w-6xl space-y-8">
+        <div className="w-full space-y-8">
           {/* ========================================================== */}
-          {/* TAB 1: OVERVIEW & APPEARANCE                               */}
+          {/* TAB 1: GENERAL (APPEARANCE & BROWSING DEFAULTS)            */}
           {/* ========================================================== */}
-          {activeTab === 'overview' && (
-            <div data-testid="settings-panel-overview" className="space-y-8">
+          {activeTab === 'general' && (
+            <div data-testid="settings-panel-general" className="space-y-8">
               <div>
                 <h2
-                  className="font-display text-[24px] font-bold tracking-tight"
+                  className="font-display text-[22px] font-bold tracking-tight"
                   style={{ color: 'var(--label)' }}
                 >
-                  Overview & Appearance
+                  General
                 </h2>
                 <p
-                  className="mt-1 text-[13.5px]"
+                  className="mt-1 text-[13px]"
                   style={{ color: 'var(--label-2)' }}
                 >
-                  Customize your HiggsWatch appearance, browsing defaults, and inspect your library at a glance.
+                  Appearance, browsing defaults, and library overview.
                 </p>
               </div>
 
@@ -911,23 +973,23 @@ export function SettingsView({
           )}
 
           {/* ========================================================== */}
-          {/* TAB 2: SECTIONS & COLUMNS (EMBEDDED 2-COLUMN WORKSPACE)    */}
+          {/* TAB 2: LIBRARY (SECTIONS, SUBCATEGORIES, BULK ADD)         */}
           {/* ========================================================== */}
-          {activeTab === 'sections' && (
-            <div data-testid="settings-panel-sections" className="space-y-6">
+          {activeTab === 'library' && (
+            <div data-testid="settings-panel-library" className="space-y-8">
               <div className="flex flex-wrap items-end justify-between gap-4">
                 <div>
                   <h2
-                    className="font-display text-[24px] font-bold tracking-tight"
+                    className="font-display text-[22px] font-bold tracking-tight"
                     style={{ color: 'var(--label)' }}
                   >
-                    Sections & Columns
+                    Library
                   </h2>
                   <p
-                    className="mt-1 text-[13.5px]"
+                    className="mt-1 text-[13px]"
                     style={{ color: 'var(--label-2)' }}
                   >
-                    Drag to reorder, rename, customize icons and swatches, or add custom sections per category.
+                    Manage sections, columns, subcategories, and bulk imports.
                   </p>
                 </div>
 
@@ -937,7 +999,8 @@ export function SettingsView({
                   value={secCategory}
                   onChange={(cat) => {
                     setSecCategory(cat);
-                    startCreateSection();
+                    setSubCategory(cat);
+                    setSectionEditorOpen(false);
                   }}
                   options={[
                     { value: 'anime', label: 'Anime' },
@@ -947,10 +1010,9 @@ export function SettingsView({
                 />
               </div>
 
-              {/* Embedded 2-Column Workspace: Left (~55%) Reorderable List | Right (~45%) Live Editor */}
-              <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-                {/* Left Column: Drag-to-Reorder Section List */}
-                <div className="space-y-3 xl:col-span-7">
+              {/* Sections & Columns List (Create/Edit opens in a glass sheet) */}
+              <div className="space-y-3">
+                <div className="space-y-3">
                   <div className="flex items-center justify-between px-1">
                     <span
                       className="text-[11.5px] font-semibold uppercase tracking-[0.06em]"
@@ -962,8 +1024,7 @@ export function SettingsView({
                     <button
                       type="button"
                       onClick={startCreateSection}
-                      className="inline-flex items-center gap-1 text-[12.5px] font-semibold cursor-pointer transition-opacity hover:opacity-75"
-                      style={{ color: 'var(--label)' }}
+                      className="tv-btn-primary inline-flex h-8 items-center gap-1 rounded-full px-3 text-[12px] font-semibold cursor-pointer"
                     >
                       <Plus className="h-3.5 w-3.5" />
                       <span>New Section</span>
@@ -1074,39 +1135,63 @@ export function SettingsView({
                   </div>
                 </div>
 
-                {/* Right Column: Live Create / Edit Section Card */}
-                <form
-                  onSubmit={handleSaveSection}
-                  data-testid="settings-section-editor"
-                  className="tv-grouped-list h-fit space-y-5 p-5 xl:col-span-5"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <h3
-                      className="font-display text-[16px] font-bold"
-                      style={{ color: 'var(--label)' }}
+                {/* Create / Edit Section Glass Sheet */}
+                {sectionEditorOpen && (
+                  <div
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label={editingSecId ? 'Edit Section' : 'Create Section'}
+                    className="fixed inset-0 z-[80] flex items-center justify-center p-4"
+                  >
+                    <button
+                      type="button"
+                      aria-label="Close section editor"
+                      onClick={() => setSectionEditorOpen(false)}
+                      className="animate-tv-fade fixed inset-0 backdrop-blur-[8px]"
+                      style={{ backgroundColor: 'var(--backdrop)' }}
+                    />
+                    <form
+                      onSubmit={handleSaveSection}
+                      data-testid="settings-section-editor"
+                      className="tv-vibrancy-strong animate-tv-modal relative z-10 w-full max-w-[460px] space-y-5 rounded-[22px] p-6"
+                      style={{ border: '1px solid var(--hairline-strong)' }}
                     >
-                      {editingSecId ? 'Edit Section' : 'Create Section'}
-                    </h3>
-                    {/* Live Pill Preview (Strict Monochrome) */}
-                    <span
-                      className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12px] font-semibold"
-                      style={{
-                        backgroundColor: 'var(--surface-2)',
-                        color: 'var(--label)',
-                        border: '1px solid var(--hairline)',
-                      }}
-                    >
-                      <span style={{ color: 'var(--label-2)' }}>
-                        <SectionIcon
-                          icon={secIconDraft}
-                          className="h-3.5 w-3.5"
-                        />
-                      </span>
-                      <span className="max-w-[110px] truncate">
-                        {secNameDraft.trim() || 'Preview'}
-                      </span>
-                    </span>
-                  </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <h3
+                          className="font-display text-[17px] font-bold"
+                          style={{ color: 'var(--label)' }}
+                        >
+                          {editingSecId ? 'Edit Section' : 'New Section'}
+                        </h3>
+                        <div className="flex items-center gap-2">
+                          <span
+                            className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12px] font-semibold"
+                            style={{
+                              backgroundColor: 'var(--surface-2)',
+                              color: 'var(--label)',
+                              border: '1px solid var(--hairline)',
+                            }}
+                          >
+                            <span style={{ color: 'var(--label-2)' }}>
+                              <SectionIcon
+                                icon={secIconDraft}
+                                className="h-3.5 w-3.5"
+                              />
+                            </span>
+                            <span className="max-w-[110px] truncate">
+                              {secNameDraft.trim() || 'Preview'}
+                            </span>
+                          </span>
+                          <button
+                            type="button"
+                            aria-label="Close"
+                            onClick={() => setSectionEditorOpen(false)}
+                            className="tv-btn-icon-glass flex h-8 w-8 items-center justify-center cursor-pointer"
+                          >
+                            <X className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </div>
 
                   {secError && (
                     <p
@@ -1181,15 +1266,13 @@ export function SettingsView({
 
                   {/* Save / Cancel */}
                   <div className="flex items-center justify-end gap-2 pt-1">
-                    {editingSecId && (
-                      <button
-                        type="button"
-                        onClick={startCreateSection}
-                        className="tv-btn-glass h-9 rounded-full px-4 text-[13px] font-semibold cursor-pointer"
-                      >
-                        Cancel
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => setSectionEditorOpen(false)}
+                      className="tv-btn-glass h-9 rounded-full px-4 text-[13px] font-semibold cursor-pointer"
+                    >
+                      Cancel
+                    </button>
                     <button
                       type="submit"
                       className="tv-btn-primary h-9 rounded-full px-5 text-[13px] font-semibold cursor-pointer"
@@ -1198,50 +1281,20 @@ export function SettingsView({
                     </button>
                   </div>
                 </form>
+                  </div>
+                )}
               </div>
-            </div>
-          )}
 
-          {/* ========================================================== */}
-          {/* TAB 3: SUBCATEGORIES                                       */}
-          {/* ========================================================== */}
-          {activeTab === 'subcategories' && (
-            <div
-              data-testid="settings-panel-subcategories"
-              className="space-y-6"
-            >
-              <div className="flex flex-wrap items-end justify-between gap-4">
-                <div>
-                  <h2
-                    className="font-display text-[24px] font-bold tracking-tight"
-                    style={{ color: 'var(--label)' }}
-                  >
-                    Subcategories
-                  </h2>
-                  <p
-                    className="mt-1 text-[13.5px]"
+              {/* Subcategories inside Library tab */}
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 px-1">
+                  <h3
+                    className="text-[11.5px] font-semibold uppercase tracking-[0.06em]"
                     style={{ color: 'var(--label-2)' }}
                   >
-                    Organize formats and languages within Anime, Manga, and Movies.
-                  </p>
+                    {CATEGORY_LABELS[subCategory].plural} Subcategories
+                  </h3>
                 </div>
-
-                <SegmentedControl<MainCategory>
-                  ariaLabel="Select category subcategories"
-                  size="sm"
-                  value={subCategory}
-                  onChange={(cat) => {
-                    setSubCategory(cat);
-                    setRenamingSub(null);
-                    setSubError(null);
-                  }}
-                  options={[
-                    { value: 'anime', label: 'Anime' },
-                    { value: 'manga', label: 'Manga' },
-                    { value: 'movie', label: 'Movies' },
-                  ]}
-                />
-              </div>
 
               {subError && (
                 <p
@@ -1375,26 +1428,87 @@ export function SettingsView({
                   </button>
                 </form>
               </div>
+              </div>
+
+              {/* Bulk Add / Upload by Names inside Library tab */}
+              <BulkAddByNamesCard
+                state={state}
+                onLibraryChanged={onRefreshLibrary}
+              />
             </div>
           )}
 
           {/* ========================================================== */}
-          {/* TAB 4: DATA & BACKUP                                       */}
+          {/* TAB 3: METADATA (SCANNER & REVIEW QUEUE)                   */}
+          {/* ========================================================== */}
+          {activeTab === 'metadata' && (
+            <div data-testid="settings-panel-metadata" className="space-y-6">
+              <div>
+                <h2
+                  className="font-display text-[22px] font-bold tracking-tight"
+                  style={{ color: 'var(--label)' }}
+                >
+                  Metadata
+                </h2>
+                <p
+                  className="mt-1 text-[13px]"
+                  style={{ color: 'var(--label-2)' }}
+                >
+                  Automated metadata scanner, artwork refreshes, and review queue.
+                </p>
+              </div>
+              <MetadataScannerCard
+                state={state}
+                onOpenEntry={onOpenEntry}
+                onEntryUpdated={onEntryUpdated}
+              />
+            </div>
+          )}
+
+          {/* ========================================================== */}
+          {/* TAB 4: PLAYBACK & MUSIC                                    */}
+          {/* ========================================================== */}
+          {activeTab === 'playback' && (
+            <div data-testid="settings-panel-playback" className="space-y-6">
+              <div>
+                <h2
+                  className="font-display text-[22px] font-bold tracking-tight"
+                  style={{ color: 'var(--label)' }}
+                >
+                  Playback & Music
+                </h2>
+                <p
+                  className="mt-1 text-[13px]"
+                  style={{ color: 'var(--label-2)' }}
+                >
+                  Configure YouTube theater, Jellyfin streaming, and Music sources.
+                </p>
+              </div>
+              <PlaybackSourcesCard
+                preferences={userPrefs}
+                onUpdatePreferences={onChangeUserPrefs}
+                onLibraryChanged={onRefreshLibrary}
+              />
+            </div>
+          )}
+
+          {/* ========================================================== */}
+          {/* TAB 5: BACKUP & DATA                                       */}
           {/* ========================================================== */}
           {activeTab === 'data' && (
             <div data-testid="settings-panel-data" className="space-y-6">
               <div>
                 <h2
-                  className="font-display text-[24px] font-bold tracking-tight"
+                  className="font-display text-[22px] font-bold tracking-tight"
                   style={{ color: 'var(--label)' }}
                 >
-                  Data & Backup
+                  Backup & Data
                 </h2>
                 <p
-                  className="mt-1 text-[13.5px]"
+                  className="mt-1 text-[13px]"
                   style={{ color: 'var(--label-2)' }}
                 >
-                  Export, restore, or reset your local HiggsWatch ledger. All records stay stored privately on this device.
+                  Export, restore, schedule snapshots, or reset your local HiggsWatch ledger.
                 </p>
               </div>
 
@@ -1631,30 +1745,10 @@ export function SettingsView({
                 )}
               </div>
 
-              {/* 2b. Bulk Add / Upload by Names (typo-tolerant fuzzy matching) */}
-              <BulkAddByNamesCard
-                state={state}
-                onLibraryChanged={onRefreshLibrary}
-              />
-
-              {/* 3. Routine Metadata Scanner + Review Queue */}
-              <MetadataScannerCard
-                state={state}
-                onOpenEntry={onOpenEntry}
-                onEntryUpdated={onEntryUpdated}
-              />
-
-              {/* 4. Automated Rotating Backups */}
+              {/* Automated Rotating Backups */}
               <AutomatedBackupsCard />
 
-              {/* 4b. Unified Playback Sources (YouTube theater + local Jellyfin + Music) */}
-              <PlaybackSourcesCard
-                preferences={userPrefs}
-                onUpdatePreferences={onChangeUserPrefs}
-                onLibraryChanged={onRefreshLibrary}
-              />
-
-              {/* 5. Danger Zone Card */}
+              {/* Danger Zone Card */}
               <div
                 className="rounded-[16px] p-5"
                 style={{
@@ -1781,6 +1875,7 @@ export function SettingsView({
           onResetSeed();
         }}
       />
+      </div>
     </div>
   );
 }

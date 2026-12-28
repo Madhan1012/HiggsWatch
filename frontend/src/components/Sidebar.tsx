@@ -307,7 +307,7 @@ export function Sidebar({
           {!isRail && <span className="whitespace-nowrap">Add Entry</span>}
         </button>
 
-        {/* Single Account & Settings Control */}
+        {/* Single Settings Control */}
         <button
           type="button"
           data-testid="sidebar-settings-btn"
@@ -315,8 +315,8 @@ export function Sidebar({
             onNavigate({ view: 'settings' });
             onCloseMobile();
           }}
-          aria-label="Account and Settings"
-          title={isRail ? 'Account & Settings' : undefined}
+          aria-label="Settings"
+          title={isRail ? 'Settings' : undefined}
           aria-current={isSettingsActive ? 'page' : undefined}
           className={`flex items-center gap-3 rounded-[10px] transition-colors cursor-pointer ${
             isRail ? 'h-10 w-10 justify-center' : 'w-full px-3 py-2'
@@ -343,7 +343,7 @@ export function Sidebar({
                 isSettingsActive ? 'font-semibold' : 'font-medium'
               }`}
             >
-              Account & Settings
+              Settings
             </span>
           )}
         </button>

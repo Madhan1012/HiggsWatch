@@ -1445,7 +1445,7 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
       : route.view === 'music'
       ? 'Music'
       : route.view === 'settings'
-      ? 'Account & Settings'
+      ? 'Settings'
       : '';
 
   const showFilterToggle = route.view === 'category';
