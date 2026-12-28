@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Columns3,
   LayoutGrid,
   Menu,
+  MoreHorizontal,
   Search,
   SlidersHorizontal,
   WifiOff,
@@ -81,7 +81,7 @@ export function TopBar({
       } ${isTransparentOverHero ? 'tv-topbar-transparent' : 'tv-topbar'}`}
       style={{
         borderBottom: isTransparentOverHero
-          ? '1px solid transparent'
+          ? 'none'
           : '1px solid var(--hairline)',
         paddingTop: 'env(safe-area-inset-top, 0px)',
       }}
@@ -171,10 +171,10 @@ export function TopBar({
               type="button"
               onClick={onOpenSectionManager}
               aria-label="Manage sections and columns"
-              title="Manage category sections"
+              title="Manage sections and columns"
               className={`${glassBtn} flex h-9 w-9 items-center justify-center rounded-full cursor-pointer shrink-0`}
             >
-              <Columns3 className="h-4 w-4" />
+              <MoreHorizontal className="h-4 w-4" />
             </button>
           )}
 

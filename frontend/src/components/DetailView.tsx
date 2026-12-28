@@ -25,6 +25,7 @@ import {
   isEntryInCompletedSection,
   sanitizeUrl,
 } from '../services/storage';
+import { formatDate } from '../utils/formatDate';
 import {
   CATEGORY_LABELS,
   RATING_TIERS,
@@ -1198,12 +1199,10 @@ export function DetailView({
   };
 
   const activeSectionObj = sections.find((s) => s.id === effectiveSectionId);
-  const formattedUpdatedAt = useMemo(() => {
-    if (!entry.updatedAt) return '—';
-    const d = new Date(entry.updatedAt);
-    if (Number.isNaN(d.getTime())) return '—';
-    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
-  }, [entry.updatedAt]);
+  const formattedUpdatedAt = useMemo(
+    () => formatDate(entry.updatedAt) || '—',
+    [entry.updatedAt]
+  );
 
   const playbackSourceSummary = useMemo(() => {
     if (entry.category === 'anime' && activePart) {

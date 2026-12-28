@@ -60,11 +60,11 @@ export function HeroBanner({
   const scrimStyle = isLight
     ? {
         background:
-          'linear-gradient(to top, rgba(0,0,0,0.84) 0%, rgba(0,0,0,0.46) 38%, rgba(0,0,0,0.08) 72%, rgba(0,0,0,0.18) 100%), radial-gradient(ellipse 62% 82% at 10% 88%, rgba(0,0,0,0.68) 0%, rgba(0,0,0,0) 74%)',
+          'linear-gradient(to top, var(--bg) 0%, rgba(0,0,0,0.72) 14%, rgba(0,0,0,0.44) 40%, rgba(0,0,0,0.08) 72%, rgba(0,0,0,0.18) 100%), radial-gradient(ellipse 62% 82% at 10% 88%, rgba(0,0,0,0.62) 0%, rgba(0,0,0,0) 74%)',
       }
     : {
         background:
-          'linear-gradient(to top, #000000 0%, rgba(0,0,0,0.68) 38%, rgba(0,0,0,0.12) 72%, rgba(0,0,0,0.35) 100%), radial-gradient(ellipse 62% 82% at 10% 88%, rgba(0,0,0,0.72) 0%, rgba(0,0,0,0) 74%)',
+          'linear-gradient(to top, var(--bg) 0%, rgba(0,0,0,0.68) 38%, rgba(0,0,0,0.12) 72%, rgba(0,0,0,0.35) 100%), radial-gradient(ellipse 62% 82% at 10% 88%, rgba(0,0,0,0.72) 0%, rgba(0,0,0,0) 74%)',
       };
 
   const heroInner = (

@@ -65,7 +65,6 @@ export function Sidebar({
     {
       key: 'home',
       label: 'Home',
-      count: counts.home,
       active: isHomeActive,
       icon: <Home className="h-[17px] w-[17px]" strokeWidth={1.85} />,
       onClick: () => {

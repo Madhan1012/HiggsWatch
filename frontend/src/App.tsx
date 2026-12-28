@@ -124,9 +124,15 @@ export default function App() {
   // In-place Spotlight Search Overlay (NEVER navigates away from current page)
   const [spotlightOpen, setSpotlightOpen] = useState(false);
 
-  // Right-side filter rail on Category pages
+  // Right-side filter rail on Category pages (only auto-open on desktop >=1024px, never auto-open mobile drawer)
+  const isDesktopViewport = () =>
+    typeof window !== 'undefined' &&
+    window.matchMedia('(min-width: 1024px)').matches;
+
   const [categoryFilterOpen, setCategoryFilterOpen] = useState<boolean>(
-    () => extractUserPrefs(initialSnap).defaultCategoryFilterRailOpen
+    () =>
+      isDesktopViewport() &&
+      extractUserPrefs(initialSnap).defaultCategoryFilterRailOpen
   );
 
   // Modals
@@ -249,7 +255,9 @@ export default function App() {
           const nextUserPrefs = extractUserPrefs(boot);
           setUserPrefs(nextUserPrefs);
           setHomeLayout(parseHomeLayout(boot.preferences.homeLayoutJson));
-          setCategoryFilterOpen(nextUserPrefs.defaultCategoryFilterRailOpen);
+          setCategoryFilterOpen(
+            isDesktopViewport() && nextUserPrefs.defaultCategoryFilterRailOpen
+          );
           setSidebarCollapsed(Boolean(boot.preferences.sidebarCollapsed));
           setLastExportedAt(boot.preferences.lastExportedAt || null);
         }
@@ -424,13 +432,20 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
 
   useEffect(() => {
     if (route.view === 'category') {
-      setCategoryViewMode(readStoredCategoryViewMode(route.category));
+      const nextMode = readStoredCategoryViewMode(route.category);
+      setCategoryViewMode(nextMode);
+      if (nextMode === 'kanban' || !isDesktopViewport()) {
+        setCategoryFilterOpen(false);
+      }
     }
   }, [route]);
 
   const handleCategoryViewModeChange = useCallback(
     (category: MainCategory, mode: 'list' | 'kanban') => {
       setCategoryViewMode(mode);
+      if (mode === 'kanban') {
+        setCategoryFilterOpen(false);
+      }
       try {
         window.localStorage.setItem(`higgswatch_view_mode_${category}`, mode);
       } catch {

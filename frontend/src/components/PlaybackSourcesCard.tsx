@@ -9,6 +9,7 @@ import {
 } from '../services/api';
 import type { UserPreferences } from '../types/media';
 import { getYouTubeMode, setYouTubeMode, type YouTubeMode } from '../utils/playback';
+import { formatDateTime, formatRelativeTime } from '../utils/formatDate';
 import { MonochromeSelect } from './MonochromeSelect';
 
 interface PlaybackSourcesCardProps {
@@ -350,8 +351,14 @@ export function PlaybackSourcesCard({
         >
           Playback Sources
         </h3>
-        <span className="text-[11px] font-medium" style={{ color: 'var(--label-3)' }}>
-          {config?.lastSyncAt ? `Jellyfin synced ${config.lastSyncAt}` : 'YouTube keyless · Jellyfin local'}
+        <span
+          className="text-[11px] font-medium"
+          style={{ color: 'var(--label-3)' }}
+          title={config?.lastSyncAt ? formatDateTime(config.lastSyncAt) : undefined}
+        >
+          {config?.lastSyncAt
+            ? `Jellyfin synced ${formatRelativeTime(config.lastSyncAt)}`
+            : 'YouTube keyless · Jellyfin local'}
         </span>
       </div>
 
@@ -473,7 +480,7 @@ export function PlaybackSourcesCard({
                 {ytStatus?.running
                   ? 'Refreshing official channel catalogs…'
                   : ytStatus?.lastSyncAt
-                  ? `Last catalog sync: ${new Date(ytStatus.lastSyncAt).toLocaleString()}`
+                  ? `Last catalog sync: ${formatDateTime(ytStatus.lastSyncAt)}`
                   : 'Catalog has not been synced yet'}
               </p>
             </div>

@@ -98,6 +98,9 @@ func (m *Manager) loadConfig() Config {
 		keep = 7
 	}
 	enabled := m.prefGet("backup_enabled", "false") == "true" && interval != "off"
+	if !enabled {
+		interval = "off"
+	}
 	return Config{
 		Enabled:   enabled,
 		Interval:  interval,

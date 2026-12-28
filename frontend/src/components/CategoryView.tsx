@@ -4,7 +4,6 @@ import {
   Columns3,
   GripVertical,
   LayoutGrid,
-  LayoutList,
   RotateCcw,
   X,
 } from 'lucide-react';
@@ -485,7 +484,7 @@ export function CategoryView({
                 </button>
               ) : null}
 
-              {/* List / Kanban View Toggle (persisted per category in localStorage) */}
+              {/* Grid / Kanban View Toggle (persisted per category in localStorage) */}
               <div
                 role="group"
                 aria-label="View mode"
@@ -499,9 +498,9 @@ export function CategoryView({
                 <button
                   type="button"
                   data-testid="view-mode-list"
-                  aria-label="List view"
+                  aria-label="Grid view"
                   aria-pressed={viewMode === 'list'}
-                  title="List view"
+                  title="Grid view"
                   onClick={() => handleSetViewMode('list')}
                   className="flex h-10 w-11 items-center justify-center rounded-full transition-all cursor-pointer sm:h-8 sm:w-9"
                   style={{
@@ -536,20 +535,9 @@ export function CategoryView({
                       viewMode === 'kanban' ? 'var(--seg-thumb-shadow)' : 'none',
                   }}
                 >
-                  <LayoutList className="h-3.5 w-3.5" />
+                  <Columns3 className="h-3.5 w-3.5" />
                 </button>
               </div>
-
-              {/* Compact Sub-Section Manager Button */}
-              <button
-                type="button"
-                onClick={() => onOpenSectionManager(category)}
-                aria-label="Manage sub-sections"
-                title="Manage sub-sections"
-                className="tv-btn-glass flex h-10 w-10 items-center justify-center rounded-full cursor-pointer sm:h-8 sm:w-8"
-              >
-                <Columns3 className="h-3.5 w-3.5" />
-              </button>
             </div>
           </div>
 
@@ -715,6 +703,7 @@ export function CategoryView({
                           key={entry.id}
                           entry={entry}
                           sections={state.sections}
+                          hideSectionBadge
                           draggable
                           onOpen={onOpenEntry}
                           onQuickIncrement={onQuickIncrement}
@@ -788,7 +777,8 @@ export function CategoryView({
               </div>
 
               <div className="tv-vibrancy-strong tv-main-scroll flex-1 space-y-5 overflow-y-auto p-4 pb-[max(20px,env(safe-area-inset-bottom))] lg:sticky lg:top-20 lg:flex-none lg:overflow-visible lg:rounded-[20px] lg:border lg:border-[var(--glass-panel-border)] lg:pb-5">
-              {/* Quick Status & Collapsible Other Sections */}
+              {/* Quick Status & Collapsible Other Sections (hidden in Kanban board mode where all sections are columns) */}
+              {viewMode !== 'kanban' && (
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <span
@@ -913,11 +903,16 @@ export function CategoryView({
                   </div>
                 )}
               </div>
+              )}
 
               {/* Subcategory Filter */}
               <div
-                className="space-y-2 pt-4"
-                style={{ borderTop: '1px solid var(--hairline)' }}
+                className={viewMode !== 'kanban' ? 'space-y-2 pt-4' : 'space-y-2'}
+                style={
+                  viewMode !== 'kanban'
+                    ? { borderTop: '1px solid var(--hairline)' }
+                    : undefined
+                }
               >
                 <span
                   className="block text-[11px] font-semibold uppercase tracking-[0.06em]"

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Play, Plus } from 'lucide-react';
+import { Play } from 'lucide-react';
 import {
   formatCardProgress,
   getActivePart,
@@ -17,6 +17,7 @@ interface MediaCardProps {
   entry: MediaEntry;
   sections?: CategorySection[];
   showCategoryBadge?: boolean;
+  hideSectionBadge?: boolean;
   draggable?: boolean;
   className?: string;
   onOpen: (entryId: string) => void;
@@ -29,6 +30,7 @@ export function MediaCard({
   entry,
   sections,
   showCategoryBadge = false,
+  hideSectionBadge = false,
   draggable = false,
   className = 'w-full',
   onOpen,
@@ -149,8 +151,8 @@ export function MediaCard({
           }}
         />
 
-        {/* Status badge on Manga cards only (removed from Anime/Movie poster frames) */}
-        {isManga && activeSection && (
+        {/* Status badge on Manga cards only when outside its own section */}
+        {isManga && activeSection && !hideSectionBadge && (
           <div className="pointer-events-none absolute top-2.5 left-2.5">
             <StatusBadge
               label={activeSection.name}
@@ -186,7 +188,7 @@ export function MediaCard({
           </p>
         </div>
 
-        {/* Hover-revealed translucent frosted Open/Watch + circular +1 bar below the card */}
+        {/* Hover-revealed translucent frosted Open/Watch bar below the card */}
         <div
           data-testid={`card-hover-actions-${entry.id}`}
           className="pointer-events-none absolute inset-0 flex items-center justify-between gap-2 rounded-[12px] px-2.5 opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-visible:opacity-100 tv-glass-panel"
@@ -203,21 +205,6 @@ export function MediaCard({
                 : 'Open'}
             </span>
           </span>
-          {onQuickIncrement && entry.category !== 'movie' && activePart && (
-            <button
-              type="button"
-              data-testid={`card-quick-inc-${entry.id}`}
-              aria-label={`Increment ${entry.title} by 1`}
-              title="+1"
-              onClick={(e) => {
-                e.stopPropagation();
-                onQuickIncrement(entry.id);
-              }}
-              className="pointer-events-auto hidden h-9 w-9 items-center justify-center tv-btn-icon-glass sm:inline-flex cursor-pointer"
-            >
-              <Plus className="h-4 w-4" strokeWidth={2.5} />
-            </button>
-          )}
         </div>
       </div>
     </article>

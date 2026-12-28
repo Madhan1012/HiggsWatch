@@ -23,6 +23,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { apiClient } from '../services/api';
+import { formatDateTime } from '../utils/formatDate';
 import {
   getCategorySections,
   getEffectiveSectionId,
@@ -113,7 +114,7 @@ const SETTINGS_TABS: ReadonlyArray<{
 }> = [
   {
     key: 'overview',
-    label: 'Overview & Appearance',
+    label: 'Appearance',
     icon: <Palette className="h-3.5 w-3.5" />,
   },
   {
@@ -646,43 +647,52 @@ export function SettingsView({
           borderBottom: '1px solid var(--hairline)',
         }}
       >
-        <nav className="flex gap-1 overflow-x-auto md:flex-col md:space-y-1">
-          {SETTINGS_TABS.map((tab) => {
-            const active = activeTab === tab.key;
-            return (
-              <button
-                key={tab.key}
-                type="button"
-                data-testid={`settings-tab-${tab.key}`}
-                aria-current={active ? 'page' : undefined}
-                onClick={() => setActiveTab(tab.key)}
-                className={`flex shrink-0 items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left text-[13.5px] transition-colors cursor-pointer md:w-full ${
-                  active ? '' : 'tv-nav-item'
-                }`}
-                style={{
-                  backgroundColor: active
-                    ? 'var(--sidebar-active-bg)'
-                    : 'transparent',
-                  color: active ? 'var(--label)' : 'var(--label-2)',
-                  fontWeight: active ? 600 : 500,
-                }}
-              >
-                <span
-                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px]"
+        <div className="relative">
+          <nav className="flex gap-1 overflow-x-auto pr-8 md:flex-col md:space-y-1 md:pr-0">
+            {SETTINGS_TABS.map((tab) => {
+              const active = activeTab === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  data-testid={`settings-tab-${tab.key}`}
+                  aria-current={active ? 'page' : undefined}
+                  onClick={() => setActiveTab(tab.key)}
+                  className={`flex shrink-0 items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left text-[13.5px] transition-colors cursor-pointer md:w-full ${
+                    active ? '' : 'tv-nav-item'
+                  }`}
                   style={{
                     backgroundColor: active
-                      ? 'var(--cta-primary-bg)'
-                      : 'var(--surface-2)',
-                    color: active ? 'var(--cta-primary-fg)' : 'var(--label-2)',
+                      ? 'var(--sidebar-active-bg)'
+                      : 'transparent',
+                    color: active ? 'var(--label)' : 'var(--label-2)',
+                    fontWeight: active ? 600 : 500,
                   }}
                 >
-                  {tab.icon}
-                </span>
-                <span className="truncate whitespace-nowrap">{tab.label}</span>
-              </button>
-            );
-          })}
-        </nav>
+                  <span
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px]"
+                    style={{
+                      backgroundColor: active
+                        ? 'var(--cta-primary-bg)'
+                        : 'var(--surface-2)',
+                      color: active ? 'var(--cta-primary-fg)' : 'var(--label-2)',
+                    }}
+                  >
+                    {tab.icon}
+                  </span>
+                  <span className="truncate whitespace-nowrap">{tab.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 right-0 w-10 md:hidden"
+            style={{
+              background: 'linear-gradient(to left, var(--bg) 0%, transparent 100%)',
+            }}
+          />
+        </div>
       </aside>
 
       {/* Right Settings Detail Pane (flex-1 p-8 lg:p-10, full-width max-w-6xl) */}
@@ -711,7 +721,7 @@ export function SettingsView({
                 </p>
               </div>
 
-              {/* 1. Library Overview Strip: 4 macOS Metric Tiles */}
+              {/* 1. Library Overview Strip: 3 Clickable Category Tiles */}
               <section aria-label="Library overview" className="space-y-2.5">
                 <h3
                   className="px-1 text-[11.5px] font-semibold uppercase tracking-[0.06em]"
@@ -719,7 +729,7 @@ export function SettingsView({
                 >
                   Library Overview
                 </h3>
-                <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-4">
+                <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
                   {(
                     [
                       {
@@ -782,32 +792,6 @@ export function SettingsView({
                       </div>
                     </button>
                   ))}
-
-                  <div className="tv-grouped-list flex flex-col justify-between p-4">
-                    <span
-                      className="flex h-8 w-8 items-center justify-center rounded-[9px]"
-                      style={{
-                        backgroundColor: 'var(--surface-2)',
-                        color: 'var(--label)',
-                      }}
-                    >
-                      <Layers className="h-4 w-4" />
-                    </span>
-                    <div className="mt-3">
-                      <p
-                        className="font-display tabular-nums text-[26px] leading-none font-bold"
-                        style={{ color: 'var(--label)' }}
-                      >
-                        {libraryStats.partsCount}
-                      </p>
-                      <p
-                        className="mt-1 text-[12.5px] font-medium"
-                        style={{ color: 'var(--label-2)' }}
-                      >
-                        Parts · {libraryStats.uniqueLabels} Labels
-                      </p>
-                    </div>
-                  </div>
                 </div>
               </section>
 
@@ -1458,7 +1442,7 @@ export function SettingsView({
                       style={{ color: 'var(--label-3)' }}
                     >
                       {lastExportedAt
-                        ? `Last exported ${new Date(lastExportedAt).toLocaleString()}`
+                        ? `Last exported ${formatDateTime(lastExportedAt)}`
                         : 'Never exported on this device'}
                     </p>
                   </div>

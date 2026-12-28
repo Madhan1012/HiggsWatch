@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { HardDrive, Loader2 } from 'lucide-react';
 import { apiClient, type BackupConfig, type BackupStatus } from '../services/api';
+import { formatDate, formatDateTime } from '../utils/formatDate';
 
 function formatBytesKB(bytes: number): string {
   return `${Math.max(1, Math.round(bytes / 1024))} KB`;
@@ -120,7 +121,7 @@ export function AutomatedBackupsCard() {
             </p>
             <p className="text-[12px]" style={{ color: 'var(--label-2)' }}>
               {status.lastBackupAt
-                ? `Last backup: ${new Date(status.lastBackupAt).toLocaleString()}`
+                ? `Last backup: ${formatDateTime(status.lastBackupAt)}`
                 : 'No snapshots yet'}
             </p>
           </div>
@@ -133,7 +134,10 @@ export function AutomatedBackupsCard() {
               style={{ backgroundColor: 'var(--seg-track)', boxShadow: 'inset 0 0 0 1px var(--hairline)' }}
             >
               {(['off', 'daily', 'weekly'] as const).map((iv) => {
-                const active = status.config.interval === iv;
+                const active =
+                  iv === 'off'
+                    ? !status.config.enabled
+                    : status.config.enabled && status.config.interval === iv;
                 return (
                   <button
                     key={iv}
@@ -179,7 +183,9 @@ export function AutomatedBackupsCard() {
 
           {status.files.length === 0 ? (
             <p className="text-[12.5px]" style={{ color: 'var(--label-3)' }}>
-              Click “Backup Now” to create your first VACUUM INTO snapshot.
+              {status.lastBackupAt
+                ? 'No snapshot files found in this directory. Click “Backup Now” to create a new snapshot.'
+                : 'Click “Backup Now” to create your first VACUUM INTO snapshot.'}
             </p>
           ) : (
             <div
@@ -199,7 +205,7 @@ export function AutomatedBackupsCard() {
                     {f.name}
                   </span>
                   <span className="shrink-0 tabular-nums" style={{ color: 'var(--label-3)' }}>
-                    {formatBytesKB(f.sizeBytes)} · {new Date(f.createdAt).toLocaleDateString()}
+                    {formatBytesKB(f.sizeBytes)} · {formatDate(f.createdAt)}
                   </span>
                 </div>
               ))}
