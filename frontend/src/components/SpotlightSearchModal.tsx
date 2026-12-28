@@ -3,7 +3,12 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  HardDrive,
+  LayoutGrid,
+  Plus,
   Search,
+  Settings,
+  SunMoon,
   X,
 } from 'lucide-react';
 import {
@@ -33,6 +38,11 @@ interface SpotlightSearchModalProps {
   state: HiggsWatchState;
   onClose: () => void;
   onOpenEntry: (entryId: string) => void;
+  onAddEntry?: () => void;
+  onOpenSettings?: () => void;
+  onToggleTheme?: () => void;
+  onOpenHomeCustomize?: () => void;
+  onRunBackup?: () => void;
 }
 
 type PopoverKey =
@@ -62,6 +72,11 @@ export function SpotlightSearchModal({
   state,
   onClose,
   onOpenEntry,
+  onAddEntry,
+  onOpenSettings,
+  onToggleTheme,
+  onOpenHomeCustomize,
+  onRunBackup,
 }: SpotlightSearchModalProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const popoverBarRef = useRef<HTMLDivElement>(null);
@@ -876,6 +891,84 @@ export function SpotlightSearchModal({
           </div>
         )}
 
+        {/* Quick Command Palette Actions */}
+        {(() => {
+          const q = filters.query.trim().toLowerCase();
+          const commands = [
+            onAddEntry && {
+              id: 'cmd-add',
+              label: 'Add entry',
+              keywords: 'add new entry create anime manga movie',
+              icon: <Plus className="h-3.5 w-3.5" />,
+              run: onAddEntry,
+            },
+            onOpenSettings && {
+              id: 'cmd-settings',
+              label: 'Go to Settings',
+              keywords: 'settings preferences config',
+              icon: <Settings className="h-3.5 w-3.5" />,
+              run: onOpenSettings,
+            },
+            onToggleTheme && {
+              id: 'cmd-theme',
+              label: 'Toggle theme',
+              keywords: 'theme dark light appearance mode',
+              icon: <SunMoon className="h-3.5 w-3.5" />,
+              run: onToggleTheme,
+            },
+            onOpenHomeCustomize && {
+              id: 'cmd-customize',
+              label: 'Customize Home',
+              keywords: 'customize home layout rails hero',
+              icon: <LayoutGrid className="h-3.5 w-3.5" />,
+              run: onOpenHomeCustomize,
+            },
+            onRunBackup && {
+              id: 'cmd-backup',
+              label: 'Backup now',
+              keywords: 'backup snapshot vacuum export',
+              icon: <HardDrive className="h-3.5 w-3.5" />,
+              run: onRunBackup,
+            },
+          ].filter(Boolean) as Array<{
+            id: string;
+            label: string;
+            keywords: string;
+            icon: React.ReactNode;
+            run: () => void;
+          }>;
+
+          const matched = q
+            ? commands.filter(
+                (c) =>
+                  c.label.toLowerCase().includes(q) || c.keywords.includes(q)
+              )
+            : commands;
+
+          if (matched.length === 0) return null;
+          return (
+            <div
+              className="flex flex-wrap items-center gap-1.5 border-b px-4 py-2"
+              style={{ borderColor: 'var(--hairline)' }}
+            >
+              {matched.map((cmd) => (
+                <button
+                  key={cmd.id}
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    cmd.run();
+                  }}
+                  className="tv-btn-glass inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[11.5px] font-semibold cursor-pointer"
+                >
+                  {cmd.icon}
+                  <span>{cmd.label}</span>
+                </button>
+              ))}
+            </div>
+          );
+        })()}
+
         {/* 3. Scrollable Live Results List (max-h-[55vh]) */}
         <div
           ref={listRef}
@@ -951,11 +1044,13 @@ export function SpotlightSearchModal({
                       </div>
                     </div>
 
-                    {/* Rating Capsule + Right Chevron */}
+                    {/* Rating Capsule (hidden when Unrated) + Right Chevron */}
                     <div className="hidden shrink-0 items-center gap-2 sm:flex">
-                      <span className="tv-capsule rounded-md px-2 py-1">
-                        {entry.rating}
-                      </span>
+                      {entry.rating && entry.rating !== 'Unrated' && (
+                        <span className="tv-capsule rounded-md px-2 py-1">
+                          {entry.rating}
+                        </span>
+                      )}
                       <ChevronRight
                         className="h-4 w-4"
                         style={{ color: 'var(--label-3)' }}

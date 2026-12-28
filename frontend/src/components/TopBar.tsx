@@ -3,6 +3,7 @@ import {
   LayoutGrid,
   Menu,
   MoreHorizontal,
+  Plus,
   Search,
   SlidersHorizontal,
   WifiOff,
@@ -23,6 +24,7 @@ interface TopBarProps {
   onRetryConnect?: () => void;
   onOpenMobileMenu: () => void;
   onOpenSearch: () => void;
+  onOpenAdd?: () => void;
   onOpenHomeCustomize?: () => void;
   onToggleFilter: () => void;
   onOpenSectionManager: () => void;
@@ -48,6 +50,7 @@ export function TopBar({
   onRetryConnect,
   onOpenMobileMenu,
   onOpenSearch,
+  onOpenAdd,
   onOpenHomeCustomize,
   onToggleFilter,
   onOpenSectionManager,
@@ -153,6 +156,22 @@ export function TopBar({
             </kbd>
           </button>
 
+          {onOpenAdd && !serverOffline && (
+            <button
+              type="button"
+              data-testid="topbar-add-btn"
+              onClick={onOpenAdd}
+              aria-label="Add Entry"
+              title="Add Entry"
+              className={`${
+                isTransparentOverHero ? 'tv-hero-btn-primary' : 'tv-btn-primary'
+              } flex h-10 min-h-[40px] items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold cursor-pointer whitespace-nowrap shrink-0 sm:h-9 sm:min-h-0 sm:px-3.5`}
+            >
+              <Plus className="h-3.5 w-3.5 shrink-0" strokeWidth={2.5} />
+              <span className="hidden sm:inline">Add</span>
+            </button>
+          )}
+
           {showHomeCustomize && onOpenHomeCustomize && (
             <button
               type="button"
@@ -160,9 +179,10 @@ export function TopBar({
               onClick={onOpenHomeCustomize}
               aria-label="Customize Home"
               title="Customize Home layout"
-              className={`${glassBtn} flex h-10 w-10 min-h-[40px] items-center justify-center rounded-full cursor-pointer shrink-0 sm:h-9 sm:w-9 sm:min-h-0`}
+              className={`${glassBtn} flex h-10 min-h-[40px] items-center gap-1.5 rounded-full px-3 text-[12.5px] font-semibold cursor-pointer whitespace-nowrap shrink-0 sm:h-9 sm:min-h-0`}
             >
-              <LayoutGrid className="h-4 w-4" />
+              <LayoutGrid className="h-3.5 w-3.5 shrink-0" />
+              <span className="hidden sm:inline">Customize</span>
             </button>
           )}
 

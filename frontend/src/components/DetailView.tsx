@@ -149,6 +149,7 @@ export function DetailView({
   const [notesSaving, setNotesSaving] = useState(false);
   const [notesSavedMsg, setNotesSavedMsg] = useState<string | null>(null);
   const [showStickyBar, setShowStickyBar] = useState(false);
+  const [appearsMenuOpen, setAppearsMenuOpen] = useState(false);
   const heroSentinelRef = useRef<HTMLDivElement>(null);
 
   // Part modal (Add / Edit Season or Part)
@@ -1475,57 +1476,164 @@ export function DetailView({
                 </>
               )}
 
-              {/* Translucent Apple Blue tinted glass toggles (never solid white competing with Open Site) */}
-              <button
-                type="button"
-                data-testid="detail-toggle-home"
-                aria-pressed={entry.isHome}
-                title={entry.isHome ? 'Pinned to Home' : 'Show on Home'}
-                onClick={() =>
-                  onUpdateFlags(entry.id, { isHome: !entry.isHome })
-                }
-                className="inline-flex h-10 items-center gap-1.5 rounded-full px-3.5 text-[12.5px] font-semibold transition-all cursor-pointer whitespace-nowrap shrink-0 hover:brightness-110"
-                style={togglePillStyle(entry.isHome)}
-              >
-                <Home className="h-3.5 w-3.5" />
-                <span>Home</span>
-              </button>
+              {/* Compact "Appears on" Glass Popover (replaces 3 action-looking toggle buttons) */}
+              {(() => {
+                const activeCount =
+                  Number(entry.isHome) +
+                  Number(entry.isBanner) +
+                  Number(entry.isRewatch);
+                return (
+                  <div className="relative">
+                    <button
+                      type="button"
+                      data-testid="detail-appears-on-btn"
+                      aria-expanded={appearsMenuOpen}
+                      onClick={() => setAppearsMenuOpen((v) => !v)}
+                      className="inline-flex h-10 items-center gap-1.5 rounded-full px-3.5 text-[12.5px] font-semibold transition-all cursor-pointer whitespace-nowrap shrink-0 hover:brightness-110"
+                      style={togglePillStyle(activeCount > 0)}
+                    >
+                      <Home className="h-3.5 w-3.5" />
+                      <span>
+                        Appears on{activeCount > 0 ? ` · ${activeCount}` : ''}
+                      </span>
+                      <ChevronDown
+                        className={`h-3.5 w-3.5 transition-transform ${
+                          appearsMenuOpen ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
 
-              <button
-                type="button"
-                data-testid="detail-toggle-banner"
-                aria-pressed={entry.isBanner}
-                title={
-                  entry.isBanner ? 'Featured in Banner' : 'Feature in Banner'
-                }
-                onClick={() =>
-                  onUpdateFlags(entry.id, { isBanner: !entry.isBanner })
-                }
-                className="inline-flex h-10 items-center gap-1.5 rounded-full px-3.5 text-[12.5px] font-semibold transition-all cursor-pointer whitespace-nowrap shrink-0 hover:brightness-110"
-                style={togglePillStyle(entry.isBanner)}
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                <span>Banner</span>
-              </button>
+                    {appearsMenuOpen && (
+                      <>
+                        <button
+                          type="button"
+                          aria-label="Close appears on menu"
+                          onClick={() => setAppearsMenuOpen(false)}
+                          className="fixed inset-0 z-30 cursor-default"
+                        />
+                        <div
+                          data-testid="detail-appears-on-popover"
+                          className="tv-vibrancy-strong animate-tv-fade absolute top-12 left-0 z-40 w-56 space-y-1 rounded-[16px] p-2"
+                          style={{ border: '1px solid var(--hairline-strong)' }}
+                        >
+                          <button
+                            type="button"
+                            data-testid="detail-toggle-home"
+                            aria-pressed={entry.isHome}
+                            onClick={() =>
+                              onUpdateFlags(entry.id, { isHome: !entry.isHome })
+                            }
+                            className="flex w-full items-center justify-between gap-2 rounded-[10px] px-3 py-2 text-[13px] font-medium transition-colors hover:bg-white/10 cursor-pointer"
+                            style={{ color: 'var(--label)' }}
+                          >
+                            <span className="flex items-center gap-2">
+                              <Home className="h-3.5 w-3.5 opacity-80" />
+                              <span>Home</span>
+                            </span>
+                            <span
+                              className="flex h-5 w-9 items-center rounded-full p-0.5 transition-colors"
+                              style={{
+                                backgroundColor: entry.isHome
+                                  ? 'var(--cta-primary-bg)'
+                                  : 'var(--surface-2)',
+                              }}
+                            >
+                              <span
+                                className={`h-4 w-4 rounded-full transition-transform ${
+                                  entry.isHome ? 'translate-x-4' : 'translate-x-0'
+                                }`}
+                                style={{
+                                  backgroundColor: entry.isHome
+                                    ? 'var(--cta-primary-fg)'
+                                    : 'var(--label-2)',
+                                }}
+                              />
+                            </span>
+                          </button>
 
-              <button
-                type="button"
-                data-testid="detail-toggle-rewatch"
-                aria-pressed={entry.isRewatch}
-                title={
-                  entry.isRewatch
-                    ? `In ${catMeta.quickRewatch} shelf`
-                    : `Move to ${catMeta.quickRewatch}`
-                }
-                onClick={() =>
-                  onUpdateFlags(entry.id, { isRewatch: !entry.isRewatch })
-                }
-                className="inline-flex h-10 items-center gap-1.5 rounded-full px-3.5 text-[12.5px] font-semibold transition-all cursor-pointer whitespace-nowrap shrink-0 hover:brightness-110"
-                style={togglePillStyle(entry.isRewatch)}
-              >
-                <Repeat className="h-3.5 w-3.5" />
-                <span>{catMeta.quickRewatch}</span>
-              </button>
+                          <button
+                            type="button"
+                            data-testid="detail-toggle-banner"
+                            aria-pressed={entry.isBanner}
+                            onClick={() =>
+                              onUpdateFlags(entry.id, {
+                                isBanner: !entry.isBanner,
+                              })
+                            }
+                            className="flex w-full items-center justify-between gap-2 rounded-[10px] px-3 py-2 text-[13px] font-medium transition-colors hover:bg-white/10 cursor-pointer"
+                            style={{ color: 'var(--label)' }}
+                          >
+                            <span className="flex items-center gap-2">
+                              <Sparkles className="h-3.5 w-3.5 opacity-80" />
+                              <span>Banner</span>
+                            </span>
+                            <span
+                              className="flex h-5 w-9 items-center rounded-full p-0.5 transition-colors"
+                              style={{
+                                backgroundColor: entry.isBanner
+                                  ? 'var(--cta-primary-bg)'
+                                  : 'var(--surface-2)',
+                              }}
+                            >
+                              <span
+                                className={`h-4 w-4 rounded-full transition-transform ${
+                                  entry.isBanner
+                                    ? 'translate-x-4'
+                                    : 'translate-x-0'
+                                }`}
+                                style={{
+                                  backgroundColor: entry.isBanner
+                                    ? 'var(--cta-primary-fg)'
+                                    : 'var(--label-2)',
+                                }}
+                              />
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            data-testid="detail-toggle-rewatch"
+                            aria-pressed={entry.isRewatch}
+                            onClick={() =>
+                              onUpdateFlags(entry.id, {
+                                isRewatch: !entry.isRewatch,
+                              })
+                            }
+                            className="flex w-full items-center justify-between gap-2 rounded-[10px] px-3 py-2 text-[13px] font-medium transition-colors hover:bg-white/10 cursor-pointer"
+                            style={{ color: 'var(--label)' }}
+                          >
+                            <span className="flex items-center gap-2">
+                              <Repeat className="h-3.5 w-3.5 opacity-80" />
+                              <span>{catMeta.quickRewatch}</span>
+                            </span>
+                            <span
+                              className="flex h-5 w-9 items-center rounded-full p-0.5 transition-colors"
+                              style={{
+                                backgroundColor: entry.isRewatch
+                                  ? 'var(--cta-primary-bg)'
+                                  : 'var(--surface-2)',
+                              }}
+                            >
+                              <span
+                                className={`h-4 w-4 rounded-full transition-transform ${
+                                  entry.isRewatch
+                                    ? 'translate-x-4'
+                                    : 'translate-x-0'
+                                }`}
+                                style={{
+                                  backgroundColor: entry.isRewatch
+                                    ? 'var(--cta-primary-fg)'
+                                    : 'var(--label-2)',
+                                }}
+                              />
+                            </span>
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
             </div>
           </div>

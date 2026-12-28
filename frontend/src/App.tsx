@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { BookOpen, Film, Home, Music, Tv } from 'lucide-react';
 import { CategoryView } from './components/CategoryView';
 import { DetailView } from './components/DetailView';
 import { EntryModal, type EntryFormPayload } from './components/EntryModal';
@@ -1500,7 +1501,7 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
         ref={mainScrollRef}
         data-testid="main-scroll-pane"
         className={`tv-main-scroll relative flex h-full min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden ${
-          hasMiniPlayer ? 'pb-24' : ''
+          hasMiniPlayer ? 'pb-40 lg:pb-24' : 'pb-20 lg:pb-0'
         }`}
       >
         {route.view !== 'detail' && (
@@ -1518,6 +1519,7 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
             onRetryConnect={() => void hydrateFromServer({ manualRetry: true })}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
             onOpenSearch={() => setSpotlightOpen(true)}
+            onOpenAdd={() => openAddModal()}
             onOpenHomeCustomize={() => setHomeCustomizeOpen(true)}
             onToggleFilter={() => setCategoryFilterOpen((v) => !v)}
             onOpenSectionManager={() => {
@@ -1648,6 +1650,77 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
         </div>
       </main>
 
+      {/* Mobile Bottom Glass Tab Bar (Home · Anime · Manga · Movies · Music) */}
+      <nav
+        aria-label="Mobile navigation"
+        data-testid="mobile-bottom-tab-bar"
+        className="tv-vibrancy-strong fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t px-1 pt-1.5 lg:hidden"
+        style={{
+          borderColor: 'var(--hairline)',
+          paddingBottom: 'max(env(safe-area-inset-bottom, 6px), 6px)',
+        }}
+      >
+        {(
+          [
+            {
+              key: 'home',
+              label: 'Home',
+              active: route.view === 'home',
+              icon: <Home className="h-[18px] w-[18px]" strokeWidth={1.9} />,
+              onClick: () => navigate({ view: 'home' }),
+            },
+            {
+              key: 'anime',
+              label: 'Anime',
+              active: route.view === 'category' && route.category === 'anime',
+              icon: <Tv className="h-[18px] w-[18px]" strokeWidth={1.9} />,
+              onClick: () => navigate({ view: 'category', category: 'anime' }),
+            },
+            {
+              key: 'manga',
+              label: 'Manga',
+              active: route.view === 'category' && route.category === 'manga',
+              icon: <BookOpen className="h-[18px] w-[18px]" strokeWidth={1.9} />,
+              onClick: () => navigate({ view: 'category', category: 'manga' }),
+            },
+            {
+              key: 'movie',
+              label: 'Movies',
+              active: route.view === 'category' && route.category === 'movie',
+              icon: <Film className="h-[18px] w-[18px]" strokeWidth={1.9} />,
+              onClick: () => navigate({ view: 'category', category: 'movie' }),
+            },
+            ...(musicTabVisible
+              ? [
+                  {
+                    key: 'music',
+                    label: 'Music',
+                    active: route.view === 'music',
+                    icon: <Music className="h-[18px] w-[18px]" strokeWidth={1.9} />,
+                    onClick: () => navigate({ view: 'music' }),
+                  },
+                ]
+              : []),
+          ]
+        ).map((item) => (
+          <button
+            key={item.key}
+            type="button"
+            onClick={item.onClick}
+            aria-current={item.active ? 'page' : undefined}
+            className="flex min-h-[44px] flex-1 flex-col items-center justify-center gap-0.5 rounded-[10px] transition-colors cursor-pointer"
+            style={{
+              color: item.active ? 'var(--label)' : 'var(--label-3)',
+            }}
+          >
+            {item.icon}
+            <span className="text-[10px] font-semibold leading-none">
+              {item.label}
+            </span>
+          </button>
+        ))}
+      </nav>
+
       {/* In-Place macOS Spotlight Search Command Palette Overlay */}
       <HomeCustomizeDrawer
         open={homeCustomizeOpen}
@@ -1661,6 +1734,29 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
         state={state}
         onClose={() => setSpotlightOpen(false)}
         onOpenEntry={openEntryDetail}
+        onAddEntry={serverOffline ? undefined : () => openAddModal()}
+        onOpenSettings={() => navigate({ view: 'settings' })}
+        onToggleTheme={() =>
+          handleChangeTheme(resolved === 'dark' ? 'light' : 'dark')
+        }
+        onOpenHomeCustomize={() => {
+          navigate({ view: 'home' });
+          setHomeCustomizeOpen(true);
+        }}
+        onRunBackup={
+          serverOffline
+            ? undefined
+            : () => {
+                void apiClient
+                  .backupsRun()
+                  .then(() => showNotice('Snapshot created'))
+                  .catch((err) =>
+                    showNotice(
+                      `Backup failed: ${err instanceof Error ? err.message : 'error'}`
+                    )
+                  );
+              }
+        }
       />
 
       {/* Add / Edit Entry Frosted-Glass Modal */}

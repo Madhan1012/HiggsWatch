@@ -242,7 +242,7 @@ export function MusicMiniPlayer({ sidebarCollapsed = false }: MusicMiniPlayerPro
           data-testid="music-mini-player"
           role="region"
           aria-label="Music Mini Player"
-          className={`fixed right-0 bottom-0 left-0 z-[40] min-h-[76px] border-t px-4 py-2.5 backdrop-blur-xl transition-[left] duration-200 ease-out sm:min-h-[82px] sm:px-5 ${
+          className={`fixed right-0 bottom-[calc(58px+env(safe-area-inset-bottom,0px))] left-0 z-[40] min-h-[76px] border-t px-4 py-2.5 backdrop-blur-xl transition-[left] duration-200 ease-out sm:min-h-[82px] sm:px-5 lg:bottom-0 ${
             sidebarCollapsed ? 'lg:left-[68px]' : 'lg:left-[236px]'
           }`}
           style={{

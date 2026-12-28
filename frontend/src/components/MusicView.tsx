@@ -126,6 +126,7 @@ export function MusicView({
   const [importProgress, setImportProgress] = useState<ZipImportProgress | null>(null);
   const [importToast, setImportToast] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
+  const [showOfflineCardDesktop, setShowOfflineCardDesktop] = useState(false);
   const zipInputRef = useRef<HTMLInputElement | null>(null);
 
   // Track cover Blob Object URLs created by this view so we can revoke cleanly
@@ -675,7 +676,7 @@ export function MusicView({
     return (
       <div
         data-testid="music-collection-view"
-        className="mx-auto w-full max-w-[1280px] space-y-6 px-4 py-6 sm:px-6 lg:px-8"
+        className="w-full space-y-6 px-4 py-6 sm:px-6 lg:px-8"
       >
         {hiddenZipInput}
 
@@ -830,17 +831,26 @@ export function MusicView({
     );
   }
 
+  const showOfflineBanner =
+    showOfflineCardDesktop ||
+    Boolean(importProgress) ||
+    Boolean(importToast) ||
+    Boolean(importError) ||
+    offlineOnly;
+
   return (
     <div
       data-testid="music-view"
-      className="mx-auto w-full max-w-[1280px] space-y-5 px-4 py-6 sm:px-6 lg:px-8"
+      className="w-full space-y-5 px-4 py-6 sm:px-6 lg:px-8"
     >
       {hiddenZipInput}
 
-      {/* Frosted Offline Music.zip Import Card */}
+      {/* Frosted Offline Music.zip Import Card (always visible on mobile; toggleable on desktop) */}
       <div
         data-testid="offline-music-card"
-        className="tv-glass-panel flex flex-col gap-3 rounded-[20px] p-4 sm:flex-row sm:items-center sm:justify-between"
+        className={`tv-glass-panel flex-col gap-3 rounded-[20px] p-4 sm:flex-row sm:items-center sm:justify-between ${
+          showOfflineBanner ? 'flex' : 'flex sm:hidden'
+        }`}
       >
         <div className="flex min-w-0 items-start gap-3">
           <div
@@ -1068,6 +1078,19 @@ export function MusicView({
               }}
             />
           </div>
+
+          {!offlineOnly && (
+            <button
+              type="button"
+              onClick={() => setShowOfflineCardDesktop((v) => !v)}
+              aria-pressed={showOfflineCardDesktop}
+              title="Offline Music.zip import"
+              className="tv-btn-glass hidden h-10 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-[12.5px] font-semibold cursor-pointer sm:inline-flex"
+            >
+              <FolderArchive className="h-3.5 w-3.5" />
+              <span>Offline ZIP</span>
+            </button>
+          )}
         </div>
       </div>
 
