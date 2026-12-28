@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"higgswatch/internal/jellyfin"
 	"higgswatch/internal/music"
 )
 
@@ -85,6 +86,20 @@ func jellyfinMusicArtURL(itemID string, hasArt bool) string {
 	return "/api/v1/jellyfin/music/image/" + url.PathEscape(itemID)
 }
 
+func jellyfinTrackArtURL(t jellyfin.MusicTrack, fallbackAlbumID string) string {
+	if t.HasOwnArtwork && strings.TrimSpace(t.ID) != "" {
+		return jellyfinMusicArtURL(t.ID, true)
+	}
+	albumID := strings.TrimSpace(t.AlbumID)
+	if albumID == "" {
+		albumID = strings.TrimSpace(fallbackAlbumID)
+	}
+	if albumID != "" && (t.HasArtwork || fallbackAlbumID != "") {
+		return jellyfinMusicArtURL(albumID, true)
+	}
+	return jellyfinMusicArtURL(t.ID, t.HasArtwork)
+}
+
 func jellyfinAudioURL(itemID string) string {
 	return "/api/v1/jellyfin/audio/" + url.PathEscape(itemID) + "/stream"
 }
@@ -158,10 +173,6 @@ func (h *Handler) handleMusicPlaylistTracks(w http.ResponseWriter, r *http.Reque
 		}
 		out := make([]musicTrackDTO, 0, len(tracks))
 		for _, t := range tracks {
-			artID := t.ID
-			if t.AlbumID != "" {
-				artID = t.AlbumID
-			}
 			out = append(out, musicTrackDTO{
 				ID:          t.ID,
 				Source:      "jellyfin",
@@ -172,7 +183,7 @@ func (h *Handler) handleMusicPlaylistTracks(w http.ResponseWriter, r *http.Reque
 				TrackNumber: t.TrackNumber,
 				DurationSec: t.DurationSec,
 				StreamURL:   jellyfinAudioURL(t.ID),
-				ArtworkURL:  jellyfinMusicArtURL(artID, t.HasArtwork || t.AlbumID != ""),
+				ArtworkURL:  jellyfinTrackArtURL(t, ""),
 			})
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"tracks": out})
@@ -257,7 +268,7 @@ func (h *Handler) handleMusicAlbumTracks(w http.ResponseWriter, r *http.Request)
 			TrackNumber: t.TrackNumber,
 			DurationSec: t.DurationSec,
 			StreamURL:   jellyfinAudioURL(t.ID),
-			ArtworkURL:  jellyfinMusicArtURL(id, true),
+			ArtworkURL:  jellyfinTrackArtURL(t, id),
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"tracks": out})
@@ -302,10 +313,6 @@ func (h *Handler) handleMusicArtistTracks(w http.ResponseWriter, r *http.Request
 	}
 	out := make([]musicTrackDTO, 0, len(tracks))
 	for _, t := range tracks {
-		artID := t.ID
-		if t.AlbumID != "" {
-			artID = t.AlbumID
-		}
 		out = append(out, musicTrackDTO{
 			ID:          t.ID,
 			Source:      "jellyfin",
@@ -316,7 +323,7 @@ func (h *Handler) handleMusicArtistTracks(w http.ResponseWriter, r *http.Request
 			TrackNumber: t.TrackNumber,
 			DurationSec: t.DurationSec,
 			StreamURL:   jellyfinAudioURL(t.ID),
-			ArtworkURL:  jellyfinMusicArtURL(artID, t.HasArtwork || t.AlbumID != ""),
+			ArtworkURL:  jellyfinTrackArtURL(t, ""),
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"tracks": out})
@@ -351,10 +358,6 @@ func (h *Handler) handleMusicTracks(w http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			total += jfTotal
 			for _, t := range tracks {
-				artID := t.ID
-				if t.AlbumID != "" {
-					artID = t.AlbumID
-				}
 				out = append(out, musicTrackDTO{
 					ID:          t.ID,
 					Source:      "jellyfin",
@@ -365,7 +368,7 @@ func (h *Handler) handleMusicTracks(w http.ResponseWriter, r *http.Request) {
 					TrackNumber: t.TrackNumber,
 					DurationSec: t.DurationSec,
 					StreamURL:   jellyfinAudioURL(t.ID),
-					ArtworkURL:  jellyfinMusicArtURL(artID, t.HasArtwork || t.AlbumID != ""),
+					ArtworkURL:  jellyfinTrackArtURL(t, ""),
 				})
 			}
 		}

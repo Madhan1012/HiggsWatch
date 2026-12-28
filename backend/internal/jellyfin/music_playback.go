@@ -62,14 +62,15 @@ type MusicArtist struct {
 
 // MusicTrack is a read-only Jellyfin Audio item.
 type MusicTrack struct {
-	ID          string `json:"id"`
-	Title       string `json:"title"`
-	Artist      string `json:"artist,omitempty"`
-	Album       string `json:"album,omitempty"`
-	AlbumID     string `json:"albumId,omitempty"`
-	TrackNumber int    `json:"trackNumber,omitempty"`
-	DurationSec int    `json:"durationSec,omitempty"`
-	HasArtwork  bool   `json:"hasArtwork"`
+	ID            string `json:"id"`
+	Title         string `json:"title"`
+	Artist        string `json:"artist,omitempty"`
+	Album         string `json:"album,omitempty"`
+	AlbumID       string `json:"albumId,omitempty"`
+	TrackNumber   int    `json:"trackNumber,omitempty"`
+	DurationSec   int    `json:"durationSec,omitempty"`
+	HasArtwork    bool   `json:"hasArtwork"`
+	HasOwnArtwork bool   `json:"hasOwnArtwork,omitempty"`
 }
 
 // ResolveUserID returns cfg.UserID if set, else queries GET /Users and returns the first user's ID.
@@ -206,11 +207,12 @@ func firstArtist(artists []string, albumArtist string) string {
 	return strings.TrimSpace(albumArtist)
 }
 
+func hasOwnPrimaryArt(it musicItemRaw) bool {
+	return len(it.ImageTags) > 0 && strings.TrimSpace(it.ImageTags["Primary"]) != ""
+}
+
 func hasPrimaryArt(it musicItemRaw) bool {
-	if len(it.ImageTags) > 0 && it.ImageTags["Primary"] != "" {
-		return true
-	}
-	return strings.TrimSpace(it.AlbumPrimary) != ""
+	return hasOwnPrimaryArt(it) || strings.TrimSpace(it.AlbumPrimary) != ""
 }
 
 func (c *Client) userItemsPrefix(ctx context.Context, cfg Config) (string, string) {
@@ -390,15 +392,17 @@ func mapMusicTracks(items []musicItemRaw) []MusicTrack {
 		if it.IndexNumber != nil {
 			num = *it.IndexNumber
 		}
+		ownArt := hasOwnPrimaryArt(it)
 		out = append(out, MusicTrack{
-			ID:          it.ID,
-			Title:       it.Name,
-			Artist:      firstArtist(it.Artists, it.AlbumArtist),
-			Album:       it.Album,
-			AlbumID:     it.AlbumID,
-			TrackNumber: num,
-			DurationSec: ticksToSec(it.RunTimeTicks),
-			HasArtwork:  hasPrimaryArt(it),
+			ID:            it.ID,
+			Title:         it.Name,
+			Artist:        firstArtist(it.Artists, it.AlbumArtist),
+			Album:         it.Album,
+			AlbumID:       it.AlbumID,
+			TrackNumber:   num,
+			DurationSec:   ticksToSec(it.RunTimeTicks),
+			HasArtwork:    ownArt || strings.TrimSpace(it.AlbumPrimary) != "",
+			HasOwnArtwork: ownArt,
 		})
 	}
 	return out

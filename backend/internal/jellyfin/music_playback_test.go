@@ -33,7 +33,8 @@ func TestPlaybackInfoAndMusicPlaylists(t *testing.T) {
 			]}`))
 		case r.URL.Path == "/Playlists/pl-music/Items":
 			w.Write([]byte(`{"Items":[
-				{"Id":"tr-1","Name":"Idol","Type":"Audio","MediaType":"Audio","Artists":["YOASOBI"],"Album":"THE BOOK","AlbumId":"alb-1","IndexNumber":1,"RunTimeTicks":2130000000,"ImageTags":{"Primary":"t1"}}
+				{"Id":"tr-1","Name":"Idol","Type":"Audio","MediaType":"Audio","Artists":["YOASOBI"],"Album":"THE BOOK","AlbumId":"alb-1","IndexNumber":1,"RunTimeTicks":2130000000,"ImageTags":{"Primary":"t1"}},
+				{"Id":"tr-2","Name":"AlbumArtOnly","Type":"Audio","MediaType":"Audio","Artists":["YOASOBI"],"Album":"THE BOOK","AlbumId":"alb-1","IndexNumber":2,"RunTimeTicks":1800000000,"AlbumPrimaryImageTag":"alb-tag"}
 			]}`))
 		case r.URL.Path == "/Items/Counts":
 			w.Write([]byte(`{"MovieCount":12,"SeriesCount":18,"AlbumCount":20,"SongCount":250}`))
@@ -69,8 +70,14 @@ func TestPlaybackInfoAndMusicPlaylists(t *testing.T) {
 	}
 
 	tracks, err := c.GetPlaylistTracks(context.Background(), cfg, "pl-music")
-	if err != nil || len(tracks) != 1 || tracks[0].Title != "Idol" || tracks[0].Artist != "YOASOBI" || tracks[0].DurationSec != 213 {
+	if err != nil || len(tracks) != 2 || tracks[0].Title != "Idol" || tracks[0].Artist != "YOASOBI" || tracks[0].DurationSec != 213 {
 		t.Fatalf("GetPlaylistTracks = %+v, err=%v", tracks, err)
+	}
+	if !tracks[0].HasOwnArtwork || !tracks[0].HasArtwork {
+		t.Fatalf("expected tr-1 to have own and primary artwork, got %+v", tracks[0])
+	}
+	if tracks[1].HasOwnArtwork || !tracks[1].HasArtwork {
+		t.Fatalf("expected tr-2 to fall back to album artwork only, got %+v", tracks[1])
 	}
 }
 
