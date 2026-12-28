@@ -165,7 +165,7 @@ export function TopBar({
               title="Add Entry"
               className={`${
                 isTransparentOverHero ? 'tv-hero-btn-primary' : 'tv-btn-primary'
-              } flex h-10 min-h-[40px] items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold cursor-pointer whitespace-nowrap shrink-0 sm:h-9 sm:min-h-0 sm:px-3.5`}
+              } flex h-10 min-h-[40px] items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold cursor-pointer whitespace-nowrap shrink-0 sm:h-9 sm:min-h-0 sm:px-3.5 lg:hidden`}
             >
               <Plus className="h-3.5 w-3.5 shrink-0" strokeWidth={2.5} />
               <span className="hidden sm:inline">Add</span>
