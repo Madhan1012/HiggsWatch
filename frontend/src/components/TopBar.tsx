@@ -192,7 +192,7 @@ export function TopBar({
               onClick={onOpenSectionManager}
               aria-label="Manage sections and columns"
               title="Manage sections and columns"
-              className={`${glassBtn} flex h-9 w-9 items-center justify-center rounded-full cursor-pointer shrink-0`}
+              className={`${glassBtn} hidden h-9 w-9 items-center justify-center rounded-full cursor-pointer shrink-0 lg:inline-flex`}
             >
               <MoreHorizontal className="h-4 w-4" />
             </button>

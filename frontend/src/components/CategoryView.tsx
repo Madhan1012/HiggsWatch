@@ -1099,6 +1099,24 @@ export function CategoryView({
                   <span>Reset filters</span>
                 </button>
               )}
+
+              {/* Mobile-only Manage Sections & Columns row (moved out of crowded mobile top bar) */}
+              <div
+                className="pt-4 lg:hidden"
+                style={{ borderTop: '1px solid var(--hairline)' }}
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    onCloseFilterRail?.();
+                    onOpenSectionManager(category);
+                  }}
+                  className="tv-btn-glass flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full px-4 text-[13px] font-semibold cursor-pointer"
+                >
+                  <Columns3 className="h-4 w-4" />
+                  <span>Manage sections &amp; columns</span>
+                </button>
+              </div>
               </div>
             </aside>
           </>
