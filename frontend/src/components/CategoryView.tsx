@@ -104,6 +104,20 @@ export function CategoryView({
   const [selectedCustomSectionIds, setSelectedCustomSectionIds] = useState<string[]>([]);
   const [otherSectionsExpanded, setOtherSectionsExpanded] = useState(false);
 
+  const persistSectionChoice = (
+    slot: QuickStatusSlot | 'custom' | 'all',
+    customIds: string[] = []
+  ) => {
+    try {
+      window.localStorage.setItem(
+        `higgswatch_last_section_${category}`,
+        JSON.stringify({ slot, customIds })
+      );
+    } catch {
+      // ignore storage errors
+    }
+  };
+
   const [selectedSubcategory, setSelectedSubcategory] = useState<string>('all');
   const [selectedLabels, setSelectedLabels] = useState<string[]>([]);
   const [selectedRating, setSelectedRating] = useState<RatingTier | 'all'>('all');
@@ -124,9 +138,33 @@ export function CategoryView({
   const [draggingSectionId, setDraggingSectionId] = useState<string | null>(null);
 
   useEffect(() => {
-    setUserSelectedSlot(false);
-    setQuickSlot(category === 'movie' ? 'to_watch' : 'watching');
-    setSelectedCustomSectionIds([]);
+    let restored = false;
+    try {
+      const raw = window.localStorage.getItem(
+        `higgswatch_last_section_${category}`
+      );
+      if (raw) {
+        const parsed = JSON.parse(raw) as {
+          slot?: QuickStatusSlot | 'custom' | 'all';
+          customIds?: string[];
+        };
+        if (parsed.slot) {
+          setQuickSlot(parsed.slot);
+          setSelectedCustomSectionIds(
+            Array.isArray(parsed.customIds) ? parsed.customIds : []
+          );
+          setUserSelectedSlot(true);
+          restored = true;
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    if (!restored) {
+      setUserSelectedSlot(false);
+      setQuickSlot(category === 'movie' ? 'to_watch' : 'watching');
+      setSelectedCustomSectionIds([]);
+    }
     setOtherSectionsExpanded(false);
     setSelectedSubcategory('all');
     setSelectedLabels([]);
@@ -271,11 +309,11 @@ export function CategoryView({
     selectedRating !== 'all' ||
     selectedLabels.length > 0;
 
-  // Close mobile filter drawer on Escape
+  // Close filter popover/drawer on Escape
   useEffect(() => {
     if (!filterRailOpen || !onCloseFilterRail) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && window.matchMedia('(max-width: 1023px)').matches) {
+      if (e.key === 'Escape') {
         onCloseFilterRail();
       }
     };
@@ -350,42 +388,39 @@ export function CategoryView({
 
   const isManga = category === 'manga';
   const gridColsClass = isManga
-    ? filterRailOpen
-      ? 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5'
-      : 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 2xl:grid-cols-6'
-    : filterRailOpen
-    ? 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4'
-    : 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5';
+    ? 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 2xl:grid-cols-6'
+    : 'grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5';
 
   return (
     <div
       data-testid={`category-view-${category}`}
       className={`flex flex-1 flex-col ${viewMode === 'kanban' ? 'pb-3' : 'pb-16'}`}
     >
-      {/* Full-bleed (Dark) or Rounded Floating (Light) Category Hero Banner (hidden in Kanban view) */}
+      {/* Compact Category Hero Banner (hidden in Kanban view; full hero stays on Home) */}
       {viewMode !== 'kanban' && bannerEntries.length > 0 && (
         <HeroBanner
           entries={bannerEntries}
           sections={state.sections}
           resolvedTheme={resolvedTheme}
+          compact
           onOpenEntry={onOpenEntry}
         />
       )}
 
-      {/* Main Content Area: Full-Width Apple TV Shelves (left) + Sleek Collapsible Right Filter Rail */}
-      <div className="flex w-full flex-1 flex-col gap-6 px-4 pt-4 md:px-6 lg:flex-row lg:px-8 lg:pt-5">
-        {/* Primary Full-Width Apple TV Shelves Column */}
+      {/* Full-Width Apple TV Shelves (Filter opens as glass popover/sheet) */}
+      <div className="flex w-full flex-1 flex-col px-4 pt-4 md:px-6 lg:px-8 lg:pt-5">
         <div className="min-w-0 flex-1 space-y-5">
-          {/* Category Toolbar: Quick Status Pills (List mode) + View Toggle (List / Kanban) + Manage Sections */}
+          {/* Category Toolbar: Single Section Segmented Bar + Active Filter Chips + View Toggle */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2.5">
               {viewMode === 'list' && (
                 <div
                   role="tablist"
-                  aria-label={`${catMeta.plural} quick status filter`}
-                  className="inline-flex items-center gap-0.5 rounded-full p-1"
+                  aria-label={`${catMeta.plural} section filter`}
+                  className="relative inline-flex flex-wrap items-center gap-0.5 rounded-full p-1"
                   style={{
                     backgroundColor: 'var(--seg-track)',
+                    boxShadow: 'inset 0 0 0 1px var(--hairline)',
                   }}
                 >
                   {quickTabs.map((tab) => {
@@ -403,6 +438,8 @@ export function CategoryView({
                           setUserSelectedSlot(true);
                           setQuickSlot(tab.slot);
                           setSelectedCustomSectionIds([]);
+                          setOtherSectionsExpanded(false);
+                          persistSectionChoice(tab.slot);
                         }}
                         className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[13px] font-semibold transition-all duration-200 cursor-pointer whitespace-nowrap"
                         style={{
@@ -425,6 +462,130 @@ export function CategoryView({
                       </button>
                     );
                   })}
+
+                  {/* Overflow More / All Sections Popover inside the single section bar */}
+                  {otherSections.length > 0 && (
+                    <div className="relative">
+                      <button
+                        type="button"
+                        aria-expanded={otherSectionsExpanded}
+                        aria-label="More sections"
+                        onClick={() => setOtherSectionsExpanded((v) => !v)}
+                        className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[13px] font-semibold transition-all duration-200 cursor-pointer whitespace-nowrap"
+                        style={{
+                          backgroundColor:
+                            quickSlot === 'custom' || quickSlot === 'all'
+                              ? 'var(--seg-thumb)'
+                              : 'transparent',
+                          color:
+                            quickSlot === 'custom' || quickSlot === 'all'
+                              ? 'var(--seg-thumb-fg)'
+                              : 'var(--seg-inactive-fg)',
+                          boxShadow:
+                            quickSlot === 'custom' || quickSlot === 'all'
+                              ? 'var(--seg-thumb-shadow)'
+                              : 'none',
+                        }}
+                      >
+                        <span>
+                          {quickSlot === 'all'
+                            ? 'All'
+                            : quickSlot === 'custom' &&
+                              selectedCustomSectionIds.length === 1
+                            ? sections.find(
+                                (s) => s.id === selectedCustomSectionIds[0]
+                              )?.name ?? 'More'
+                            : 'More'}
+                        </span>
+                        <ChevronDown
+                          className={`h-3.5 w-3.5 transition-transform ${
+                            otherSectionsExpanded ? 'rotate-180' : ''
+                          }`}
+                        />
+                      </button>
+
+                      {otherSectionsExpanded && (
+                        <>
+                          <button
+                            type="button"
+                            aria-label="Close sections menu"
+                            onClick={() => setOtherSectionsExpanded(false)}
+                            className="fixed inset-0 z-30 cursor-default"
+                          />
+                          <div
+                            className="tv-vibrancy-strong animate-tv-fade absolute top-11 left-0 z-40 w-52 space-y-0.5 rounded-[16px] p-1.5"
+                            style={{ border: '1px solid var(--hairline-strong)' }}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setUserSelectedSlot(true);
+                                setQuickSlot('all');
+                                setSelectedCustomSectionIds([]);
+                                setOtherSectionsExpanded(false);
+                                persistSectionChoice('all');
+                              }}
+                              className="flex w-full items-center justify-between rounded-[10px] px-2.5 py-2 text-[12.5px] font-semibold transition-colors cursor-pointer"
+                              style={{
+                                backgroundColor:
+                                  quickSlot === 'all'
+                                    ? 'var(--sidebar-active-bg)'
+                                    : 'transparent',
+                                color:
+                                  quickSlot === 'all'
+                                    ? 'var(--label)'
+                                    : 'var(--label-2)',
+                              }}
+                            >
+                              <span>All Sections</span>
+                              <span className="tabular-nums text-[11px] opacity-70">
+                                {filteredEntries.length}
+                              </span>
+                            </button>
+                            {otherSections.map((sec) => {
+                              const active =
+                                quickSlot === 'custom' &&
+                                selectedCustomSectionIds.includes(sec.id);
+                              const count = sectionCountMap.get(sec.id) ?? 0;
+                              return (
+                                <button
+                                  key={sec.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setUserSelectedSlot(true);
+                                    setQuickSlot('custom');
+                                    setSelectedCustomSectionIds([sec.id]);
+                                    setOtherSectionsExpanded(false);
+                                    persistSectionChoice('custom', [sec.id]);
+                                  }}
+                                  className="flex w-full items-center justify-between rounded-[10px] px-2.5 py-2 text-[12.5px] font-medium transition-colors cursor-pointer"
+                                  style={{
+                                    backgroundColor: active
+                                      ? 'var(--sidebar-active-bg)'
+                                      : 'transparent',
+                                    color: active
+                                      ? 'var(--label)'
+                                      : 'var(--label-2)',
+                                  }}
+                                >
+                                  <span className="flex min-w-0 items-center gap-2">
+                                    <SectionIcon
+                                      icon={sec.icon}
+                                      className="h-3.5 w-3.5 shrink-0"
+                                    />
+                                    <span className="truncate">{sec.name}</span>
+                                  </span>
+                                  <span className="tabular-nums text-[11px] opacity-70">
+                                    {count}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -738,181 +899,45 @@ export function CategoryView({
           )}
         </div>
 
-        {/* Frosted Right-Side Filter Rail (Slide-over drawer <lg, sticky right rail >=lg) */}
+        {/* Glass Filter Popover (desktop) / Slide-Over Sheet (mobile) — zero permanent 230px rail */}
         {filterRailOpen && (
           <>
-            {/* Mobile / Tablet Portrait Backdrop */}
             <button
               type="button"
               aria-label="Close filters backdrop"
               onClick={() => onCloseFilterRail?.()}
-              className="animate-tv-fade fixed inset-0 z-[65] backdrop-blur-[8px] lg:hidden"
+              className="animate-tv-fade fixed inset-0 z-[65] backdrop-blur-[6px] lg:backdrop-blur-none"
               style={{ backgroundColor: 'var(--backdrop)' }}
             />
             <aside
               aria-label="Category filters"
               data-testid="category-filter-rail"
-              className="animate-tv-slide-right fixed inset-y-0 right-0 z-[70] flex w-[min(86vw,320px)] flex-col overflow-hidden border-l border-[var(--hairline-strong)] shadow-[var(--shadow-modal)] lg:static lg:z-auto lg:block lg:h-auto lg:w-[230px] lg:shrink-0 lg:overflow-visible lg:border-l-0 lg:shadow-none"
+              className="tv-vibrancy-strong animate-tv-slide-right fixed inset-y-0 right-0 z-[70] flex w-[min(86vw,320px)] flex-col overflow-hidden border-l border-[var(--hairline-strong)] lg:inset-y-auto lg:top-16 lg:right-6 lg:max-h-[calc(100dvh-96px)] lg:w-[300px] lg:rounded-[20px] lg:border"
             >
-              {/* Mobile Drawer Header */}
+              {/* Popover / Sheet Header */}
               <div
-                className="tv-vibrancy-strong flex shrink-0 items-center justify-between gap-3 px-4 py-3.5 pt-[max(14px,env(safe-area-inset-top))] lg:hidden"
+                className="flex shrink-0 items-center justify-between gap-3 px-4 py-3.5 pt-[max(14px,env(safe-area-inset-top))] lg:pt-3.5"
                 style={{ borderBottom: '1px solid var(--hairline)' }}
               >
                 <span
-                  className="font-display text-[16px] font-bold"
+                  className="font-display text-[15px] font-bold"
                   style={{ color: 'var(--label)' }}
                 >
-                  Filters
+                  Filters & Sort
                 </span>
                 <button
                   type="button"
                   aria-label="Close filters"
                   onClick={() => onCloseFilterRail?.()}
-                  className="tv-btn-icon-glass flex h-9 w-9 items-center justify-center cursor-pointer"
+                  className="tv-btn-icon-glass flex h-8 w-8 items-center justify-center cursor-pointer"
                 >
                   <X className="h-4 w-4" />
                 </button>
               </div>
 
-              <div className="tv-vibrancy-strong tv-main-scroll flex-1 space-y-5 overflow-y-auto p-4 pb-[max(20px,env(safe-area-inset-bottom))] lg:sticky lg:top-20 lg:flex-none lg:overflow-visible lg:rounded-[20px] lg:border lg:border-[var(--glass-panel-border)] lg:pb-5">
-              {/* Quick Status & Collapsible Other Sections (hidden in Kanban board mode where all sections are columns) */}
-              {viewMode !== 'kanban' && (
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <span
-                    className="text-[11px] font-semibold uppercase tracking-[0.06em]"
-                    style={{ color: 'var(--label-3)' }}
-                  >
-                    Sections
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setQuickSlot((prev) =>
-                        prev === 'all' ? defaultQuickSlot : 'all'
-                      )
-                    }
-                    className="text-[11.5px] font-semibold cursor-pointer transition-opacity hover:opacity-75"
-                    style={{ color: 'var(--label)' }}
-                  >
-                    {quickSlot === 'all' ? 'Focused' : 'Show all'}
-                  </button>
-                </div>
-
-                <div className="space-y-0.5">
-                  {quickTabs.map((item) => {
-                    const active = quickSlot === item.slot;
-                    const count = item.sectionId
-                      ? sectionCountMap.get(item.sectionId) ?? 0
-                      : 0;
-                    const secObj = sections.find((s) => s.id === item.sectionId);
-                    return (
-                      <button
-                        key={item.slot}
-                        type="button"
-                        onClick={() => {
-                          setUserSelectedSlot(true);
-                          setQuickSlot(item.slot);
-                          setSelectedCustomSectionIds([]);
-                        }}
-                        className="flex w-full items-center justify-between rounded-[9px] px-2.5 py-1.5 text-[13px] font-medium transition-colors cursor-pointer"
-                        style={{
-                          backgroundColor: active
-                            ? 'var(--sidebar-active-bg)'
-                            : 'transparent',
-                          color: active ? 'var(--label)' : 'var(--label-2)',
-                        }}
-                      >
-                        <span className="flex min-w-0 items-center gap-2">
-                          {secObj && (
-                            <span style={{ color: active ? 'var(--label)' : 'var(--label-2)' }}>
-                              <SectionIcon
-                                icon={secObj.icon}
-                                className="h-3.5 w-3.5"
-                              />
-                            </span>
-                          )}
-                          <span className="truncate">{item.label}</span>
-                        </span>
-                        <span className="tabular-nums text-[11.5px] opacity-65">
-                          {count}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {/* Compact collapsible Other Sections accordion */}
-                {otherSections.length > 0 && (
-                  <div className="pt-2">
-                    <button
-                      type="button"
-                      onClick={() => setOtherSectionsExpanded((v) => !v)}
-                      aria-expanded={otherSectionsExpanded}
-                      className="flex w-full items-center justify-between py-1 text-[12px] font-medium cursor-pointer"
-                      style={{ color: 'var(--label-2)' }}
-                    >
-                      <span>Other Sections</span>
-                      <ChevronDown
-                        className={`h-3.5 w-3.5 transition-transform ${
-                          otherSectionsExpanded ? 'rotate-180' : ''
-                        }`}
-                      />
-                    </button>
-
-                    {otherSectionsExpanded && (
-                      <div className="mt-1 space-y-0.5">
-                        {otherSections.map((sec) => {
-                          const active =
-                            quickSlot === 'all' ||
-                            (quickSlot === 'custom' &&
-                              selectedCustomSectionIds.includes(sec.id));
-                          const count = sectionCountMap.get(sec.id) ?? 0;
-                          return (
-                            <button
-                              key={sec.id}
-                              type="button"
-                              onClick={() => toggleOtherSection(sec.id)}
-                              className="flex w-full items-center justify-between rounded-[9px] px-2.5 py-1.5 text-[12.5px] transition-colors cursor-pointer"
-                              style={{
-                                backgroundColor: active
-                                  ? 'var(--sidebar-active-bg)'
-                                  : 'transparent',
-                                color: active ? 'var(--label)' : 'var(--label-2)',
-                              }}
-                            >
-                              <span className="flex min-w-0 items-center gap-2">
-                                <span style={{ color: active ? 'var(--label)' : 'var(--label-2)' }}>
-                                  <SectionIcon
-                                    icon={sec.icon}
-                                    className="h-3.5 w-3.5"
-                                  />
-                                </span>
-                                <span className="truncate">{sec.name}</span>
-                              </span>
-                              <span className="tabular-nums text-[11px] opacity-65">
-                                {count}
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-              )}
-
+              <div className="tv-main-scroll flex-1 space-y-5 overflow-y-auto p-4 pb-[max(20px,env(safe-area-inset-bottom))] lg:pb-5">
               {/* Subcategory Filter */}
-              <div
-                className={viewMode !== 'kanban' ? 'space-y-2 pt-4' : 'space-y-2'}
-                style={
-                  viewMode !== 'kanban'
-                    ? { borderTop: '1px solid var(--hairline)' }
-                    : undefined
-                }
-              >
+              <div className="space-y-2">
                 <span
                   className="block text-[11px] font-semibold uppercase tracking-[0.06em]"
                   style={{ color: 'var(--label-3)' }}

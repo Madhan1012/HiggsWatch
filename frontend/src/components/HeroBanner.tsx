@@ -13,6 +13,7 @@ interface HeroBannerProps {
   entries: MediaEntry[];
   sections?: CategorySection[];
   resolvedTheme: ResolvedTheme;
+  compact?: boolean;
   onOpenEntry: (entryId: string) => void;
 }
 
@@ -29,6 +30,7 @@ export function HeroBanner({
   entries,
   sections,
   resolvedTheme,
+  compact = false,
   onOpenEntry,
 }: HeroBannerProps) {
   const entriesKey = entries.map((e) => e.id).join('|');
@@ -78,7 +80,11 @@ export function HeroBanner({
           : 'bg-black'
       }`}
       style={{
-        height: isLight
+        height: compact
+          ? isLight
+            ? 'clamp(210px, 26vh, 270px)'
+            : 'clamp(230px, 28vh, 290px)'
+          : isLight
           ? 'clamp(340px, 44vh, 470px)'
           : 'clamp(360px, 48vh, 520px)',
       }}
@@ -129,8 +135,12 @@ export function HeroBanner({
       )}
 
       {/* Lower-left Apple TV Hero Lockup — aligned to px-8 lg:px-10 vertical axis */}
-      <div className="relative z-10 flex h-full w-full flex-col justify-end px-8 pt-16 pb-8 lg:px-10">
-        <div className="max-w-2xl space-y-2.5 pr-16">
+      <div
+        className={`relative z-10 flex h-full w-full flex-col justify-end px-8 lg:px-10 ${
+          compact ? 'pt-14 pb-5' : 'pt-16 pb-8'
+        }`}
+      >
+        <div className={`max-w-2xl pr-16 ${compact ? 'space-y-1.5' : 'space-y-2.5'}`}>
           {/* Crisp uppercase eyebrow */}
           <div className="flex flex-wrap items-center gap-2 text-[11.5px] font-semibold tracking-[0.07em] text-white/82">
             {metaItems.map((item, idx) => (
@@ -148,7 +158,13 @@ export function HeroBanner({
             ))}
           </div>
 
-          <h2 className="font-display line-clamp-2 text-[34px] leading-[1.04] font-bold tracking-[-0.03em] text-white drop-shadow-sm sm:text-[42px] lg:text-[48px] text-balance">
+          <h2
+            className={`font-display line-clamp-2 leading-[1.04] font-bold tracking-[-0.03em] text-white drop-shadow-sm text-balance ${
+              compact
+                ? 'text-[26px] sm:text-[32px] lg:text-[38px]'
+                : 'text-[34px] sm:text-[42px] lg:text-[48px]'
+            }`}
+          >
             {current.title}
           </h2>
 
