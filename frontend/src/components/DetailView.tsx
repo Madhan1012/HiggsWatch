@@ -8,6 +8,7 @@ import {
   Home,
   Link2,
   Loader2,
+  MoreHorizontal,
   Play,
   RefreshCw,
   Plus,
@@ -150,6 +151,7 @@ export function DetailView({
   const [notesSavedMsg, setNotesSavedMsg] = useState<string | null>(null);
   const [showStickyBar, setShowStickyBar] = useState(false);
   const [appearsMenuOpen, setAppearsMenuOpen] = useState(false);
+  const [progressOverflowOpen, setProgressOverflowOpen] = useState(false);
   const heroSentinelRef = useRef<HTMLDivElement>(null);
 
   // Part modal (Add / Edit Season or Part)
@@ -1745,14 +1747,6 @@ export function DetailView({
               >
                 <div>
                   <dt className="text-[10px] font-semibold uppercase tracking-[0.06em] text-white/55">
-                    Status
-                  </dt>
-                  <dd className="mt-0.5 text-[12.5px] font-semibold text-white">
-                    {activeSectionObj?.name ?? '—'}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-[10px] font-semibold uppercase tracking-[0.06em] text-white/55">
                     Progress
                   </dt>
                   <dd className="mt-0.5 tabular-nums text-[12.5px] font-semibold text-white">
@@ -2171,51 +2165,144 @@ export function DetailView({
                   </div>
                 )}
 
-                {/* Mapped episode play pills (YouTube/Jellyfin) */}
-                {activePart.episodes && activePart.episodes.length > 0 && entry.category === 'anime' && (
-                  <div className="flex flex-wrap items-center gap-1.5" data-testid="episode-play-pills">
-                    {[...activePart.episodes]
-                      .sort((a, b) => a.episodeNum - b.episodeNum)
-                      .map((ep) => (
-                        <button
-                          key={ep.episodeNum}
-                          type="button"
-                          onClick={() => launchEpisode(ep.episodeNum)}
-                          aria-label={`Play episode ${ep.episodeNum}`}
-                          title={ep.title || `Episode ${ep.episodeNum}`}
-                          className="tv-stepper-pill tabular-nums inline-flex h-8 min-w-9 items-center justify-center gap-1 rounded-full px-2.5 text-[12.5px] font-semibold cursor-pointer"
-                        >
-                          <Play className="h-3 w-3 fill-current" />
-                          <span>{ep.episodeNum}</span>
-                        </button>
-                      ))}
-                  </div>
-                )}
-
-                {/* Category-Scoped Quick-Increment Steppers: Anime cour-aligned (+1/+3/+12), Manga chapter-aligned (+1/+5/+10/+25 + Catch Up) */}
+                {/* Compact Progress Controls Row: Catch Up (Manga) + Overflow (⋯) for Steppers / Custom / Jump + Edit/Delete */}
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-0.5">
-                  <div
-                    data-testid="binge-steppers"
-                    className="flex flex-wrap items-center gap-1.5"
-                  >
-                    {(entry.category === 'manga' ? [1, 5, 10, 25] : [1, 3, 12]).map((step) => (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="relative">
                       <button
-                        key={step}
                         type="button"
-                        onClick={() =>
-                          onUpdatePartCounter(
-                            entry.id,
-                            activePart.id,
-                            'increment',
-                            step
-                          )
-                        }
-                        aria-label={`Add ${step} to ${activePart.label}`}
-                        className="tv-stepper-pill tabular-nums h-9 min-w-[50px] rounded-full px-3.5 text-[13px] font-semibold cursor-pointer"
+                        data-testid="detail-progress-overflow-btn"
+                        aria-expanded={progressOverflowOpen}
+                        aria-label="Progress actions"
+                        title="Quick increment & jump"
+                        onClick={() => setProgressOverflowOpen((v) => !v)}
+                        className="tv-btn-glass inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[12.5px] font-semibold cursor-pointer"
                       >
-                        +{step}
+                        <MoreHorizontal className="h-4 w-4" />
+                        <span>Update Progress</span>
                       </button>
-                    ))}
+
+                      {progressOverflowOpen && (
+                        <>
+                          <button
+                            type="button"
+                            aria-label="Close progress menu"
+                            onClick={() => setProgressOverflowOpen(false)}
+                            className="fixed inset-0 z-30 cursor-default"
+                          />
+                          <div
+                            data-testid="detail-progress-overflow-popover"
+                            className="tv-vibrancy-strong animate-tv-fade absolute top-11 left-0 z-40 w-[290px] space-y-3 rounded-[18px] p-3.5"
+                            style={{ border: '1px solid var(--hairline-strong)' }}
+                          >
+                            <div
+                              data-testid="binge-steppers"
+                              className="flex flex-wrap items-center gap-1.5"
+                            >
+                              {(entry.category === 'manga' ? [1, 5, 10, 25] : [1, 3, 12]).map((step) => (
+                                <button
+                                  key={step}
+                                  type="button"
+                                  onClick={() =>
+                                    onUpdatePartCounter(
+                                      entry.id,
+                                      activePart.id,
+                                      'increment',
+                                      step
+                                    )
+                                  }
+                                  aria-label={`Add ${step} to ${activePart.label}`}
+                                  className="tv-stepper-pill tabular-nums h-9 min-w-[50px] rounded-full px-3.5 text-[13px] font-semibold cursor-pointer"
+                                >
+                                  +{step}
+                                </button>
+                              ))}
+                            </div>
+
+                            {/* Custom Increment: +[input] Apply */}
+                            <form
+                              onSubmit={(e) => {
+                                handleCustomIncrement(e);
+                                setProgressOverflowOpen(false);
+                              }}
+                              className="flex h-9 items-center justify-between rounded-full pl-3 pr-1"
+                              style={{
+                                backgroundColor: 'var(--surface-2)',
+                                boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                              }}
+                            >
+                              <label htmlFor="custom-increment-input" className="sr-only">
+                                Custom increment
+                              </label>
+                              <span
+                                className="text-[12.5px] font-semibold"
+                                style={{ color: 'var(--label-2)' }}
+                              >
+                                +
+                              </span>
+                              <input
+                                id="custom-increment-input"
+                                type="number"
+                                min={1}
+                                step="any"
+                                value={customInc}
+                                onChange={(e) => setCustomInc(e.target.value)}
+                                placeholder="Custom"
+                                className="tabular-nums min-w-0 flex-1 bg-transparent px-1.5 text-base sm:text-[12.5px] focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                                style={{ color: 'var(--label)' }}
+                              />
+                              <button
+                                type="submit"
+                                className="tv-btn-glass h-7 rounded-full px-2.5 text-[11.5px] font-semibold cursor-pointer"
+                              >
+                                Apply
+                              </button>
+                            </form>
+
+                            {/* Direct Jump: Jump to [input] Set */}
+                            <form
+                              onSubmit={(e) => {
+                                handleDirectJump(e);
+                                setProgressOverflowOpen(false);
+                              }}
+                              className="flex h-9 items-center justify-between rounded-full pl-3 pr-1"
+                              style={{
+                                backgroundColor: 'var(--surface-2)',
+                                boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                              }}
+                            >
+                              <label htmlFor="direct-jump-input" className="sr-only">
+                                Jump to exact number
+                              </label>
+                              <span
+                                className="text-[11.5px] font-medium whitespace-nowrap"
+                                style={{ color: 'var(--label-2)' }}
+                              >
+                                Jump to
+                              </span>
+                              <input
+                                id="direct-jump-input"
+                                type="number"
+                                min={0}
+                                step="any"
+                                value={jumpInput}
+                                onChange={(e) => setJumpInput(e.target.value)}
+                                placeholder={String(activePart.current)}
+                                className="tabular-nums min-w-0 flex-1 bg-transparent px-1.5 text-base sm:text-[12.5px] focus:outline-none"
+                                style={{ color: 'var(--label)' }}
+                              />
+                              <button
+                                type="submit"
+                                className="tv-btn-glass h-7 rounded-full px-2.5 text-[11.5px] font-semibold cursor-pointer"
+                              >
+                                Set
+                              </button>
+                            </form>
+                          </div>
+                        </>
+                      )}
+                    </div>
+
                     {entry.category === 'manga' &&
                       entry.latestChapter != null &&
                       entry.latestChapter > activePart.current && (
@@ -2237,87 +2324,7 @@ export function DetailView({
                       )}
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
-                    {/* Custom Increment: +[input] Apply */}
-                    <form
-                      onSubmit={handleCustomIncrement}
-                      className="flex h-9 items-center rounded-full pl-3 pr-1"
-                      style={{
-                        backgroundColor: 'var(--surface-2)',
-                        boxShadow: 'inset 0 0 0 1px var(--hairline)',
-                      }}
-                    >
-                      <label htmlFor="custom-increment-input" className="sr-only">
-                        Custom increment
-                      </label>
-                      <span
-                        className="text-[12.5px] font-semibold"
-                        style={{ color: 'var(--label-2)' }}
-                      >
-                        +
-                      </span>
-                      <input
-                        id="custom-increment-input"
-                        type="number"
-                        min={1}
-                        step="any"
-                        value={customInc}
-                        onChange={(e) => setCustomInc(e.target.value)}
-                        placeholder="Custom"
-                        className="tabular-nums w-[74px] bg-transparent px-1.5 text-base sm:text-[12.5px] focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                        style={{ color: 'var(--label)' }}
-                      />
-                      <button
-                        type="submit"
-                        className="tv-btn-glass h-7 rounded-full px-2.5 text-[11.5px] font-semibold cursor-pointer"
-                      >
-                        Apply
-                      </button>
-                    </form>
-
-                    {/* Direct Jump: Jump to [input] Set */}
-                    <form
-                      onSubmit={handleDirectJump}
-                      className="flex h-9 items-center rounded-full pl-3 pr-1"
-                      style={{
-                        backgroundColor: 'var(--surface-2)',
-                        boxShadow: 'inset 0 0 0 1px var(--hairline)',
-                      }}
-                    >
-                      <label htmlFor="direct-jump-input" className="sr-only">
-                        Jump to exact number
-                      </label>
-                      <span
-                        className="text-[11.5px] font-medium whitespace-nowrap"
-                        style={{ color: 'var(--label-2)' }}
-                      >
-                        Jump to
-                      </span>
-                      <input
-                        id="direct-jump-input"
-                        type="number"
-                        min={0}
-                        step="any"
-                        value={jumpInput}
-                        onChange={(e) => setJumpInput(e.target.value)}
-                        placeholder={String(activePart.current)}
-                        className="tabular-nums w-[54px] bg-transparent px-1.5 text-base sm:text-[12.5px] focus:outline-none"
-                        style={{ color: 'var(--label)' }}
-                      />
-                      <button
-                        type="submit"
-                        className="tv-btn-glass h-7 rounded-full px-2.5 text-[11.5px] font-semibold cursor-pointer"
-                      >
-                        Set
-                      </button>
-                    </form>
-
-                    {/* Subtle icon actions for Edit / Delete Part */}
-                    <span
-                      className="hidden h-5 w-[1px] sm:inline-block"
-                      style={{ backgroundColor: 'var(--hairline-strong)' }}
-                      aria-hidden="true"
-                    />
+                  <div className="flex items-center gap-2">
                     <button
                       type="button"
                       onClick={openEditPartModal}

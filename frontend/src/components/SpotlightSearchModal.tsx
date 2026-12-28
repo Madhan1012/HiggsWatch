@@ -1008,7 +1008,10 @@ export function SpotlightSearchModal({
                     {/* 96x54px rounded-[8px] cover thumbnail */}
                     <div
                       className="h-[52px] w-9 shrink-0 overflow-hidden rounded-[8px] sm:h-[54px] sm:w-[96px]"
-                      style={{ boxShadow: '0 0 0 1px var(--hairline)' }}
+                      style={{
+                        backgroundColor: 'var(--surface-2)',
+                        boxShadow: '0 0 0 1px var(--hairline)',
+                      }}
                     >
                       <CoverArt entry={entry} monogramSize="sm" eager />
                     </div>
