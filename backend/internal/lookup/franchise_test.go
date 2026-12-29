@@ -167,6 +167,28 @@ func TestCollapseAnimeSearchExcludesMoviesAndDedupsSeasons(t *testing.T) {
 	}
 }
 
+func TestCollapseAnimeSearchFormatsTVShortSubtitle(t *testing.T) {
+	raw := []aniListMedia{
+		{
+			ID:        42,
+			Format:    "TV_SHORT",
+			Status:    "RELEASING",
+			Episodes:  intPtr(12),
+			Title:     aniListTitle{English: "Koupen-chan"},
+			StartDate: aniListDate{Year: intPtr(2025)},
+		},
+	}
+
+	cands := collapseAnimeSearchResults(raw, "Koupen-chan")
+	if len(cands) != 1 {
+		t.Fatalf("expected 1 candidate, got %d", len(cands))
+	}
+	wantSubtitle := "TV Short · 2025 · 12 ep"
+	if cands[0].Subtitle != wantSubtitle {
+		t.Errorf("subtitle: want %q got %q", wantSubtitle, cands[0].Subtitle)
+	}
+}
+
 func TestLabelChronologicalSeasonsFormatAware(t *testing.T) {
 	chain := []*aniListMedia{
 		{ID: 1, Format: "TV", Title: aniListTitle{English: "Saga of Tanya the Evil"}, Episodes: intPtr(12)},

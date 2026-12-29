@@ -1,6 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeftRight, Check, ImageOff, X } from 'lucide-react';
-import { formatCardProgress, getEffectiveSectionId } from '../services/storage';
+import {
+  formatCardProgress,
+  formatSectionName,
+  getEffectiveSectionId,
+} from '../services/storage';
 import {
   type CategorySection,
   type MainCategory,
@@ -270,7 +274,7 @@ export function KanbanBoard({
                 boxShadow: 'inset 0 0 0 1px var(--hairline)',
               }}
             >
-              <span>{section.name}</span>
+              <span>{formatSectionName(section.name)}</span>
               <span className="tabular-nums opacity-70">{count}</span>
             </button>
           );
@@ -299,7 +303,7 @@ export function KanbanBoard({
                 else colRefs.current.delete(section.id);
               }}
               data-testid={`kanban-column-${section.id}`}
-              aria-label={`${section.name} column`}
+              aria-label={`${formatSectionName(section.name)} column`}
               onDragOver={(e) => {
                 if (isMobile) return;
                 e.preventDefault();
@@ -336,7 +340,7 @@ export function KanbanBoard({
                     className="truncate text-[13px] font-semibold"
                     style={{ color: 'var(--label)' }}
                   >
-                    {section.name}
+                    {formatSectionName(section.name)}
                   </h2>
                 </div>
                 <span
@@ -610,7 +614,7 @@ export function KanbanBoard({
                       <span style={{ color: 'var(--label-2)' }}>
                         <SectionIcon icon={s.icon} className="h-4 w-4" />
                       </span>
-                      <span>{s.name}</span>
+                      <span>{formatSectionName(s.name)}</span>
                     </span>
                     {isCurrent && (
                       <Check

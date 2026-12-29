@@ -1,7 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { Check, Loader2, Plus, Search, Square, Upload, X } from 'lucide-react';
 import { apiClient, type LookupCandidate } from '../services/api';
-import { getCategorySections } from '../services/storage';
+import { formatSectionName, getCategorySections } from '../services/storage';
 import type { HiggsWatchState, MainCategory, MediaPart } from '../types/media';
 import { MonochromeSelect } from './MonochromeSelect';
 
@@ -425,7 +425,10 @@ export function BulkAddByNamesCard({
         <div className="w-full sm:w-52">
           <MonochromeSelect
             value={effectiveSectionId}
-            options={sections.map((s) => ({ value: s.id, label: `Add to: ${s.name}` }))}
+            options={sections.map((s) => ({
+              value: s.id,
+              label: `Add to: ${formatSectionName(s.name)}`,
+            }))}
             onChange={(val) => setSectionId(val)}
             ariaLabel="Destination section"
           />

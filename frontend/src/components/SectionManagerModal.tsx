@@ -9,7 +9,11 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { getCategorySections, getEffectiveSectionId } from '../services/storage';
+import {
+  formatSectionName,
+  getCategorySections,
+  getEffectiveSectionId,
+} from '../services/storage';
 import {
   CATEGORY_LABELS,
   type CategorySection,
@@ -375,14 +379,16 @@ export function SectionManagerModal({
                           className="truncate text-[13.5px] font-semibold"
                           style={{ color: 'var(--label)' }}
                         >
-                          {sec.name}
+                          {formatSectionName(sec.name)}
                         </p>
                         <p
                           className="tabular-nums text-[11px]"
                           style={{ color: 'var(--label-3)' }}
                         >
                           {count} {count === 1 ? 'entry' : 'entries'}
-                          {sec.isRewatchColumn ? ' · ReWatch' : ''}
+                          {sec.isRewatchColumn
+                            ? ` · ${CATEGORY_LABELS[category].quickRewatch}`
+                            : ''}
                         </p>
                       </div>
                     </button>
@@ -559,7 +565,7 @@ export function SectionManagerModal({
       {/* Delete Section Confirmation + Entry Reassignment */}
       <ConfirmDialog
         open={Boolean(deleteTarget)}
-        title={`Delete “${deleteTarget?.name ?? ''}”?`}
+        title={`Delete “${deleteTarget ? formatSectionName(deleteTarget.name) : ''}”?`}
         description="Choose which remaining section should receive any entries currently placed here."
         confirmLabel="Delete Section"
         destructive
@@ -583,7 +589,10 @@ export function SectionManagerModal({
           <MonochromeSelect
             id="reassign-section-select"
             value={reassignId}
-            options={remainingForDelete.map((sec) => ({ value: sec.id, label: sec.name }))}
+            options={remainingForDelete.map((sec) => ({
+              value: sec.id,
+              label: formatSectionName(sec.name),
+            }))}
             onChange={setReassignId}
           />
         </div>

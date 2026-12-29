@@ -6,6 +6,7 @@ import {
   type ScannerFieldConfig,
   type ScannerReviewItem,
 } from '../services/api';
+import { formatLookupFormat } from '../services/storage';
 import type { MediaEntry } from '../types/media';
 
 interface ReviewQueuePanelProps {
@@ -275,7 +276,12 @@ export function ReviewQueuePanel({
                     {c.title}
                   </p>
                   <p className="text-[11px]" style={{ color: 'var(--label-3)' }}>
-                    {[c.provider, c.year ? String(c.year) : '', c.format || '', countText]
+                    {[
+                      c.provider,
+                      c.year ? String(c.year) : '',
+                      formatLookupFormat(c.format),
+                      countText,
+                    ]
                       .filter(Boolean)
                       .join(' · ')}
                   </p>

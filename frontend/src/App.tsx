@@ -34,6 +34,7 @@ import {
   createId,
   deleteEntryFromState,
   deleteSectionWithReassignment,
+  formatSectionName,
   getActivePart,
   getCategorySections,
   moveEntryToSection,
@@ -307,9 +308,6 @@ export default function App() {
   const handleChangeUserPrefs = useCallback(
     (patch: Partial<UserPreferences>) => {
       setUserPrefs((prev) => ({ ...prev, ...patch }));
-      if (patch.defaultCategoryFilterRailOpen !== undefined) {
-        setCategoryFilterOpen(patch.defaultCategoryFilterRailOpen);
-      }
       patchBootstrapSnapshotPreferences(patch);
       if (serverOffline) {
         showNotice('Server offline — reconnect Tailscale to sync');
@@ -367,6 +365,7 @@ export default function App() {
 
   const navigate = useCallback((next: AppRoute) => {
     setRoute(next);
+    setCategoryFilterOpen(false);
     if (mainScrollRef.current) {
       mainScrollRef.current.scrollTop = 0;
     }
@@ -416,21 +415,20 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
   }
 }
 
-  const [categoryViewMode, setCategoryViewMode] = useState<'list' | 'kanban'>(() =>
-    route.view === 'category' ? readStoredCategoryViewMode(route.category) : 'list'
-  );
+  const [categoryViewModes, setCategoryViewModes] = useState<
+    Record<MainCategory, 'list' | 'kanban'>
+  >(() => ({
+    anime: readStoredCategoryViewMode('anime'),
+    manga: readStoredCategoryViewMode('manga'),
+    movie: readStoredCategoryViewMode('movie'),
+  }));
 
-  useEffect(() => {
-    if (route.view === 'category') {
-      const nextMode = readStoredCategoryViewMode(route.category);
-      setCategoryViewMode(nextMode);
-      setCategoryFilterOpen(false);
-    }
-  }, [route]);
+  const categoryViewMode =
+    route.view === 'category' ? categoryViewModes[route.category] : 'list';
 
   const handleCategoryViewModeChange = useCallback(
     (category: MainCategory, mode: 'list' | 'kanban') => {
-      setCategoryViewMode(mode);
+      setCategoryViewModes((prev) => ({ ...prev, [category]: mode }));
       if (mode === 'kanban') {
         setCategoryFilterOpen(false);
       }
@@ -862,7 +860,7 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
             ...prev,
             entries: prev.entries.map((e) => (e.id === entryId ? saved : e)),
           }));
-          showUndoToast(`Moved “${entry.title}” to ${targetSec.name}`, () => {
+          showUndoToast(`Moved “${entry.title}” to ${formatSectionName(targetSec.name)}`, () => {
             void apiClient
               .updateMedia(entryId, {
                 sectionId: prevSectionId,
@@ -1555,6 +1553,7 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
 
           {route.view === 'category' && (
             <CategoryView
+              key={route.category}
               category={route.category}
               state={state}
               resolvedTheme={resolved}
@@ -1599,6 +1598,7 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
               onDeletePart={handleDeletePart}
               onToggleRelated={handleToggleRelated}
               onOpenRelatedEntry={(relId) => openEntryDetail(relId)}
+              onShowUndoToast={showUndoToast}
               onEntryUpdated={(updated) =>
                 setState((prev) => ({
                   ...prev,

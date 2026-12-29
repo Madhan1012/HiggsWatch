@@ -2,6 +2,7 @@ import React from 'react';
 import { Play } from 'lucide-react';
 import {
   formatCardProgress,
+  formatSectionName,
   getActivePart,
   getEffectiveSectionId,
 } from '../services/storage';
@@ -119,13 +120,11 @@ export function MediaCard({
             eager={false}
           />
         ) : entry.coverUrl ? (
-          <img
-            src={entry.coverUrl}
-            alt={`${entry.title} artwork`}
-            loading="lazy"
-            decoding="async"
-            referrerPolicy="no-referrer"
-            className="block h-full w-full object-cover object-[50%_20%]"
+          <CoverArt
+            entry={entry}
+            size="md"
+            eager={false}
+            objectPosition="upper"
           />
         ) : (
           <CoverArt entry={entry} size="md" eager={false} />
@@ -155,7 +154,7 @@ export function MediaCard({
         {isManga && activeSection && !hideSectionBadge && (
           <div className="pointer-events-none absolute top-2.5 left-2.5">
             <StatusBadge
-              label={activeSection.name}
+              label={formatSectionName(activeSection.name)}
               isRewatch={entry.isRewatch}
               size="xs"
               overHero

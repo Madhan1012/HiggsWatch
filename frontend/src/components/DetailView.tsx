@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import {
   formatCardProgress,
+  formatSectionName,
   getCategorySections,
   getEffectiveSectionId,
   isEntryFullyWatched,
@@ -110,6 +111,7 @@ interface DetailViewProps {
     bidirectional: boolean
   ) => void;
   onOpenRelatedEntry: (entryId: string) => void;
+  onShowUndoToast?: (message: string, onUndo: () => void) => void;
   onEntryUpdated?: (entry: MediaEntry) => void;
 }
 
@@ -128,6 +130,7 @@ export function DetailView({
   onDeletePart,
   onToggleRelated,
   onOpenRelatedEntry,
+  onShowUndoToast,
   onEntryUpdated,
 }: DetailViewProps) {
   const orderedParts = useMemo(
@@ -191,16 +194,6 @@ export function DetailView({
     text: string;
     key: number;
   } | null>(null);
-  const [ytDiscoverToast, setYtDiscoverToast] = useState<{
-    text: string;
-    key: number;
-  } | null>(null);
-
-  useEffect(() => {
-    if (!ytDiscoverToast) return;
-    const t = window.setTimeout(() => setYtDiscoverToast(null), 5000);
-    return () => window.clearTimeout(t);
-  }, [ytDiscoverToast]);
 
   // Related picker modal
   const [relatedModalOpen, setRelatedModalOpen] = useState(false);
@@ -225,7 +218,6 @@ export function DetailView({
     setRelatedModalOpen(false);
     setPartModalMode(null);
     setYtDiscoverState(null);
-    setYtDiscoverToast(null);
   }, [entry.id]);
 
   useEffect(() => {
@@ -640,7 +632,6 @@ export function DetailView({
   ) => {
     const key = Date.now();
     setYtDiscoverState({ kind, text, key });
-    setYtDiscoverToast({ text, key });
   };
 
   const handleYouTubeAutoFind = async () => {
@@ -1353,27 +1344,31 @@ export function DetailView({
             </div>
             <div className="min-w-0 flex-1 space-y-3">
             <div className="space-y-1.5">
-              <div className="flex flex-wrap items-center gap-2">
-                {activeSectionObj && (
-                  <StatusBadge
-                    label={activeSectionObj.name}
-                    isRewatch={entry.isRewatch}
-                    size="xs"
-                    overHero
-                  />
-                )}
-                {entry.releaseYear && (
-                  <span className="tv-hero-capsule rounded-full px-2.5 py-1 tabular-nums">
-                    {entry.releaseYear}
-                  </span>
-                )}
-              </div>
+              {entry.category !== 'movie' && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {activeSectionObj && (
+                    <StatusBadge
+                      label={formatSectionName(activeSectionObj.name)}
+                      isRewatch={entry.isRewatch}
+                      size="xs"
+                      overHero
+                    />
+                  )}
+                  {entry.releaseYear && (
+                    <span className="tv-hero-capsule rounded-full px-2.5 py-1 tabular-nums">
+                      {entry.releaseYear}
+                    </span>
+                  )}
+                </div>
+              )}
               <h1 className="font-display text-[30px] leading-[1.06] font-bold tracking-[-0.03em] text-white sm:text-[40px] text-balance">
                 {entry.title}
               </h1>
-              <p className="tabular-nums text-[12px] font-semibold tracking-[0.06em] text-white/78">
-                {inlineMeta.join(' · ')}
-              </p>
+              {entry.category !== 'movie' && (
+                <p className="tabular-nums text-[12px] font-semibold tracking-[0.06em] text-white/78">
+                  {inlineMeta.join(' · ')}
+                </p>
+              )}
               {entry.category === 'anime' && entry.synopsis && (
                 <div className="pt-1" data-testid="detail-synopsis">
                   <p
@@ -1654,7 +1649,10 @@ export function DetailView({
                     variant="hero"
                     align="right"
                     value={effectiveSectionId}
-                    options={sections.map((sec) => ({ value: sec.id, label: sec.name }))}
+                    options={sections.map((sec) => ({
+                      value: sec.id,
+                      label: formatSectionName(sec.name),
+                    }))}
                     onChange={(nextId) => onMoveToSection(entry.id, nextId)}
                   />
                 </div>
@@ -1736,56 +1734,58 @@ export function DetailView({
                 )}
               </div>
 
-              {/* Frosted Glass Info Card */}
-              <dl
-                data-testid="detail-frosted-info-card"
-                className="grid grid-cols-2 gap-x-4 gap-y-2 rounded-[18px] p-4 text-left backdrop-blur-xl sm:grid-cols-3 lg:grid-cols-2"
-                style={{
-                  backgroundColor: 'rgba(18, 18, 20, 0.56)',
-                  border: '1px solid rgba(255, 255, 255, 0.14)',
-                }}
-              >
-                <div>
-                  <dt className="text-[10px] font-semibold uppercase tracking-[0.06em] text-white/55">
-                    Progress
-                  </dt>
-                  <dd className="mt-0.5 tabular-nums text-[12.5px] font-semibold text-white">
-                    {formatCardProgress(entry, state.sections) || (entry.category === 'movie' ? (isEntryInCompletedSection(entry, state.sections) ? 'Watched' : 'Unwatched') : '0')}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-[10px] font-semibold uppercase tracking-[0.06em] text-white/55">
-                    Format
-                  </dt>
-                  <dd className="mt-0.5 text-[12.5px] font-semibold text-white">
-                    {catMeta.name} · {entry.subcategory}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-[10px] font-semibold uppercase tracking-[0.06em] text-white/55">
-                    Release Year
-                  </dt>
-                  <dd className="mt-0.5 tabular-nums text-[12.5px] font-semibold text-white">
-                    {entry.releaseYear ?? '—'}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-[10px] font-semibold uppercase tracking-[0.06em] text-white/55">
-                    Source
-                  </dt>
-                  <dd className="mt-0.5 truncate text-[12.5px] font-semibold text-white">
-                    {playbackSourceSummary}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-[10px] font-semibold uppercase tracking-[0.06em] text-white/55">
-                    Updated
-                  </dt>
-                  <dd className="mt-0.5 tabular-nums text-[12.5px] font-semibold text-white">
-                    {formattedUpdatedAt}
-                  </dd>
-                </div>
-              </dl>
+              {/* Frosted Glass Info Card (omitted on Movies, which has dedicated Film Specs below) */}
+              {entry.category !== 'movie' && (
+                <dl
+                  data-testid="detail-frosted-info-card"
+                  className="grid grid-cols-2 gap-x-4 gap-y-2 rounded-[18px] p-4 text-left backdrop-blur-xl sm:grid-cols-3 lg:grid-cols-2"
+                  style={{
+                    backgroundColor: 'rgba(18, 18, 20, 0.56)',
+                    border: '1px solid rgba(255, 255, 255, 0.14)',
+                  }}
+                >
+                  <div>
+                    <dt className="text-[10px] font-semibold uppercase tracking-[0.06em] text-white/55">
+                      Progress
+                    </dt>
+                    <dd className="mt-0.5 tabular-nums text-[12.5px] font-semibold text-white">
+                      {formatCardProgress(entry, state.sections) || 'Not started'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[10px] font-semibold uppercase tracking-[0.06em] text-white/55">
+                      Format
+                    </dt>
+                    <dd className="mt-0.5 text-[12.5px] font-semibold text-white">
+                      {catMeta.name} · {entry.subcategory}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[10px] font-semibold uppercase tracking-[0.06em] text-white/55">
+                      Release Year
+                    </dt>
+                    <dd className="mt-0.5 tabular-nums text-[12.5px] font-semibold text-white">
+                      {entry.releaseYear ?? '—'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[10px] font-semibold uppercase tracking-[0.06em] text-white/55">
+                      Source
+                    </dt>
+                    <dd className="mt-0.5 truncate text-[12.5px] font-semibold text-white">
+                      {playbackSourceSummary}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[10px] font-semibold uppercase tracking-[0.06em] text-white/55">
+                      Updated
+                    </dt>
+                    <dd className="mt-0.5 tabular-nums text-[12.5px] font-semibold text-white">
+                      {formattedUpdatedAt}
+                    </dd>
+                  </div>
+                </dl>
+              )}
             </div>
         </div>
       </div>
@@ -1964,7 +1964,7 @@ export function DetailView({
               data-testid="mark-completed-btn"
               onClick={() => {
                 onMoveToSection(entry.id, completedSection.id);
-                setCompletedToast(`Moved “${entry.title}” to ${completedSection.name}.`);
+                setCompletedToast(`Moved “${entry.title}” to ${formatSectionName(completedSection.name)}.`);
               }}
               className="tv-btn-primary inline-flex min-h-[40px] sm:min-h-0 h-8 items-center gap-1.5 rounded-full px-4 text-[12.5px] font-semibold cursor-pointer whitespace-nowrap"
             >
@@ -2372,9 +2372,23 @@ export function DetailView({
                 seriesTitle={entry.title}
                 jellyfinEnabled={Boolean(jellyfinConfig?.enabled)}
                 onPlayEpisode={(epNum) => launchEpisode(epNum)}
-                onJumpToEpisode={(epNum) =>
-                  onUpdatePartCounter(entry.id, activePart.id, 'set', epNum)
-                }
+                onJumpToEpisode={(epNum) => {
+                  const prevCurrent = activePart.current;
+                  if (epNum === prevCurrent) return;
+                  onUpdatePartCounter(entry.id, activePart.id, 'set', epNum);
+                  onShowUndoToast?.(
+                    epNum > prevCurrent
+                      ? `Marked ${activePart.label} Ep ${epNum} watched`
+                      : `Set ${activePart.label} to Ep ${epNum}`,
+                    () =>
+                      onUpdatePartCounter(
+                        entry.id,
+                        activePart.id,
+                        'set',
+                        prevCurrent
+                      )
+                  );
+                }}
               />
             )}
             {entry.category === 'anime' && ytCandidates.length > 0 && (
@@ -2610,17 +2624,12 @@ export function DetailView({
             <div className="space-y-5 lg:col-span-7">
               <div className="tv-glass-panel rounded-[20px] p-6 sm:p-7 space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h3
-                      className="font-display text-[16px] font-bold"
-                      style={{ color: 'var(--label)' }}
-                    >
-                      Overview
-                    </h3>
-                    <p className="text-[12px]" style={{ color: 'var(--label-2)' }}>
-                      {entry.subcategory} Film{entry.releaseYear ? ` · ${entry.releaseYear}` : ''}
-                    </p>
-                  </div>
+                  <h3
+                    className="font-display text-[16px] font-bold"
+                    style={{ color: 'var(--label)' }}
+                  >
+                    Overview
+                  </h3>
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
@@ -2722,27 +2731,6 @@ export function DetailView({
                       {formattedUpdatedAt}
                     </dd>
                   </div>
-                  {entry.labels.length > 0 && (
-                    <div className="col-span-2">
-                      <dt className="text-[10.5px] font-semibold uppercase tracking-[0.06em]" style={{ color: 'var(--label-3)' }}>
-                        Genres
-                      </dt>
-                      <dd className="mt-1 flex flex-wrap gap-1.5">
-                        {entry.labels.map((g) => (
-                          <span
-                            key={g}
-                            className="rounded-full px-2.5 py-0.5 text-[11px] font-medium"
-                            style={{
-                              backgroundColor: 'var(--surface-2)',
-                              color: 'var(--label-2)',
-                            }}
-                          >
-                            {g}
-                          </span>
-                        ))}
-                      </dd>
-                    </div>
-                  )}
                 </dl>
               </div>
               {personalNotesCard}
@@ -2894,18 +2882,6 @@ export function DetailView({
         }
         return null;
       })()}
-
-      {/* Auto-Find monochrome toast */}
-      {ytDiscoverToast && (
-        <div
-          key={ytDiscoverToast.key}
-          data-testid="yt-discover-toast"
-          role="status"
-          className="animate-tv-fade fixed bottom-6 left-1/2 z-[75] max-w-[92vw] -translate-x-1/2 rounded-full border border-white/20 bg-[#1C1C1E] px-4 py-2.5 text-center text-[13px] font-semibold text-white shadow-2xl"
-        >
-          {ytDiscoverToast.text}
-        </div>
-      )}
 
       {/* External-launch return prompt */}
       {returnToast && (

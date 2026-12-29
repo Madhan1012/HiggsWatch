@@ -46,6 +46,33 @@ func detectPartNumber(eng, romaji string) int {
 	return 0
 }
 
+func formatDisplayLabel(format string) string {
+	switch strings.ToUpper(strings.TrimSpace(format)) {
+	case "TV":
+		return "TV"
+	case "TV_SHORT":
+		return "TV Short"
+	case "MOVIE":
+		return "Movie"
+	case "SPECIAL":
+		return "Special"
+	case "OVA":
+		return "OVA"
+	case "ONA":
+		return "ONA"
+	case "MUSIC":
+		return "Music"
+	case "MANGA":
+		return "Manga"
+	case "NOVEL":
+		return "Novel"
+	case "ONE_SHOT":
+		return "One-Shot"
+	default:
+		return strings.TrimSpace(format)
+	}
+}
+
 func isMainLineSerializedFormat(format string) bool {
 	switch strings.ToUpper(strings.TrimSpace(format)) {
 	case "TV", "TV_SHORT", "ONA":
@@ -507,7 +534,7 @@ func collapseAnimeSearchResults(raw []aniListMedia, query string) []Candidate {
 		}
 		cover := pickAniListPortraitCandidate(rep.CoverImage.ExtraLarge, rep.CoverImage.Large)
 		banner := strings.TrimSpace(rep.BannerImage)
-		subtitle := rep.Format
+		subtitle := formatDisplayLabel(rep.Format)
 		if year > 0 {
 			subtitle += " · " + strconv.Itoa(year)
 		}

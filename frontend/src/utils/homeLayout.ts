@@ -1,5 +1,6 @@
 import {
   getEffectiveSectionId,
+  hasEntryProgress,
   isEntryFullyWatched,
   matchesQuickStatus,
   sortEntries,
@@ -269,6 +270,7 @@ export function selectRailEntries(
           (e) =>
             e.category === 'anime' &&
             matchesQuickStatus(e, sections, 'watching') &&
+            hasEntryProgress(e) &&
             !isEntryFullyWatched(e)
         ),
         'updated_desc'
@@ -279,7 +281,8 @@ export function selectRailEntries(
         entries.filter(
           (e) =>
             e.category === 'manga' &&
-            matchesQuickStatus(e, sections, 'watching')
+            matchesQuickStatus(e, sections, 'watching') &&
+            hasEntryProgress(e)
         ),
         'updated_desc'
       );
@@ -368,7 +371,9 @@ export function selectHeroEntries(
       const active = sortEntries(
         entries.filter(
           (e) =>
-            matchesQuickStatus(e, sections, 'watching') && !isEntryFullyWatched(e)
+            matchesQuickStatus(e, sections, 'watching') &&
+            hasEntryProgress(e) &&
+            !isEntryFullyWatched(e)
         ),
         'updated_desc'
       );

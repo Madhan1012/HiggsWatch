@@ -79,7 +79,7 @@ export function TopBar({
       data-testid="top-bar"
       data-scrolled={scrolled ? 'true' : 'false'}
       data-overlay={isTransparentOverHero ? 'true' : 'false'}
-      className={`sticky top-0 z-30 shrink-0 transition-all duration-200 ${
+      className={`sticky top-0 z-30 shrink-0 transition-[background-color,border-color,color] duration-200 ${
         shouldOverlay ? '-mb-14' : ''
       } ${isTransparentOverHero ? 'tv-topbar-transparent' : 'tv-topbar'}`}
       style={{

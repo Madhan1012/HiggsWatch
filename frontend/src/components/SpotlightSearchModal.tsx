@@ -19,6 +19,7 @@ import {
 } from '../services/search';
 import {
   formatCardProgress,
+  formatSectionName,
   getCategorySections,
   getEffectiveSectionId,
 } from '../services/storage';
@@ -165,7 +166,7 @@ export function SpotlightSearchModal({
     if (filters.category !== 'all') {
       return getCategorySections(state, filters.category).map((sec) => ({
         value: sec.id,
-        label: sec.name,
+        label: formatSectionName(sec.name),
       }));
     }
     const seen = new Map<string, { value: string; label: string }>();
@@ -174,7 +175,7 @@ export function SpotlightSearchModal({
       if (!seen.has(key)) {
         seen.set(key, {
           value: sec.name,
-          label: sec.name,
+          label: formatSectionName(sec.name),
         });
       }
     }
@@ -1033,7 +1034,7 @@ export function SpotlightSearchModal({
                         </span>
                         {section && (
                           <StatusBadge
-                            label={section.name}
+                            label={formatSectionName(section.name)}
                             isRewatch={entry.isRewatch}
                             size="xs"
                           />

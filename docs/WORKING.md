@@ -542,11 +542,11 @@ display, monochrome icons. Hashed `/assets/*` are served immutable;
 
 ## 16. Key user workflows
 
-1. **Add a title (single)** — Add Entry → type to search AniList/MangaDex/
-   TMDB → pick a result (artwork, synopsis, year, parts fill in) → optional
-   instant YouTube preview pill/auto-link → save. Manual artwork URLs and
-   custom titles are honoured and protected thereafter.
-2. **Bulk add by names** — Settings → Data & Backup → Bulk Add by Names:
+1. **Add a title (single)** — Add Entry → type a title and click **Auto-fill**
+   to search AniList/MangaDex/TMDB → pick a result (artwork, synopsis, year,
+   parts fill in) → optional instant YouTube preview pill/auto-link → save.
+   Manual artwork URLs and custom titles are honoured and protected thereafter.
+2. **Bulk add by names** — Settings → Library → Bulk Add by Names:
    choose category + destination section, upload a `.txt` (e.g. one produced
    by Export Names Only) or paste lines (numbering/bullets/duplicates
    auto-cleaned, ≤100/batch) → Find Matches (exact search, then `?fuzzy=1`
@@ -582,18 +582,19 @@ noted):
 - **Library Overview** — counts of anime/manga/movies; click-through jumps.
 - **Appearance** — Dark / Light / System theme preview cards (`theme`).
 - **Home & Browsing Preferences** — default home quick filter
-  (`defaultHomeQuickSlot`: to_watch/watching/rewatch), default category
-  filter rail open, sidebar collapsed (`sidebarCollapsed`).
-- **Sections & Subcategories** — per-category CRUD with icon/swatch/order,
-  rewatch-column and quick-slot flags; deletions reassign entries safely
-  (last section of a category can't be deleted).
+  (`defaultHomeQuickSlot`: to_watch/watching/rewatch), sidebar collapsed
+  (`sidebarCollapsed`).
+- **Library**
+  - **Sections & Subcategories** — per-category CRUD with icon/swatch/order,
+    rewatch-column and quick-slot flags; deletions reassign entries safely
+    (last section of a category can't be deleted).
+  - **Bulk Add by Names** card (see §16.2).
 - **Data & Backup**
   - Export JSON backup; Export Names Only (`.txt`, one name per line) for
     Anime, Manga, Movies, Music (music paginates the full library). Sets/
     shows `lastExportedAt`.
   - Import JSON (drag-and-drop) with validation; playback IDs persist
     immediately and episode hydration runs paced in the background.
-  - **Bulk Add by Names** card (see §16.2).
   - **Danger Zone**: clear local library (reset) — export first.
 - **Metadata Scanner** — enable + interval (`off|daily|weekly`), batch
   size, field toggles (cover/banner/parts/subcategory/labels/related),

@@ -6,6 +6,7 @@ import {
   type ScannerFieldConfig,
   type ScannerStatus,
 } from '../services/api';
+import { formatSectionName } from '../services/storage';
 import type { HiggsWatchState, MediaEntry } from '../types/media';
 import { ReviewQueuePanel } from './ReviewQueuePanel';
 import { MonochromeSelect } from './MonochromeSelect';
@@ -386,7 +387,10 @@ export function MetadataScannerCard({
                   { value: '', label: 'All Sections' },
                   ...(state?.sections ?? [])
                     .filter((s) => !filterCat || s.category === filterCat)
-                    .map((s) => ({ value: s.id, label: `${s.name} (${s.category})` })),
+                    .map((s) => ({
+                      value: s.id,
+                      label: `${formatSectionName(s.name)} (${s.category})`,
+                    })),
                 ]}
                 onChange={setFilterSec}
               />
@@ -626,28 +630,34 @@ export function MetadataScannerCard({
           </label>
         </div>
 
-        {/* Last Scan Stats, Change Log & Flagged Entries */}
-        <div className="space-y-3 px-5 py-4">
-          <div className="flex flex-wrap items-center gap-2 text-[11.5px] font-semibold">
-            {[
-              { label: 'Updated', value: lastSummary.updated },
-              { label: 'Queued Review', value: lastSummary.queuedForReview ?? 0 },
-              { label: 'Manual Protected', value: lastSummary.skippedManual },
-              { label: 'Missing Cover', value: lastSummary.missingOfficialCover },
-              { label: 'Missing Banner', value: lastSummary.missingOfficialBanner },
-            ].map((pill) => (
-              <span
-                key={pill.label}
-                className="tabular-nums rounded-full px-2.5 py-1"
-                style={{
-                  backgroundColor: 'var(--surface-2)',
-                  color: 'var(--label-2)',
-                  boxShadow: 'inset 0 0 0 1px var(--hairline)',
-                }}
-              >
-                {pill.label}: {pill.value}
-              </span>
-            ))}
+        {/* Last Run Stats, Change Log & Current Flagged Artwork */}
+        <div className="space-y-4 px-5 py-4">
+          <div className="space-y-2">
+            <p
+              className="text-[11px] font-semibold uppercase tracking-[0.06em]"
+              style={{ color: 'var(--label-3)' }}
+            >
+              Last Run
+            </p>
+            <div className="flex flex-wrap items-center gap-2 text-[11.5px] font-semibold">
+              {[
+                { label: 'Updated', value: lastSummary.updated },
+                { label: 'Queued in Run', value: lastSummary.queuedForReview ?? 0 },
+                { label: 'Manual Protected', value: lastSummary.skippedManual },
+              ].map((pill) => (
+                <span
+                  key={pill.label}
+                  className="tabular-nums rounded-full px-2.5 py-1"
+                  style={{
+                    backgroundColor: 'var(--surface-2)',
+                    color: 'var(--label-2)',
+                    boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                  }}
+                >
+                  {pill.label}: {pill.value}
+                </span>
+              ))}
+            </div>
           </div>
 
           {changeLog && changeLog.length > 0 && (
@@ -676,46 +686,77 @@ export function MetadataScannerCard({
             </div>
           )}
 
-          {flaggedEntries.length > 0 && (
-            <div className="space-y-1.5">
-              <p
-                className="text-[11.5px] font-semibold uppercase tracking-[0.05em]"
-                style={{ color: 'var(--label-3)' }}
-              >
-                Flagged Entries ({flaggedEntries.length})
-              </p>
-              <div
-                className="max-h-48 divide-y overflow-y-auto rounded-[12px]"
-                style={{
-                  backgroundColor: 'var(--surface-2)',
-                  borderColor: 'var(--hairline)',
-                  boxShadow: 'inset 0 0 0 1px var(--hairline)',
-                }}
-              >
-                {flaggedEntries.slice(0, 100).map((fe) => (
-                  <button
-                    key={fe.id}
-                    type="button"
-                    onClick={() => onOpenEntry?.(fe.id)}
-                    className="flex w-full items-center justify-between gap-3 px-3.5 py-2 text-left text-[12.5px] transition-colors hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+          {(() => {
+            const liveMissingCover = flaggedEntries.filter((fe) =>
+              fe.flags.includes('missing_official_cover')
+            ).length;
+            const liveMissingBanner = flaggedEntries.filter((fe) =>
+              fe.flags.includes('missing_official_banner')
+            ).length;
+
+            return (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p
+                    className="text-[11px] font-semibold uppercase tracking-[0.06em]"
+                    style={{ color: 'var(--label-3)' }}
                   >
-                    <span className="truncate font-medium" style={{ color: 'var(--label)' }}>
-                      {fe.title}
-                    </span>
-                    <span className="shrink-0 text-[11px]" style={{ color: 'var(--label-3)' }}>
-                      {fe.category.toUpperCase()} ·{' '}
-                      {fe.flags.includes('missing_official_cover') ? 'no cover' : ''}
-                      {fe.flags.includes('missing_official_cover') &&
-                      fe.flags.includes('missing_official_banner')
-                        ? ' · '
-                        : ''}
-                      {fe.flags.includes('missing_official_banner') ? 'no banner' : ''}
-                    </span>
-                  </button>
-                ))}
+                    Flagged Entries ({flaggedEntries.length})
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2 text-[11.5px] font-semibold">
+                    {[
+                      { label: 'Missing Cover', value: liveMissingCover },
+                      { label: 'Missing Banner', value: liveMissingBanner },
+                    ].map((pill) => (
+                      <span
+                        key={pill.label}
+                        className="tabular-nums rounded-full px-2.5 py-0.5"
+                        style={{
+                          backgroundColor: 'var(--surface-2)',
+                          color: 'var(--label-2)',
+                          boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                        }}
+                      >
+                        {pill.label}: {pill.value}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+                {flaggedEntries.length > 0 && (
+                  <div
+                    className="max-h-48 divide-y overflow-y-auto rounded-[12px]"
+                    style={{
+                      backgroundColor: 'var(--surface-2)',
+                      borderColor: 'var(--hairline)',
+                      boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                    }}
+                  >
+                    {flaggedEntries.slice(0, 100).map((fe) => (
+                      <button
+                        key={fe.id}
+                        type="button"
+                        onClick={() => onOpenEntry?.(fe.id)}
+                        className="flex w-full items-center justify-between gap-3 px-3.5 py-2 text-left text-[12.5px] transition-colors hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                      >
+                        <span className="truncate font-medium" style={{ color: 'var(--label)' }}>
+                          {fe.title}
+                        </span>
+                        <span className="shrink-0 text-[11px]" style={{ color: 'var(--label-3)' }}>
+                          {fe.category.toUpperCase()} ·{' '}
+                          {fe.flags.includes('missing_official_cover') ? 'no cover' : ''}
+                          {fe.flags.includes('missing_official_cover') &&
+                          fe.flags.includes('missing_official_banner')
+                            ? ' · '
+                            : ''}
+                          {fe.flags.includes('missing_official_banner') ? 'no banner' : ''}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
-            </div>
-          )}
+            );
+          })()}
         </div>
       </div>
     </section>

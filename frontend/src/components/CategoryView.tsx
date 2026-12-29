@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
   Columns3,
@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  formatSectionName,
   getCategorySections,
   getEffectiveSectionId,
   getQuickStatusSectionId,
@@ -20,6 +21,7 @@ import {
   type CategorySection,
   type HiggsWatchState,
   type MainCategory,
+  type MediaEntry,
   type QuickStatusSlot,
   type RatingTier,
   type ResolvedTheme,
@@ -32,6 +34,92 @@ import { MediaCard } from './MediaCard';
 import { MonochromeSelect } from './MonochromeSelect';
 
 type ViewMode = 'list' | 'kanban';
+
+interface StoredSectionChoice {
+  slot?: QuickStatusSlot | 'custom' | 'all';
+  customIds?: string[];
+}
+
+interface ResolvedCategoryTab {
+  slot: QuickStatusSlot | 'custom' | 'all';
+  customIds: string[];
+}
+
+function readStoredSectionChoice(category: MainCategory): StoredSectionChoice | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(`higgswatch_last_section_${category}`);
+    if (!raw) return null;
+    return JSON.parse(raw) as StoredSectionChoice;
+  } catch {
+    return null;
+  }
+}
+
+export function resolveInitialCategoryTab(
+  category: MainCategory,
+  sections: CategorySection[],
+  categoryEntries: MediaEntry[],
+  stored: StoredSectionChoice | null
+): ResolvedCategoryTab {
+  const defaultSlot: QuickStatusSlot = category === 'movie' ? 'to_watch' : 'watching';
+  const preferredOrder: QuickStatusSlot[] =
+    category === 'movie'
+      ? ['to_watch', 'watching', 'rewatch']
+      : ['watching', 'to_watch', 'rewatch'];
+
+  const quickIds: Record<QuickStatusSlot, string | null> = {
+    to_watch: getQuickStatusSectionId(sections, category, 'to_watch'),
+    watching: getQuickStatusSectionId(sections, category, 'watching'),
+    rewatch: getQuickStatusSectionId(sections, category, 'rewatch'),
+  };
+
+  const validSectionIds = new Set(sections.map((s) => s.id));
+  const rawCounts = new Map<string, number>();
+  for (const entry of categoryEntries) {
+    const eff = getEffectiveSectionId(entry, sections);
+    rawCounts.set(eff, (rawCounts.get(eff) ?? 0) + 1);
+  }
+
+  const selectionHasEntries = (
+    slot: QuickStatusSlot | 'custom' | 'all',
+    customIds: string[]
+  ): boolean => {
+    if (slot === 'all') return categoryEntries.length > 0;
+    if (slot === 'custom') {
+      if (customIds.length === 0) return categoryEntries.length > 0;
+      return customIds.some((id) => validSectionIds.has(id) && (rawCounts.get(id) ?? 0) > 0);
+    }
+    const secId = quickIds[slot];
+    return Boolean(secId && (rawCounts.get(secId) ?? 0) > 0);
+  };
+
+  if (stored?.slot) {
+    const customIds = Array.isArray(stored.customIds)
+      ? stored.customIds.filter((id) => validSectionIds.has(id))
+      : [];
+    const validCustom = stored.slot !== 'custom' || customIds.length > 0;
+    if (validCustom && (categoryEntries.length === 0 || selectionHasEntries(stored.slot, customIds))) {
+      return { slot: stored.slot, customIds };
+    }
+  }
+
+  if (categoryEntries.length === 0) {
+    return { slot: defaultSlot, customIds: [] };
+  }
+
+  const firstNonEmptyQuick = preferredOrder.find((slot) => selectionHasEntries(slot, []));
+  if (firstNonEmptyQuick) {
+    return { slot: firstNonEmptyQuick, customIds: [] };
+  }
+
+  const firstNonEmptyOther = sections.find((s) => (rawCounts.get(s.id) ?? 0) > 0);
+  if (firstNonEmptyOther) {
+    return { slot: 'custom', customIds: [firstNonEmptyOther.id] };
+  }
+
+  return { slot: defaultSlot, customIds: [] };
+}
 
 function readStoredViewMode(category: MainCategory): ViewMode {
   if (typeof window === 'undefined') return 'list';
@@ -86,24 +174,37 @@ export function CategoryView({
     [state, category]
   );
 
+  const categoryEntries = useMemo(
+    () => state.entries.filter((e) => e.category === category),
+    [state.entries, category]
+  );
+
   // Preferred default tab per category (falls back to first non-empty tab when count == 0)
   const defaultQuickSlot: QuickStatusSlot =
     category === 'movie' ? 'to_watch' : 'watching';
 
-  const preferredSlotOrder: QuickStatusSlot[] = useMemo(
+  const initialTab = useMemo(
     () =>
-      category === 'movie'
-        ? ['to_watch', 'watching', 'rewatch']
-        : ['watching', 'to_watch', 'rewatch'],
+      resolveInitialCategoryTab(
+        category,
+        sections,
+        categoryEntries,
+        readStoredSectionChoice(category)
+      ),
+    // Computed synchronously for initial render (component is keyed by category).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [category]
   );
 
   const [quickSlot, setQuickSlot] = useState<QuickStatusSlot | 'custom' | 'all'>(
-    defaultQuickSlot
+    () => initialTab.slot
   );
   const [userSelectedSlot, setUserSelectedSlot] = useState(false);
-  const [selectedCustomSectionIds, setSelectedCustomSectionIds] = useState<string[]>([]);
+  const [selectedCustomSectionIds, setSelectedCustomSectionIds] = useState<string[]>(
+    () => initialTab.customIds
+  );
   const [otherSectionsExpanded, setOtherSectionsExpanded] = useState(false);
+  const didResolveWithEntriesRef = useRef(categoryEntries.length > 0);
 
   const persistSectionChoice = (
     slot: QuickStatusSlot | 'custom' | 'all',
@@ -139,43 +240,21 @@ export function CategoryView({
   const [dragOverSectionId, setDragOverSectionId] = useState<string | null>(null);
   const [draggingSectionId, setDraggingSectionId] = useState<string | null>(null);
 
+  // If mounted before server hydration populated entries, resolve the initial tab once entries arrive.
   useEffect(() => {
-    let restored = false;
-    try {
-      const raw = window.localStorage.getItem(
-        `higgswatch_last_section_${category}`
-      );
-      if (raw) {
-        const parsed = JSON.parse(raw) as {
-          slot?: QuickStatusSlot | 'custom' | 'all';
-          customIds?: string[];
-        };
-        if (parsed.slot) {
-          setQuickSlot(parsed.slot);
-          setSelectedCustomSectionIds(
-            Array.isArray(parsed.customIds) ? parsed.customIds : []
-          );
-          setUserSelectedSlot(true);
-          restored = true;
-        }
-      }
-    } catch {
-      // ignore storage errors
+    if (didResolveWithEntriesRef.current || userSelectedSlot || categoryEntries.length === 0) {
+      return;
     }
-    if (!restored) {
-      setUserSelectedSlot(false);
-      setQuickSlot(category === 'movie' ? 'to_watch' : 'watching');
-      setSelectedCustomSectionIds([]);
-    }
-    setOtherSectionsExpanded(false);
-    setSelectedSubcategory('all');
-    setSelectedLabels([]);
-    setSelectedRating('all');
-    setKanbanMissingCoverOnly(false);
-    if (!controlledViewMode) {
-      setInternalViewMode(readStoredViewMode(category));
-    }
-  }, [category, controlledViewMode]);
+    didResolveWithEntriesRef.current = true;
+    const resolved = resolveInitialCategoryTab(
+      category,
+      sections,
+      categoryEntries,
+      readStoredSectionChoice(category)
+    );
+    setQuickSlot(resolved.slot);
+    setSelectedCustomSectionIds(resolved.customIds);
+  }, [category, sections, categoryEntries, userSelectedSlot]);
 
   const handleSetViewMode = (mode: ViewMode) => {
     if (onViewModeChange) {
@@ -189,11 +268,6 @@ export function CategoryView({
       }
     }
   };
-
-  const categoryEntries = useMemo(
-    () => state.entries.filter((e) => e.category === category),
-    [state.entries, category]
-  );
 
   const bannerEntries = useMemo(
     () => sortEntries(categoryEntries.filter((e) => e.isBanner), 'updated_desc'),
@@ -279,23 +353,6 @@ export function CategoryView({
     }
     return map;
   }, [filteredEntries, sections]);
-
-  // Auto-select the first non-empty quick tab when the user has not clicked a tab explicitly.
-  useEffect(() => {
-    if (userSelectedSlot || categoryEntries.length === 0) return;
-    const rawCounts = new Map<string, number>();
-    for (const entry of categoryEntries) {
-      const eff = getEffectiveSectionId(entry, sections);
-      rawCounts.set(eff, (rawCounts.get(eff) ?? 0) + 1);
-    }
-    const firstNonEmpty = preferredSlotOrder.find((slot) => {
-      const secId = quickSectionIds[slot];
-      return secId ? (rawCounts.get(secId) ?? 0) > 0 : false;
-    });
-    if (firstNonEmpty && quickSlot !== firstNonEmpty) {
-      setQuickSlot(firstNonEmpty);
-    }
-  }, [userSelectedSlot, categoryEntries, sections, preferredSlotOrder, quickSectionIds, quickSlot]);
 
   const toggleLabel = (lbl: string) => {
     setSelectedLabels((prev) =>
@@ -500,9 +557,12 @@ export function CategoryView({
                             ? 'All'
                             : quickSlot === 'custom' &&
                               selectedCustomSectionIds.length === 1
-                            ? sections.find(
-                                (s) => s.id === selectedCustomSectionIds[0]
-                              )?.name ?? 'More'
+                            ? (() => {
+                                const found = sections.find(
+                                  (s) => s.id === selectedCustomSectionIds[0]
+                                );
+                                return found ? formatSectionName(found.name) : 'More';
+                              })()
                             : 'More'}
                         </span>
                         <ChevronDown
@@ -581,7 +641,9 @@ export function CategoryView({
                                       icon={sec.icon}
                                       className="h-3.5 w-3.5 shrink-0"
                                     />
-                                    <span className="truncate">{sec.name}</span>
+                                    <span className="truncate">
+                                      {formatSectionName(sec.name)}
+                                    </span>
                                   </span>
                                   <span className="tabular-nums text-[11px] opacity-70">
                                     {count}
@@ -831,7 +893,7 @@ export function CategoryView({
                       >
                         <SectionIcon icon={sec.icon} className="h-3.5 w-3.5" />
                       </span>
-                      <span>{sec.name}</span>
+                      <span>{formatSectionName(sec.name)}</span>
                     </div>
                   );
                 })}
@@ -846,12 +908,13 @@ export function CategoryView({
                 (entry) => getEffectiveSectionId(entry, sections) === section.id
               );
               const isDropTarget = dragOverSectionId === section.id;
+              const displayName = formatSectionName(section.name);
 
               return (
                 <section
                   key={section.id}
                   data-testid={`section-shelf-${section.id}`}
-                  aria-label={`${section.name} section`}
+                  aria-label={`${displayName} section`}
                   draggable={visibleSections.length > 1}
                   onDragStart={(e) => {
                     if (draggingEntryId) return;
@@ -908,7 +971,7 @@ export function CategoryView({
                         className="font-display truncate text-[19px] font-bold sm:text-[20px]"
                         style={{ color: 'var(--label)' }}
                       >
-                        {section.name}
+                        {displayName}
                       </h2>
                       <span
                         className="tabular-nums text-[13px] font-medium"
@@ -942,7 +1005,7 @@ export function CategoryView({
                         className="text-[13.5px]"
                         style={{ color: 'var(--label-3)' }}
                       >
-                        No entries in {section.name}
+                        No entries in {displayName}
                       </p>
                       {categoryEntries.length === 0 && (
                         <button

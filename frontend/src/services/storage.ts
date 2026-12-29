@@ -444,6 +444,53 @@ export function isEntryFullyWatched(entry: MediaEntry): boolean {
   );
 }
 
+export function formatSectionName(name: string): string {
+  const trimmed = name.trim();
+  if (trimmed === 'ReWatch') return 'Rewatch';
+  if (trimmed === 'ReRead') return 'Reread';
+  return name;
+}
+
+export function formatLookupFormat(format?: string): string {
+  const raw = (format ?? '').trim();
+  if (!raw) return '';
+  switch (raw.toUpperCase()) {
+    case 'TV':
+      return 'TV';
+    case 'TV_SHORT':
+      return 'TV Short';
+    case 'MOVIE':
+      return 'Movie';
+    case 'SPECIAL':
+      return 'Special';
+    case 'OVA':
+      return 'OVA';
+    case 'ONA':
+      return 'ONA';
+    case 'MUSIC':
+      return 'Music';
+    case 'MANGA':
+      return 'Manga';
+    case 'NOVEL':
+      return 'Novel';
+    case 'ONE_SHOT':
+      return 'One-Shot';
+    default:
+      return raw;
+  }
+}
+
+export function formatLookupSubtitle(subtitle?: string): string {
+  if (!subtitle) return '';
+  return subtitle
+    .replace(/\bTV_SHORT\b/g, 'TV Short')
+    .replace(/\bONE_SHOT\b/g, 'One-Shot');
+}
+
+export function hasEntryProgress(entry: MediaEntry): boolean {
+  return entry.parts.some((p) => p.current > 0);
+}
+
 export function formatCardProgress(
   entry: MediaEntry,
   sections?: CategorySection[]
@@ -451,6 +498,10 @@ export function formatCardProgress(
   if (entry.category === 'movie') return null;
   const part = getActivePart(entry);
   if (!part) return null;
+
+  if (!hasEntryProgress(entry)) {
+    return 'Not started';
+  }
 
   const num = Number.isInteger(part.current)
     ? part.current < 10 && entry.category === 'anime'
@@ -475,6 +526,10 @@ export function formatCardProgress(
   const shortPart = seasonMatch
     ? `S${seasonMatch[1]}${seasonMatch[2].trim() ? ` ${seasonMatch[2].trim()}` : ''}`
     : part.label.trim();
+
+  if (part.current <= 0) {
+    return shortPart ? `${shortPart} · Not started` : 'Not started';
+  }
 
   return shortPart ? `${shortPart} E${num}` : `E${num}`;
 }

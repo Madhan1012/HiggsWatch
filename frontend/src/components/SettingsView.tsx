@@ -27,6 +27,7 @@ import {
 import { apiClient } from '../services/api';
 import { formatDateTime } from '../utils/formatDate';
 import {
+  formatSectionName,
   getCategorySections,
   getEffectiveSectionId,
   storageService,
@@ -931,42 +932,7 @@ export function SettingsView({
                       options={[
                         { value: 'watching', label: 'Watching' },
                         { value: 'to_watch', label: 'To Watch' },
-                        { value: 'rewatch', label: 'ReWatch' },
-                      ]}
-                    />
-                  </div>
-
-                  <div className="tv-grouped-row flex flex-wrap items-center justify-between gap-4 px-5 py-4">
-                    <div>
-                      <p
-                        className="text-[14px] font-semibold"
-                        style={{ color: 'var(--label)' }}
-                      >
-                        Default Category Filter Rail
-                      </p>
-                      <p
-                        className="text-[12.5px]"
-                        style={{ color: 'var(--label-2)' }}
-                      >
-                        Start Anime, Manga, and Movies with the right filter rail collapsed or expanded.
-                      </p>
-                    </div>
-                    <SegmentedControl<'collapsed' | 'expanded'>
-                      ariaLabel="Default Category Filter Rail state"
-                      size="sm"
-                      value={
-                        userPrefs.defaultCategoryFilterRailOpen
-                          ? 'expanded'
-                          : 'collapsed'
-                      }
-                      onChange={(val) =>
-                        onChangeUserPrefs({
-                          defaultCategoryFilterRailOpen: val === 'expanded',
-                        })
-                      }
-                      options={[
-                        { value: 'collapsed', label: 'Collapsed' },
-                        { value: 'expanded', label: 'Expanded' },
+                        { value: 'rewatch', label: 'Rewatch' },
                       ]}
                     />
                   </div>
@@ -1087,7 +1053,7 @@ export function SettingsView({
                                   className="truncate text-[14px] font-semibold"
                                   style={{ color: 'var(--label)' }}
                                 >
-                                  {sec.name}
+                                  {formatSectionName(sec.name)}
                                 </p>
                               </div>
                               <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
@@ -1799,7 +1765,7 @@ export function SettingsView({
       {/* Confirm Delete Section with Reassignment */}
       <ConfirmDialog
         open={Boolean(deletingSec)}
-        title={`Delete section “${deletingSec?.name ?? ''}”?`}
+        title={`Delete section “${deletingSec ? formatSectionName(deletingSec.name) : ''}”?`}
         description="Entries in this section will be reassigned to the target section you choose."
         confirmLabel="Delete Section"
         destructive

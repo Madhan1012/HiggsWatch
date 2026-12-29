@@ -2,6 +2,9 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, Image as ImageIcon, Loader2, Plus, Sparkles, X } from 'lucide-react';
 import { apiClient, type LookupCandidate, type LookupDetailPart, type YouTubeCatalogPreviewResult } from '../services/api';
 import {
+  formatLookupFormat,
+  formatLookupSubtitle,
+  formatSectionName,
   getCategorySections,
   getEffectiveSectionId,
   isValidOptionalUrl,
@@ -908,14 +911,17 @@ export function EntryModal({
                           ? `${cand.chapters} ch`
                           : null;
                       const metaPill =
-                        cand.subtitle ||
+                        formatLookupSubtitle(cand.subtitle) ||
                         [
-                          cand.format || cand.subcategory,
+                          formatLookupFormat(cand.format) || cand.subcategory,
                           cand.countryOfOrigin || '',
                           cand.year ? String(cand.year) : '',
                         ]
                           .filter(Boolean)
                           .join(' · ');
+                      const showCountText = Boolean(
+                        countText && !(metaPill && /\b\d+\s*(?:ep|ch)\b/i.test(metaPill))
+                      );
 
                       const isPinnedMatch =
                         mode === 'edit' &&
@@ -988,7 +994,7 @@ export function EntryModal({
                                   {metaPill}
                                 </span>
                               )}
-                              {countText && <span>{countText}</span>}
+                              {showCountText && <span>{countText}</span>}
                             </div>
                           </div>
                           {busy && (
@@ -1097,7 +1103,10 @@ export function EntryModal({
                 id="entry-section-select"
                 testId="entry-section-select"
                 value={sectionId}
-                options={catSections.map((sec) => ({ value: sec.id, label: sec.name }))}
+                options={catSections.map((sec) => ({
+                  value: sec.id,
+                  label: formatSectionName(sec.name),
+                }))}
                 onChange={(nextId) => {
                   setSectionId(nextId);
                 }}

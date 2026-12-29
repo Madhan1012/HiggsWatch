@@ -102,6 +102,13 @@ export function AnimeEpisodeGrid({
   const cap = expanded ? Math.min(count, 200) : Math.min(count, 36);
   const nextEp = Math.floor(part.current) + 1;
   const hasAnyRichMeta = (part.episodes?.length ?? 0) > 0;
+  const hasJellyfinSource = Boolean(
+    jellyfinEnabled && part.episodes?.some((e) => e.jellyfinEpisodeId)
+  );
+  const hasYouTubeSource = Boolean(
+    part.youtubeChannel || part.episodes?.some((e) => e.youtubeVideoId)
+  );
+  const hasPlaybackSource = hasJellyfinSource || hasYouTubeSource;
 
   const tiles = useMemo(() => {
     const arr: number[] = [];
@@ -115,7 +122,7 @@ export function AnimeEpisodeGrid({
       data-testid="anime-episode-grid"
       className="space-y-3"
     >
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <h3
             className="font-display text-[16px] font-bold"
@@ -133,20 +140,39 @@ export function AnimeEpisodeGrid({
             {Math.min(Math.floor(part.current), count)}/{count}
           </span>
         </div>
-        {(jellyfinEnabled && part.episodes?.some((e) => e.jellyfinEpisodeId)) ||
-        part.youtubeChannel ? (
-          <span className="text-[12px] font-medium" style={{ color: 'var(--label-2)' }}>
+        {hasPlaybackSource ? (
+          <span
+            data-testid="episode-grid-hint"
+            className="text-[12px] font-medium"
+            style={{ color: 'var(--label-2)' }}
+          >
             Click an episode to play on{' '}
             {[
-              jellyfinEnabled && part.episodes?.some((e) => e.jellyfinEpisodeId)
-                ? 'Jellyfin'
-                : null,
-              part.youtubeChannel || null,
+              hasJellyfinSource ? 'Jellyfin' : null,
+              part.youtubeChannel || (hasYouTubeSource ? 'YouTube' : null),
             ]
               .filter(Boolean)
               .join(' / ')}
           </span>
-        ) : null}
+        ) : (
+          <span
+            data-testid="episode-grid-hint"
+            className="inline-flex items-center gap-1.5 text-[12px] font-medium"
+            style={{ color: 'var(--label-2)' }}
+          >
+            <span
+              className="rounded-full px-2 py-0.5 text-[10.5px] font-semibold"
+              style={{
+                backgroundColor: 'var(--surface-2)',
+                color: 'var(--label)',
+                boxShadow: 'inset 0 0 0 1px var(--hairline)',
+              }}
+            >
+              Mark watched
+            </span>
+            <span>No playback source · click an episode to mark watched</span>
+          </span>
+        )}
       </div>
 
       <div
@@ -165,6 +191,11 @@ export function AnimeEpisodeGrid({
           );
           const dur = formatDuration(ep?.durationSec);
           const numStr = String(epNum).padStart(2, '0');
+          const tileActionLabel = playable
+            ? `Play episode ${epNum}`
+            : watched
+            ? `Set progress to episode ${epNum}`
+            : `Mark episode ${epNum} watched`;
 
           return (
             <button
@@ -172,6 +203,8 @@ export function AnimeEpisodeGrid({
               type="button"
               data-testid={`episode-tile-${epNum}`}
               data-state={watched ? 'watched' : isNext ? 'next' : 'unwatched'}
+              aria-label={tileActionLabel}
+              title={tileActionLabel}
               onClick={() => {
                 if (playable) {
                   onPlayEpisode(epNum, ep);
@@ -209,8 +242,10 @@ export function AnimeEpisodeGrid({
                 >
                   {watched ? (
                     <Check className="h-3 w-3" strokeWidth={2.6} />
-                  ) : isNext || playable ? (
+                  ) : playable ? (
                     <Play className="h-2.5 w-2.5 fill-current" />
+                  ) : isNext ? (
+                    <Check className="h-3 w-3" strokeWidth={2.4} />
                   ) : null}
                 </span>
               </div>
@@ -228,7 +263,12 @@ export function AnimeEpisodeGrid({
                       className="tabular-nums text-[10.5px] font-semibold"
                       style={{ color: 'var(--label-3)' }}
                     >
-                      {[isNext ? 'Next Up' : null, dur || null].filter(Boolean).join(' · ')}
+                      {[
+                        isNext ? (playable ? 'Next Up' : 'Mark watched') : null,
+                        dur || null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
                     </p>
                   )}
                 </div>

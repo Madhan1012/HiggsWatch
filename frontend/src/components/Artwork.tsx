@@ -86,7 +86,7 @@ export interface ArtworkProps {
   monogramSize?: 'sm' | 'md' | 'lg';
   size?: ArtworkSize;
   eager?: boolean;
-  objectPosition?: 'center' | 'top';
+  objectPosition?: 'center' | 'top' | 'upper';
   onStatusChange?: (failed: boolean) => void;
 }
 
@@ -108,6 +108,7 @@ export const Artwork = React.memo(function Artwork({
   onStatusChange,
 }: ArtworkProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const imgRef = useRef<HTMLImageElement>(null);
 
   const safeSrc = sanitizeUrl(src, true);
   const safeFallbackSrc = sanitizeUrl(fallbackSrc, true);
@@ -144,6 +145,12 @@ export const Artwork = React.memo(function Artwork({
     : '';
 
   const alreadyLoaded = Boolean(activeSrc && loadedUrls.has(activeSrc));
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(() =>
+    alreadyLoaded ? activeSrc : null
+  );
+  const isLoaded = Boolean(
+    activeSrc && (loadedUrls.has(activeSrc) || loadedSrc === activeSrc)
+  );
   const [inView, setInView] = useState<boolean>(() => eager || alreadyLoaded);
 
   useEffect(() => {
@@ -163,18 +170,36 @@ export const Artwork = React.memo(function Artwork({
     };
   }, [eager, alreadyLoaded, inView, activeSrc]);
 
+  const shouldMountImg = Boolean(activeSrc && (eager || alreadyLoaded || inView));
+
+  // Catch browser-cached images that finish synchronously before onLoad attaches.
+  useEffect(() => {
+    if (!shouldMountImg || !activeSrc || isLoaded) return;
+    const img = imgRef.current;
+    if (img && img.complete && img.naturalWidth > 0) {
+      loadedUrls.add(activeSrc);
+      setLoadedSrc(activeSrc);
+    }
+  }, [shouldMountImg, activeSrc, isLoaded]);
+
   if (activeSrc) {
     const isUsingFallback = activeSrc === safeFallbackSrc && primaryFailed;
-    const shouldMountImg = eager || alreadyLoaded || inView;
+    const posClass =
+      objectPosition === 'top'
+        ? 'object-top'
+        : objectPosition === 'upper'
+        ? 'object-[50%_20%]'
+        : 'object-center';
 
     return (
       <div
         ref={containerRef}
         className="relative h-full w-full overflow-hidden"
-        style={{ backgroundColor: '#141416' }}
+        style={{ backgroundImage: NEUTRAL_CHARCOAL_GRADIENT }}
       >
         {shouldMountImg && (
           <img
+            ref={imgRef}
             key={activeSrc}
             src={activeSrc}
             alt={`${title} artwork`}
@@ -184,6 +209,7 @@ export const Artwork = React.memo(function Artwork({
             decoding="async"
             onLoad={() => {
               loadedUrls.add(activeSrc);
+              setLoadedSrc(activeSrc);
               if (!isUsingFallback) onStatusChange?.(false);
             }}
             onError={() => {
@@ -205,9 +231,8 @@ export const Artwork = React.memo(function Artwork({
                 setFallbackFailed(true);
               }
             }}
-            className={`block h-full w-full object-cover opacity-100 ${
-              objectPosition === 'top' ? 'object-top' : 'object-center'
-            } ${className}`}
+            style={{ opacity: isLoaded ? 1 : 0, color: 'transparent' }}
+            className={`block h-full w-full object-cover transition-opacity duration-200 ${posClass} ${className}`}
           />
         )}
       </div>
@@ -260,7 +285,7 @@ export const CoverArt = React.memo(function CoverArt({
   monogramSize?: 'sm' | 'md' | 'lg';
   size?: ArtworkSize;
   eager?: boolean;
-  objectPosition?: 'center' | 'top';
+  objectPosition?: 'center' | 'top' | 'upper';
   onStatusChange?: (failed: boolean) => void;
 }) {
   return (

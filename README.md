@@ -135,9 +135,10 @@ API key) are stored in it.
   Open any title for its detail page: synopsis, personal notes, status and
   star rating, episode grid (anime), reading progress (manga), or film
   specs (movies).
-- **Add titles** — **Add Entry** searches AniList/MangaDex/TMDB as you type.
+- **Add titles** — **Add Entry** uses the **Auto-fill** button to search
+  AniList/MangaDex/TMDB and fill in metadata.
   A local YouTube preview pill tells you instantly if a playlist is already
-  catalogued. For big imports, use **Bulk Add by Names** in Settings:
+  catalogued. For big imports, use **Bulk Add by Names** in Settings → Library:
   upload a `.txt` (one name per line, typos OK) or paste a list.
 - **Music** (when enabled in Settings) — Playlists, Albums, Artists, and
   Tracks from Jellyfin and/or a local folder, with a persistent mini-player.
@@ -150,8 +151,8 @@ API key) are stored in it.
 | Area | What it does |
 | --- | --- |
 | Overview & Appearance | Library counts, Dark/Light/System theme, home quick filter and browsing defaults |
-| Sections & Subcategories | Create, rename, reorder, and delete the columns used by each category |
-| Data & Backup | Export a full JSON backup or name-only `.txt` lists (Anime/Manga/Movies/Music); import a JSON backup; bulk-add titles by name |
+| Library | Create, rename, reorder, and delete sections/subcategories; bulk-add titles by name |
+| Data & Backup | Export a full JSON backup or name-only `.txt` lists (Anime/Manga/Movies/Music); import a JSON backup |
 | Metadata Scanner | Scheduled background refresh of artwork/metadata, with a review queue for ambiguous matches |
 | Automated Backups | Automatic rotating SQLite snapshots (off/daily/weekly, keep last N) |
 | Playback Sources | YouTube discovery/catalog sync and candidates; Jellyfin connection, sync, and unmatched-item import; Music sources |
