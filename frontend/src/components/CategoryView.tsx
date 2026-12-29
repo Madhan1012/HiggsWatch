@@ -420,12 +420,12 @@ export function CategoryView({
         <div className="min-w-0 flex-1 space-y-5">
           {/* Category Toolbar: Single Section Segmented Bar + Active Filter Chips + View Toggle */}
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2.5">
               {viewMode === 'list' && (
                 <div
                   role="tablist"
                   aria-label={`${catMeta.plural} section filter`}
-                  className="relative inline-flex flex-wrap items-center gap-0.5 rounded-full p-1"
+                  className="relative inline-flex max-w-full flex-nowrap items-center gap-0.5 rounded-full p-1"
                   style={{
                     backgroundColor: 'var(--seg-track)',
                     boxShadow: 'inset 0 0 0 1px var(--hairline)',
@@ -449,7 +449,7 @@ export function CategoryView({
                           setOtherSectionsExpanded(false);
                           persistSectionChoice(tab.slot);
                         }}
-                        className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[13px] font-semibold transition-all duration-200 cursor-pointer whitespace-nowrap"
+                        className="inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1.5 text-[12px] font-semibold transition-all duration-200 cursor-pointer whitespace-nowrap sm:gap-1.5 sm:px-3.5 sm:text-[13px]"
                         style={{
                           backgroundColor: active
                             ? 'var(--seg-thumb)'
@@ -462,7 +462,7 @@ export function CategoryView({
                       >
                         <span>{tab.label}</span>
                         <span
-                          className="tabular-nums text-[11.5px]"
+                          className="tabular-nums text-[11px] sm:text-[11.5px]"
                           style={{ opacity: active ? 0.65 : 0.7 }}
                         >
                           {count}
@@ -473,13 +473,13 @@ export function CategoryView({
 
                   {/* Overflow More / All Sections Popover inside the single section bar */}
                   {otherSections.length > 0 && (
-                    <div className="relative">
+                    <div className="relative shrink-0">
                       <button
                         type="button"
                         aria-expanded={otherSectionsExpanded}
                         aria-label="More sections"
                         onClick={() => setOtherSectionsExpanded((v) => !v)}
-                        className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[13px] font-semibold transition-all duration-200 cursor-pointer whitespace-nowrap"
+                        className="inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-[12px] font-semibold transition-all duration-200 cursor-pointer whitespace-nowrap sm:px-3 sm:text-[13px]"
                         style={{
                           backgroundColor:
                             quickSlot === 'custom' || quickSlot === 'all'
@@ -495,7 +495,7 @@ export function CategoryView({
                               : 'none',
                         }}
                       >
-                        <span>
+                        <span className="max-w-[78px] truncate sm:max-w-[130px]">
                           {quickSlot === 'all'
                             ? 'All'
                             : quickSlot === 'custom' &&
@@ -506,7 +506,7 @@ export function CategoryView({
                             : 'More'}
                         </span>
                         <ChevronDown
-                          className={`h-3.5 w-3.5 transition-transform ${
+                          className={`h-3.5 w-3.5 shrink-0 transition-transform ${
                             otherSectionsExpanded ? 'rotate-180' : ''
                           }`}
                         />
@@ -521,7 +521,7 @@ export function CategoryView({
                             className="fixed inset-0 z-30 cursor-default"
                           />
                           <div
-                            className="tv-vibrancy-strong animate-tv-fade absolute top-11 left-0 z-40 w-52 space-y-0.5 rounded-[16px] p-1.5"
+                            className="tv-vibrancy-strong animate-tv-fade absolute top-11 right-0 z-40 w-52 space-y-0.5 rounded-[16px] p-1.5 sm:right-auto sm:left-0"
                             style={{ border: '1px solid var(--hairline-strong)' }}
                           >
                             <button

@@ -114,10 +114,7 @@ function formatPlayError(err: unknown): string {
   return 'Playback failed — tap Play to retry';
 }
 
-const MEDIA_SESSION_WIDE_W = 1280;
-const MEDIA_SESSION_WIDE_H = 720;
-const MEDIA_SESSION_COVER_SIZE = 720;
-const MEDIA_SESSION_COVER_X = (MEDIA_SESSION_WIDE_W - MEDIA_SESSION_COVER_SIZE) / 2; // 280
+const MEDIA_SESSION_SQUARE_SIZE = 600;
 
 interface NormalizedMediaArt {
   src: string;
@@ -135,15 +132,12 @@ function loadHtmlImage(src: string): Promise<HTMLImageElement> {
 }
 
 /**
- * Renders a WebKit-safe 16:9 (1280x720) ambient MediaSession artwork Data URL
- * so iPhone Lock Screen widgets never show flat solid pillarbox bars:
- *  1. Downscales cover onto tiny helper canvases (32x18 -> 128x72 -> 1280x720)
- *     with high-quality smoothing + rgba(0,0,0,0.35) veil for a smooth blur.
- *  2. Draws the original image center-cropped (`object-cover`) as a crisp
- *     720x720 square centered at x=280, y=0 with a soft dark drop shadow.
- *  3. Exports as JPEG (quality 0.88) Data URL — zero network requests.
+ * Renders a crisp 1:1 square (600x600) JPEG Data URL for iOS Lock Screen
+ * MediaSession artwork (center-cropped via object-cover math) so iOS displays
+ * full square album art with zero left/right pillarbox bars and zero network
+ * requests when offline.
  */
-async function buildAmbientWideMediaSessionArt(
+async function buildSquareMediaSessionArt(
   artUrl: string
 ): Promise<NormalizedMediaArt> {
   const img = await loadHtmlImage(artUrl);
@@ -153,48 +147,13 @@ async function buildAmbientWideMediaSessionArt(
     throw new Error('Invalid image dimensions');
   }
 
-  // Compute object-cover crop for 16:9 blurred ambient background
-  const wideRatio = MEDIA_SESSION_WIDE_W / MEDIA_SESSION_WIDE_H;
-  const srcRatio = nw / nh;
-  let bgSx = 0;
-  let bgSy = 0;
-  let bgSw = nw;
-  let bgSh = nh;
-  if (srcRatio > wideRatio) {
-    bgSw = nh * wideRatio;
-    bgSx = (nw - bgSw) / 2;
-  } else {
-    bgSh = nw / wideRatio;
-    bgSy = (nh - bgSh) / 2;
-  }
+  const cropSide = Math.min(nw, nh);
+  const sx = Math.floor((nw - cropSide) / 2);
+  const sy = Math.floor((nh - cropSide) / 2);
 
-  // Pass 1: tiny 32x18 canvas for fast WebKit-safe blur
-  const tiny = document.createElement('canvas');
-  tiny.width = 32;
-  tiny.height = 18;
-  const tinyCtx = tiny.getContext('2d');
-  if (!tinyCtx) {
-    throw new Error('Canvas 2D context unavailable');
-  }
-  tinyCtx.imageSmoothingEnabled = true;
-  tinyCtx.imageSmoothingQuality = 'high';
-  tinyCtx.drawImage(img, bgSx, bgSy, bgSw, bgSh, 0, 0, tiny.width, tiny.height);
-
-  // Pass 2: intermediate 128x72 canvas to smooth out block edges
-  const mid = document.createElement('canvas');
-  mid.width = 128;
-  mid.height = 72;
-  const midCtx = mid.getContext('2d');
-  if (midCtx) {
-    midCtx.imageSmoothingEnabled = true;
-    midCtx.imageSmoothingQuality = 'high';
-    midCtx.drawImage(tiny, 0, 0, mid.width, mid.height);
-  }
-
-  // Final 1280x720 (16:9) canvas
   const canvas = document.createElement('canvas');
-  canvas.width = MEDIA_SESSION_WIDE_W;
-  canvas.height = MEDIA_SESSION_WIDE_H;
+  canvas.width = MEDIA_SESSION_SQUARE_SIZE;
+  canvas.height = MEDIA_SESSION_SQUARE_SIZE;
   const ctx = canvas.getContext('2d');
   if (!ctx) {
     throw new Error('Canvas 2D context unavailable');
@@ -202,48 +161,22 @@ async function buildAmbientWideMediaSessionArt(
 
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(midCtx ? mid : tiny, 0, 0, MEDIA_SESSION_WIDE_W, MEDIA_SESSION_WIDE_H);
-
-  // Darken ambient wings so they glow like Apple Music instead of flat bars
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
-  ctx.fillRect(0, 0, MEDIA_SESSION_WIDE_W, MEDIA_SESSION_WIDE_H);
-
-  // Compute object-cover 1:1 center-crop for crisp 720x720 foreground cover
-  const cropSide = Math.min(nw, nh);
-  const sqSx = Math.floor((nw - cropSide) / 2);
-  const sqSy = Math.floor((nh - cropSide) / 2);
-
-  // Soft dark drop shadow separating the centered square cover from blurred wings
-  ctx.save();
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
-  ctx.shadowBlur = 44;
-  ctx.shadowOffsetX = 0;
-  ctx.shadowOffsetY = 0;
-  ctx.fillStyle = '#000000';
-  ctx.fillRect(
-    MEDIA_SESSION_COVER_X,
-    0,
-    MEDIA_SESSION_COVER_SIZE,
-    MEDIA_SESSION_COVER_SIZE
-  );
-  ctx.restore();
-
   ctx.drawImage(
     img,
-    sqSx,
-    sqSy,
+    sx,
+    sy,
     cropSide,
     cropSide,
-    MEDIA_SESSION_COVER_X,
     0,
-    MEDIA_SESSION_COVER_SIZE,
-    MEDIA_SESSION_COVER_SIZE
+    0,
+    MEDIA_SESSION_SQUARE_SIZE,
+    MEDIA_SESSION_SQUARE_SIZE
   );
 
-  const wideDataUrl = canvas.toDataURL('image/jpeg', 0.88);
+  const squareDataUrl = canvas.toDataURL('image/jpeg', 0.9);
   return {
-    src: wideDataUrl,
-    sizes: `${MEDIA_SESSION_WIDE_W}x${MEDIA_SESSION_WIDE_H}`,
+    src: squareDataUrl,
+    sizes: `${MEDIA_SESSION_SQUARE_SIZE}x${MEDIA_SESSION_SQUARE_SIZE}`,
     type: 'image/jpeg',
   };
 }
@@ -749,7 +682,7 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
     setRepeat((r) => (r === 'off' ? 'all' : r === 'all' ? 'one' : 'off'));
   }, []);
 
-  // Native OS & Lock-Screen Controls — offline-safe 16:9 ambient artwork with centered 1:1 cover.
+  // Native OS & Lock-Screen Controls — crisp 1:1 square offline-safe artwork (no side bars).
   useEffect(() => {
     if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
     const ms = navigator.mediaSession;
@@ -814,24 +747,24 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
         ]);
       } else {
         clearMediaSessionArtCache();
-        // Immediate fallback while 16:9 ambient canvas renders
+        // Immediate fallback while 1:1 square canvas renders
         applyMetadata(
           isOffline
             ? [{ src: '/icon-192.png', sizes: '192x192', type: 'image/png' }]
             : [{ src: resolvedArt, sizes: '512x512' }]
         );
-        void buildAmbientWideMediaSessionArt(resolvedArt)
-          .then((wideArt) => {
+        void buildSquareMediaSessionArt(resolvedArt)
+          .then((squareArt) => {
             if (cancelled) return;
             mediaSessionArtRef.current = {
               sourceUrl: resolvedArt,
-              art: wideArt,
+              art: squareArt,
             };
             applyMetadata([
               {
-                src: wideArt.src,
-                sizes: wideArt.sizes,
-                ...(wideArt.type ? { type: wideArt.type } : {}),
+                src: squareArt.src,
+                sizes: squareArt.sizes,
+                ...(squareArt.type ? { type: squareArt.type } : {}),
               },
             ]);
           })

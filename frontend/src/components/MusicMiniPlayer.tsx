@@ -151,7 +151,7 @@ export function MusicMiniPlayer({ sidebarCollapsed = false }: MusicMiniPlayerPro
           data-testid="music-queue-drawer"
           role="dialog"
           aria-label="Up Next Queue"
-          className="fixed right-4 bottom-[86px] z-[45] flex max-h-[60dvh] w-[min(92vw,380px)] flex-col overflow-hidden rounded-[20px] shadow-2xl backdrop-blur-xl"
+          className="fixed right-4 bottom-[calc(126px+env(safe-area-inset-bottom,0px))] z-[45] flex max-h-[60dvh] w-[min(92vw,380px)] flex-col overflow-hidden rounded-[20px] shadow-2xl backdrop-blur-xl lg:bottom-[86px]"
           style={{
             backgroundColor: 'var(--vibrancy-strong)',
             border: '1px solid var(--hairline-strong)',
@@ -236,20 +236,19 @@ export function MusicMiniPlayer({ sidebarCollapsed = false }: MusicMiniPlayerPro
         </div>
       )}
 
-      {/* Docked Frosted Bottom Mini-Player (contained within main tab pane; never overlaps sidebar) */}
+      {/* Docked Frosted Bottom Mini-Player (flush above mobile bottom tab bar on <lg; bottom-0 on desktop) */}
       {!expanded && (
         <div
           data-testid="music-mini-player"
           role="region"
           aria-label="Music Mini Player"
-          className={`fixed right-0 bottom-[calc(58px+env(safe-area-inset-bottom,0px))] left-0 z-[40] min-h-[76px] border-t px-4 py-2.5 backdrop-blur-xl transition-[left] duration-200 ease-out sm:min-h-[82px] sm:px-5 lg:bottom-0 ${
+          className={`fixed right-0 bottom-[calc(54px+env(safe-area-inset-bottom,0px))] left-0 z-[40] min-h-[64px] border-t px-3 py-2 backdrop-blur-xl transition-[left] duration-200 ease-out sm:min-h-[82px] sm:px-5 sm:py-2.5 lg:bottom-0 lg:pb-[max(env(safe-area-inset-bottom,10px),10px)] ${
             sidebarCollapsed ? 'lg:left-[68px]' : 'lg:left-[236px]'
           }`}
           style={{
             backgroundColor: 'var(--vibrancy-strong)',
             borderColor: 'var(--hairline)',
             color: 'var(--label)',
-            paddingBottom: 'max(env(safe-area-inset-bottom, 10px), 10px)',
           }}
         >
           {playbackError && (
@@ -339,7 +338,7 @@ export function MusicMiniPlayer({ sidebarCollapsed = false }: MusicMiniPlayerPro
                   type="button"
                   aria-label="Previous track"
                   onClick={prev}
-                  className="tv-btn-glass flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full sm:h-8 sm:min-h-0 sm:w-8 sm:min-w-0 cursor-pointer"
+                  className="tv-btn-glass hidden h-8 w-8 items-center justify-center rounded-full sm:flex cursor-pointer"
                 >
                   <SkipBack className="h-4 w-4" />
                 </button>
@@ -349,7 +348,7 @@ export function MusicMiniPlayer({ sidebarCollapsed = false }: MusicMiniPlayerPro
                   data-testid="mini-player-play-pause"
                   aria-label={playing ? 'Pause' : 'Play'}
                   onClick={togglePlay}
-                  className="tv-btn-primary flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full sm:h-9 sm:min-h-0 sm:w-9 sm:min-w-0 cursor-pointer"
+                  className="tv-btn-primary flex h-10 w-10 items-center justify-center rounded-full sm:h-9 sm:w-9 cursor-pointer"
                 >
                   {playing ? (
                     <Pause className="h-4 w-4 fill-current" />
@@ -362,7 +361,7 @@ export function MusicMiniPlayer({ sidebarCollapsed = false }: MusicMiniPlayerPro
                   type="button"
                   aria-label="Next track"
                   onClick={next}
-                  className="tv-btn-glass flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full sm:h-8 sm:min-h-0 sm:w-8 sm:min-w-0 cursor-pointer"
+                  className="tv-btn-glass flex h-10 w-10 items-center justify-center rounded-full sm:h-8 sm:w-8 cursor-pointer"
                 >
                   <SkipForward className="h-4 w-4" />
                 </button>
@@ -450,10 +449,10 @@ export function MusicMiniPlayer({ sidebarCollapsed = false }: MusicMiniPlayerPro
                 aria-label="Toggle Up Next queue"
                 aria-pressed={queueOpen}
                 onClick={() => setQueueOpen((v) => !v)}
-                className="tv-btn-glass inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-full px-3 text-[12px] font-semibold sm:h-9 sm:min-h-0 sm:min-w-0 cursor-pointer"
+                className="tv-btn-glass hidden h-9 items-center justify-center gap-1.5 rounded-full px-3 text-[12px] font-semibold sm:inline-flex cursor-pointer"
               >
                 <ListMusic className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Queue</span>
+                <span>Queue</span>
               </button>
 
               <button
@@ -463,7 +462,7 @@ export function MusicMiniPlayer({ sidebarCollapsed = false }: MusicMiniPlayerPro
                   setQueueOpen(false);
                   dismiss();
                 }}
-                className="tv-btn-glass flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full sm:h-9 sm:min-h-0 sm:w-9 sm:min-w-0 cursor-pointer"
+                className="tv-btn-glass flex h-9 w-9 items-center justify-center rounded-full cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>

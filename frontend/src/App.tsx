@@ -1650,16 +1650,17 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
         </div>
       </main>
 
-      {/* Mobile Bottom Glass Tab Bar (Home · Anime · Manga · Movies · Music) */}
+      {/* Mobile Bottom Glass Tab Bar (Home · Anime · Manga · Movies · Music) — deterministic 54px + safe-area height */}
       <nav
         aria-label="Mobile navigation"
         data-testid="mobile-bottom-tab-bar"
-        className="tv-vibrancy-strong fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t px-1 pt-1.5 lg:hidden"
+        className="tv-vibrancy-strong fixed inset-x-0 bottom-0 z-30 border-t lg:hidden"
         style={{
           borderColor: 'var(--hairline)',
-          paddingBottom: 'max(env(safe-area-inset-bottom, 6px), 6px)',
+          paddingBottom: 'env(safe-area-inset-bottom, 0px)',
         }}
       >
+        <div className="flex h-[54px] w-full items-center justify-around px-1">
         {(
           [
             {
@@ -1708,7 +1709,7 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
             type="button"
             onClick={item.onClick}
             aria-current={item.active ? 'page' : undefined}
-            className="flex min-h-[44px] flex-1 flex-col items-center justify-center gap-0.5 rounded-[10px] transition-colors cursor-pointer"
+            className="flex h-full min-h-[44px] flex-1 flex-col items-center justify-center gap-0.5 rounded-[10px] transition-colors cursor-pointer"
             style={{
               color: item.active ? 'var(--label)' : 'var(--label-3)',
             }}
@@ -1719,6 +1720,7 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
             </span>
           </button>
         ))}
+        </div>
       </nav>
 
       {/* In-Place macOS Spotlight Search Command Palette Overlay */}
