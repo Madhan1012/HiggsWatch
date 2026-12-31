@@ -6,7 +6,9 @@ import type {
   MediaEntry,
   MediaPart,
   JellyfinConfigLike,
+  PartChapter,
   PartEpisode,
+  PartSuwayomiLink,
   QuickStatusSlot,
   SwatchKey,
   ThemePreference,
@@ -306,6 +308,53 @@ export interface JellyfinTestResult {
   error?: string;
 }
 
+export interface SuwayomiConfig {
+  enabled: boolean;
+  url: string;
+}
+
+export interface SuwayomiTestResult {
+  ok: boolean;
+  serverName?: string;
+  version?: string;
+  localSourcePath?: string;
+  localSeries: number;
+  error?: string;
+}
+
+export interface SuwayomiLibraryItem {
+  mangaId: number;
+  title: string;
+  url: string;
+  coverProxyUrl: string;
+  status: 'linked' | 'suggested' | 'unmatched';
+  linked?: {
+    partId: string;
+    mediaId: string;
+    mediaTitle: string;
+    partLabel: string;
+  };
+  suggested?: {
+    mediaId: string;
+    partId: string;
+    mediaTitle: string;
+    partLabel: string;
+    score: number;
+  };
+}
+
+export interface PartChaptersResponse {
+  partId: string;
+  suwayomiLink?: PartSuwayomiLink | null;
+  chapters: PartChapter[];
+}
+
+export interface SuwayomiChapterPagesResponse {
+  chapterId: number;
+  mangaId: number;
+  pageCount: number;
+}
+
 export interface JellyfinMediaStream {
   index: number;
   type: string;
@@ -460,6 +509,11 @@ export const apiClient = {
     streamUrl?: string;
     jellyfinItemId?: string;
     youtubeVideoId?: string;
+    anilistId?: number | null;
+    mangadexId?: string;
+    latestChapter?: number | null;
+    mangaupdatesId?: number | null;
+    chapterCountSource?: string;
     altTitles?: string[];
     synopsis?: string;
     releaseYear?: number | null;
@@ -872,6 +926,75 @@ export const apiClient = {
   jellyfinVideoInfo(itemId: string): Promise<JellyfinPlaybackInfo> {
     return requestJson<JellyfinPlaybackInfo>(
       `/api/v1/jellyfin/video/${encodeURIComponent(itemId)}/info`
+    );
+  },
+
+  suwayomiConfig(): Promise<SuwayomiConfig> {
+    return requestJson<SuwayomiConfig>('/api/v1/suwayomi/config');
+  },
+
+  updateSuwayomiConfig(patch: {
+    enabled?: boolean;
+    url?: string;
+  }): Promise<SuwayomiConfig> {
+    return requestJson<SuwayomiConfig>('/api/v1/suwayomi/config', {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+  },
+
+  testSuwayomi(body?: { url?: string }): Promise<SuwayomiTestResult> {
+    return requestJson<SuwayomiTestResult>('/api/v1/suwayomi/test', {
+      method: 'POST',
+      body: JSON.stringify(body ?? {}),
+    });
+  },
+
+  suwayomiLibrary(): Promise<{ items: SuwayomiLibraryItem[] }> {
+    return requestJson<{ items: SuwayomiLibraryItem[] }>('/api/v1/suwayomi/library');
+  },
+
+  linkPartSuwayomi(
+    partId: string,
+    input: { mangaId: number; mangaUrl?: string }
+  ): Promise<{ entry: MediaEntry; chapters: PartChapter[] }> {
+    return requestJson<{ entry: MediaEntry; chapters: PartChapter[] }>(
+      `/api/v1/parts/${encodeURIComponent(partId)}/suwayomi`,
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }
+    );
+  },
+
+  unlinkPartSuwayomi(partId: string): Promise<MediaEntry> {
+    return requestJson<MediaEntry>(
+      `/api/v1/parts/${encodeURIComponent(partId)}/suwayomi`,
+      { method: 'DELETE' }
+    );
+  },
+
+  syncPartSuwayomi(partId: string): Promise<{
+    partId: string;
+    mangaId: number;
+    mangaUrl: string;
+    chapters: PartChapter[];
+  }> {
+    return requestJson(
+      `/api/v1/parts/${encodeURIComponent(partId)}/suwayomi/sync`,
+      { method: 'POST' }
+    );
+  },
+
+  partChapters(partId: string): Promise<PartChaptersResponse> {
+    return requestJson<PartChaptersResponse>(
+      `/api/v1/parts/${encodeURIComponent(partId)}/chapters`
+    );
+  },
+
+  suwayomiChapterPages(chapterId: number): Promise<SuwayomiChapterPagesResponse> {
+    return requestJson<SuwayomiChapterPagesResponse>(
+      `/api/v1/suwayomi/chapters/${chapterId}/pages`
     );
   },
 

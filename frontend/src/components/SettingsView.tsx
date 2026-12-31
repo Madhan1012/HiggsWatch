@@ -51,6 +51,7 @@ import {
 import { AutomatedBackupsCard } from './AutomatedBackupsCard';
 import { BulkAddByNamesCard } from './BulkAddByNamesCard';
 import { PlaybackSourcesCard } from './PlaybackSourcesCard';
+import { SuwayomiSettingsCard } from './SuwayomiSettingsCard';
 import { ConfirmDialog } from './ConfirmDialog';
 import { MetadataScannerCard } from './MetadataScannerCard';
 import { SegmentedControl } from './SegmentedControl';
@@ -135,7 +136,7 @@ const SETTINGS_TABS: ReadonlyArray<{
   {
     key: 'playback',
     label: 'Playback & Music',
-    keywords: 'youtube jellyfin music audio bitrate local folder theater',
+    keywords: 'youtube jellyfin suwayomi manga local library music audio bitrate local folder theater',
     icon: <Play className="h-3.5 w-3.5" />,
   },
   {
@@ -1457,6 +1458,12 @@ export function SettingsView({
                 preferences={userPrefs}
                 onUpdatePreferences={onChangeUserPrefs}
                 onLibraryChanged={onRefreshLibrary}
+              />
+              <SuwayomiSettingsCard
+                entries={state.entries}
+                onLibraryChanged={onRefreshLibrary}
+                onEntryUpdated={onEntryUpdated}
+                onOpenEntry={onOpenEntry}
               />
             </div>
           )}

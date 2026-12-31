@@ -27,6 +27,13 @@ import {
   type ResolvedTheme,
   type SortMode,
 } from '../types/media';
+import {
+  hasJellyfinSource,
+  hasSuwayomiSource,
+  hasYouTubeSource,
+  matchesSourceAvailability,
+  type SourceAvailabilityFilter,
+} from '../utils/playback';
 import { SectionIcon } from './AppleIcons';
 import { HeroBanner } from './HeroBanner';
 import { KanbanBoard } from './KanbanBoard';
@@ -223,6 +230,8 @@ export function CategoryView({
   const [selectedSubcategory, setSelectedSubcategory] = useState<string>('all');
   const [selectedLabels, setSelectedLabels] = useState<string[]>([]);
   const [selectedRating, setSelectedRating] = useState<RatingTier | 'all'>('all');
+  const [sourceFilter, setSourceFilter] = useState<SourceAvailabilityFilter>('all');
+  const [localMangaOnly, setLocalMangaOnly] = useState(false);
   const [kanbanMissingCoverOnly, setKanbanMissingCoverOnly] = useState(false);
   const [internalViewMode, setInternalViewMode] = useState<ViewMode>(() =>
     readStoredViewMode(category)
@@ -312,8 +321,11 @@ export function CategoryView({
     return sections.filter((s) => s.id === targetId);
   }, [quickSlot, selectedCustomSectionIds, sections, quickSectionIds]);
 
-  const filteredEntries = useMemo(() => {
-    const list = categoryEntries.filter((entry) => {
+  const supportsSourceFilter = category === 'anime' || category === 'movie';
+  const supportsLocalMangaFilter = category === 'manga';
+
+  const baseFilteredEntries = useMemo(() => {
+    return categoryEntries.filter((entry) => {
       if (
         selectedSubcategory !== 'all' &&
         entry.subcategory !== selectedSubcategory
@@ -331,14 +343,72 @@ export function CategoryView({
       }
       return true;
     });
-    return sortEntries(list, sortMode);
   }, [
     categoryEntries,
     selectedSubcategory,
     selectedRating,
     selectedLabels,
+  ]);
+
+  const filteredEntries = useMemo(() => {
+    let list = baseFilteredEntries;
+    if (supportsSourceFilter && sourceFilter !== 'all') {
+      list = list.filter((entry) =>
+        matchesSourceAvailability(entry, sourceFilter)
+      );
+    }
+    if (supportsLocalMangaFilter && localMangaOnly) {
+      list = list.filter((entry) => hasSuwayomiSource(entry));
+    }
+    return sortEntries(list, sortMode);
+  }, [
+    baseFilteredEntries,
+    supportsSourceFilter,
+    sourceFilter,
+    supportsLocalMangaFilter,
+    localMangaOnly,
     sortMode,
   ]);
+
+  const localMangaCount = useMemo(() => {
+    if (!supportsLocalMangaFilter) return 0;
+    const visibleSectionIdSet =
+      viewMode === 'list' ? new Set(visibleSections.map((s) => s.id)) : null;
+    let count = 0;
+    for (const entry of baseFilteredEntries) {
+      if (visibleSectionIdSet) {
+        const eff = getEffectiveSectionId(entry, sections);
+        if (!visibleSectionIdSet.has(eff)) continue;
+      }
+      if (hasSuwayomiSource(entry)) count += 1;
+    }
+    return count;
+  }, [supportsLocalMangaFilter, viewMode, visibleSections, baseFilteredEntries, sections]);
+
+  const sourceCounts = useMemo(() => {
+    const counts: Record<SourceAvailabilityFilter, number> = {
+      all: 0,
+      jellyfin: 0,
+      youtube: 0,
+      neither: 0,
+    };
+    if (!supportsSourceFilter) return counts;
+    const visibleSectionIdSet =
+      viewMode === 'list' ? new Set(visibleSections.map((s) => s.id)) : null;
+    for (const entry of baseFilteredEntries) {
+      if (visibleSectionIdSet) {
+        const eff = getEffectiveSectionId(entry, sections);
+        if (!visibleSectionIdSet.has(eff)) continue;
+      }
+      counts.all += 1;
+      const jf = hasJellyfinSource(entry);
+      const yt = hasYouTubeSource(entry);
+      if (jf) counts.jellyfin += 1;
+      else if (yt) counts.youtube += 1;
+      else counts.neither += 1;
+    }
+    return counts;
+  }, [supportsSourceFilter, viewMode, visibleSections, baseFilteredEntries, sections]);
 
   const kanbanMissingCoverCount = useMemo(
     () => filteredEntries.filter((e) => !e.coverUrl || !e.coverUrl.trim()).length,
@@ -372,7 +442,9 @@ export function CategoryView({
   const hasSecondaryFilters =
     selectedSubcategory !== 'all' ||
     selectedRating !== 'all' ||
-    selectedLabels.length > 0;
+    selectedLabels.length > 0 ||
+    (supportsSourceFilter && sourceFilter !== 'all') ||
+    (supportsLocalMangaFilter && localMangaOnly);
 
   // Close filter popover/drawer on Escape
   useEffect(() => {
@@ -659,6 +731,86 @@ export function CategoryView({
                 </div>
               )}
 
+              {supportsSourceFilter && (
+                <div
+                  role="group"
+                  aria-label="Availability source filter"
+                  data-testid="source-filter-bar"
+                  className="inline-flex max-w-full flex-nowrap items-center gap-0.5 rounded-full p-1"
+                  style={{
+                    backgroundColor: 'var(--seg-track)',
+                    boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                  }}
+                >
+                  {(
+                    [
+                      { value: 'all', label: 'All' },
+                      { value: 'jellyfin', label: 'Jellyfin' },
+                      { value: 'youtube', label: 'YouTube' },
+                      { value: 'neither', label: 'Neither' },
+                    ] as const
+                  ).map((opt) => {
+                    const active = sourceFilter === opt.value;
+                    const count = sourceCounts[opt.value];
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        data-testid={`source-filter-${opt.value}`}
+                        aria-pressed={active}
+                        onClick={() => setSourceFilter(opt.value)}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1.5 text-[12px] font-semibold transition-all duration-200 cursor-pointer whitespace-nowrap sm:gap-1.5 sm:px-3 sm:text-[12.5px]"
+                        style={{
+                          backgroundColor: active
+                            ? 'var(--seg-thumb)'
+                            : 'transparent',
+                          color: active
+                            ? 'var(--seg-thumb-fg)'
+                            : 'var(--seg-inactive-fg)',
+                          boxShadow: active ? 'var(--seg-thumb-shadow)' : 'none',
+                        }}
+                      >
+                        <span>{opt.label}</span>
+                        {opt.value !== 'all' && (
+                          <span
+                            className="tabular-nums text-[11px]"
+                            style={{ opacity: active ? 0.65 : 0.7 }}
+                          >
+                            {count}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {supportsLocalMangaFilter && (
+                <button
+                  type="button"
+                  data-testid="manga-local-only-toggle"
+                  aria-pressed={localMangaOnly}
+                  onClick={() => setLocalMangaOnly((v) => !v)}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[12px] font-semibold transition-all cursor-pointer whitespace-nowrap"
+                  style={{
+                    backgroundColor: localMangaOnly
+                      ? 'var(--cta-primary-bg)'
+                      : 'var(--surface-2)',
+                    color: localMangaOnly
+                      ? 'var(--cta-primary-fg)'
+                      : 'var(--label-2)',
+                    boxShadow: localMangaOnly
+                      ? 'none'
+                      : 'inset 0 0 0 1px var(--hairline)',
+                  }}
+                >
+                  <span>Local only</span>
+                  <span className="tabular-nums opacity-75">
+                    {localMangaCount}
+                  </span>
+                </button>
+              )}
+
               {viewMode === 'kanban' && (
                 <button
                   type="button"
@@ -723,6 +875,32 @@ export function CategoryView({
             </div>
 
             <div className="flex items-center gap-2">
+              {supportsLocalMangaFilter && (
+                <button
+                  type="button"
+                  data-testid="manga-local-only-toggle"
+                  aria-pressed={localMangaOnly}
+                  onClick={() => setLocalMangaOnly((v) => !v)}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[12px] font-semibold transition-all cursor-pointer whitespace-nowrap"
+                  style={{
+                    backgroundColor: localMangaOnly
+                      ? 'var(--cta-primary-bg)'
+                      : 'var(--surface-2)',
+                    color: localMangaOnly
+                      ? 'var(--cta-primary-fg)'
+                      : 'var(--label-2)',
+                    boxShadow: localMangaOnly
+                      ? 'none'
+                      : 'inset 0 0 0 1px var(--hairline)',
+                  }}
+                >
+                  <span>Local only</span>
+                  <span className="tabular-nums opacity-75">
+                    {localMangaCount}
+                  </span>
+                </button>
+              )}
+
               {viewMode === 'kanban' && (
                 <div className="flex items-center gap-2">
                   <label
@@ -1007,7 +1185,7 @@ export function CategoryView({
                       >
                         No entries in {displayName}
                       </p>
-                      {categoryEntries.length === 0 && (
+                      {categoryEntries.length === 0 ? (
                         <button
                           type="button"
                           onClick={() => onOpenAddForCategory(category)}
@@ -1015,7 +1193,15 @@ export function CategoryView({
                         >
                           Add {catMeta.name}
                         </button>
-                      )}
+                      ) : supportsSourceFilter && sourceFilter !== 'all' ? (
+                        <button
+                          type="button"
+                          onClick={() => setSourceFilter('all')}
+                          className="tv-btn-glass rounded-full px-3.5 py-1.5 text-[12px] font-semibold cursor-pointer"
+                        >
+                          Show all sources
+                        </button>
+                      ) : null}
                     </div>
                   )}
                 </section>
@@ -1063,8 +1249,101 @@ export function CategoryView({
               </div>
 
               <div className="tv-main-scroll flex-1 space-y-5 overflow-y-auto p-4 pb-[max(20px,env(safe-area-inset-bottom))] lg:pb-5">
+              {/* Availability Filter (Anime & Movies) */}
+              {supportsSourceFilter && (
+                <div className="space-y-2">
+                  <span
+                    className="block text-[11px] font-semibold uppercase tracking-[0.06em]"
+                    style={{ color: 'var(--label-3)' }}
+                  >
+                    Availability
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        { value: 'all', label: 'All' },
+                        { value: 'jellyfin', label: 'Jellyfin' },
+                        { value: 'youtube', label: 'YouTube' },
+                        { value: 'neither', label: 'Neither' },
+                      ] as const
+                    ).map((opt) => {
+                      const active = sourceFilter === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => setSourceFilter(opt.value)}
+                          className="rounded-full px-2.5 py-1 text-[11.5px] font-medium cursor-pointer transition-colors"
+                          style={{
+                            backgroundColor: active
+                              ? 'var(--cta-primary-bg)'
+                              : 'var(--surface)',
+                            color: active
+                              ? 'var(--cta-primary-fg)'
+                              : 'var(--label-2)',
+                          }}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Local Filter (Manga) */}
+              {supportsLocalMangaFilter && (
+                <div className="space-y-2">
+                  <span
+                    className="block text-[11px] font-semibold uppercase tracking-[0.06em]"
+                    style={{ color: 'var(--label-3)' }}
+                  >
+                    Availability
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setLocalMangaOnly(false)}
+                      className="rounded-full px-2.5 py-1 text-[11.5px] font-medium cursor-pointer transition-colors"
+                      style={{
+                        backgroundColor: !localMangaOnly
+                          ? 'var(--cta-primary-bg)'
+                          : 'var(--surface)',
+                        color: !localMangaOnly
+                          ? 'var(--cta-primary-fg)'
+                          : 'var(--label-2)',
+                      }}
+                    >
+                      All
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLocalMangaOnly(true)}
+                      className="rounded-full px-2.5 py-1 text-[11.5px] font-medium cursor-pointer transition-colors"
+                      style={{
+                        backgroundColor: localMangaOnly
+                          ? 'var(--cta-primary-bg)'
+                          : 'var(--surface)',
+                        color: localMangaOnly
+                          ? 'var(--cta-primary-fg)'
+                          : 'var(--label-2)',
+                      }}
+                    >
+                      Local only
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* Subcategory Filter */}
-              <div className="space-y-2">
+              <div
+                className={`space-y-2 ${supportsSourceFilter || supportsLocalMangaFilter ? 'pt-4' : ''}`}
+                style={
+                  supportsSourceFilter || supportsLocalMangaFilter
+                    ? { borderTop: '1px solid var(--hairline)' }
+                    : undefined
+                }
+              >
                 <span
                   className="block text-[11px] font-semibold uppercase tracking-[0.06em]"
                   style={{ color: 'var(--label-3)' }}
@@ -1219,6 +1498,8 @@ export function CategoryView({
                     setSelectedSubcategory('all');
                     setSelectedRating('all');
                     setSelectedLabels([]);
+                    setSourceFilter('all');
+                    setLocalMangaOnly(false);
                   }}
                   className="tv-btn-glass flex w-full items-center justify-center gap-1.5 rounded-full py-1.5 text-[12px] font-medium cursor-pointer"
                 >

@@ -115,6 +115,19 @@ export interface PartEpisode {
   durationSec?: number;
 }
 
+export interface PartSuwayomiLink {
+  mangaId: number;
+  mangaUrl: string;
+}
+
+export interface PartChapter {
+  chapterId: number;
+  chapterNum: number;
+  title: string;
+  pageCount: number;
+  chapterUrl?: string;
+}
+
 export interface MediaPart {
   id: string;
   label: string;
@@ -127,6 +140,7 @@ export interface MediaPart {
   youtubeSourceLocked?: boolean;
   jellyfinSeasonId?: string;
   episodes?: PartEpisode[];
+  suwayomiLink?: PartSuwayomiLink;
 }
 
 export type ArtworkSource = 'anilist' | 'mangadex' | 'tmdb' | 'fanart' | 'manual' | '';
@@ -181,6 +195,11 @@ export interface JellyfinConfigLike {
   hasApiKey?: boolean;
   apiKeyHint?: string;
   lastSyncAt?: string;
+}
+
+export interface SuwayomiConfigLike {
+  enabled: boolean;
+  url: string;
 }
 
 export interface HiggsWatchState {

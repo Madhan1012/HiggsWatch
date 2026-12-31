@@ -6,8 +6,13 @@ import {
   clearPendingLaunch,
   completionPromptDue,
   embedErrorMessage,
+  getSuwayomiCoverProxyUrl,
   getYouTubeMode,
+  hasJellyfinSource,
+  hasSuwayomiSource,
+  hasYouTubeSource,
   isReturnPromptDue,
+  matchesSourceAvailability,
   readPendingLaunch,
   recordExternalLaunch,
   resolvePlayback,
@@ -164,6 +169,152 @@ const pending = readPendingLaunch();
 check('pending launch stored', pending?.mediaId === 'e1' && pending?.episodeNum === 3);
 clearPendingLaunch();
 check('pending launch cleared on dismiss/mark', readPendingLaunch() === null);
+
+// Source availability helpers (Jellyfin / YouTube / Neither quick filter).
+const animeBoth = entry;
+const animeJfSeasonOnly: MediaEntry = {
+  ...entry,
+  id: 'e-jf-s',
+  jellyfinItemId: '',
+  youtubeVideoId: '',
+  parts: [{ id: 'p-jf', label: 'S1', current: 0, total: 12, order: 0, jellyfinSeasonId: 'jfseason1' }],
+};
+const animeJfEpOnly: MediaEntry = {
+  ...entry,
+  id: 'e-jf-e',
+  jellyfinItemId: '',
+  youtubeVideoId: '',
+  parts: [
+    {
+      id: 'p-jfe',
+      label: 'S1',
+      current: 0,
+      total: 12,
+      order: 0,
+      episodes: [{ episodeNum: 1, jellyfinEpisodeId: 'jfep1' }],
+    },
+  ],
+};
+const animeYtPlaylistOnly: MediaEntry = {
+  ...entry,
+  id: 'e-yt-p',
+  jellyfinItemId: '',
+  youtubeVideoId: '',
+  parts: [{ id: 'p-yt', label: 'S1', current: 0, total: 12, order: 0, youtubePlaylistId: 'PLabc123' }],
+};
+const animeYtEpOnly: MediaEntry = {
+  ...entry,
+  id: 'e-yt-e',
+  jellyfinItemId: '',
+  youtubeVideoId: '',
+  parts: [
+    {
+      id: 'p-yte',
+      label: 'S1',
+      current: 0,
+      total: 12,
+      order: 0,
+      episodes: [{ episodeNum: 1, youtubeVideoId: 'vid12345678' }],
+    },
+  ],
+};
+const animeNeither: MediaEntry = {
+  ...entry,
+  id: 'e-none',
+  jellyfinItemId: '',
+  youtubeVideoId: '',
+  streamUrl: 'https://example.com/custom',
+  parts: [{ id: 'p-none', label: 'S1', current: 0, total: 12, order: 0 }],
+};
+const movieJfOnly: MediaEntry = { ...movieEntry, youtubeVideoId: '' };
+const movieYtOnly: MediaEntry = { ...movieEntry, jellyfinItemId: '' };
+const movieNeither: MediaEntry = { ...movieEntry, jellyfinItemId: '', youtubeVideoId: '' };
+
+check('anime both has jellyfin & youtube', hasJellyfinSource(animeBoth) && hasYouTubeSource(animeBoth));
+check('anime both goes to jellyfin only (not youtube or neither)',
+  matchesSourceAvailability(animeBoth, 'all') &&
+  matchesSourceAvailability(animeBoth, 'jellyfin') &&
+  !matchesSourceAvailability(animeBoth, 'youtube') &&
+  !matchesSourceAvailability(animeBoth, 'neither')
+);
+check('movie both goes to jellyfin only (not youtube or neither)',
+  matchesSourceAvailability(movieEntry, 'all') &&
+  matchesSourceAvailability(movieEntry, 'jellyfin') &&
+  !matchesSourceAvailability(movieEntry, 'youtube') &&
+  !matchesSourceAvailability(movieEntry, 'neither')
+);
+check('anime jellyfin season only matches jellyfin only',
+  matchesSourceAvailability(animeJfSeasonOnly, 'jellyfin') &&
+  !matchesSourceAvailability(animeJfSeasonOnly, 'youtube') &&
+  !matchesSourceAvailability(animeJfSeasonOnly, 'neither')
+);
+check('anime jellyfin episode only matches jellyfin only',
+  matchesSourceAvailability(animeJfEpOnly, 'jellyfin') &&
+  !matchesSourceAvailability(animeJfEpOnly, 'youtube') &&
+  !matchesSourceAvailability(animeJfEpOnly, 'neither')
+);
+check('anime youtube playlist only matches youtube only',
+  !matchesSourceAvailability(animeYtPlaylistOnly, 'jellyfin') &&
+  matchesSourceAvailability(animeYtPlaylistOnly, 'youtube') &&
+  !matchesSourceAvailability(animeYtPlaylistOnly, 'neither')
+);
+check('anime youtube episode only matches youtube only',
+  !matchesSourceAvailability(animeYtEpOnly, 'jellyfin') &&
+  matchesSourceAvailability(animeYtEpOnly, 'youtube') &&
+  !matchesSourceAvailability(animeYtEpOnly, 'neither')
+);
+check('anime neither (even with custom streamUrl) matches neither',
+  !matchesSourceAvailability(animeNeither, 'jellyfin') &&
+  !matchesSourceAvailability(animeNeither, 'youtube') &&
+  matchesSourceAvailability(animeNeither, 'neither')
+);
+check('movie jellyfin only',
+  matchesSourceAvailability(movieJfOnly, 'jellyfin') &&
+  !matchesSourceAvailability(movieJfOnly, 'youtube') &&
+  !matchesSourceAvailability(movieJfOnly, 'neither')
+);
+check('movie youtube only',
+  !matchesSourceAvailability(movieYtOnly, 'jellyfin') &&
+  matchesSourceAvailability(movieYtOnly, 'youtube') &&
+  !matchesSourceAvailability(movieYtOnly, 'neither')
+);
+check('movie neither',
+  !matchesSourceAvailability(movieNeither, 'jellyfin') &&
+  !matchesSourceAvailability(movieNeither, 'youtube') &&
+  matchesSourceAvailability(movieNeither, 'neither')
+);
+
+// Suwayomi Local Manga source & display-cover helpers.
+const mangaLinked: MediaEntry = {
+  ...entry,
+  id: 'm-local-1',
+  category: 'manga',
+  parts: [
+    {
+      id: 'mp-1',
+      label: 'Part 1',
+      current: 5,
+      total: null,
+      order: 0,
+      suwayomiLink: { mangaId: 3500, mangaUrl: 'Absolute Regression' },
+    },
+  ],
+};
+const mangaUnlinked: MediaEntry = {
+  ...mangaLinked,
+  id: 'm-unlinked-1',
+  parts: [{ id: 'mp-2', label: 'Part 1', current: 5, total: null, order: 0 }],
+};
+check('manga linked reports hasSuwayomiSource', hasSuwayomiSource(mangaLinked));
+check('manga unlinked does not report hasSuwayomiSource', !hasSuwayomiSource(mangaUnlinked));
+check(
+  'manga linked resolves Suwayomi cover proxy URL',
+  getSuwayomiCoverProxyUrl(mangaLinked) === '/api/v1/suwayomi/manga/3500/cover'
+);
+check(
+  'manga unlinked restores stored cover (empty proxy URL)',
+  getSuwayomiCoverProxyUrl(mangaUnlinked) === ''
+);
 
 if (failures > 0) {
   console.error(`${failures} playback logic check(s) FAILED`);

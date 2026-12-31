@@ -7,6 +7,53 @@ import type {
 
 export type PlaybackSourceKind = 'jellyfin' | 'youtube' | 'custom';
 
+export type SourceAvailabilityFilter = 'all' | 'jellyfin' | 'youtube' | 'neither';
+
+export function hasJellyfinSource(entry: MediaEntry): boolean {
+  if (entry.jellyfinItemId?.trim()) return true;
+  return entry.parts.some(
+    (p) =>
+      Boolean(p.jellyfinSeasonId?.trim()) ||
+      Boolean(p.episodes?.some((ep) => Boolean(ep.jellyfinEpisodeId?.trim())))
+  );
+}
+
+export function hasYouTubeSource(entry: MediaEntry): boolean {
+  if (entry.youtubeVideoId?.trim()) return true;
+  return entry.parts.some(
+    (p) =>
+      Boolean(p.youtubePlaylistId?.trim()) ||
+      Boolean(p.episodes?.some((ep) => Boolean(ep.youtubeVideoId?.trim())))
+  );
+}
+
+export function hasSuwayomiSource(entry: Pick<MediaEntry, 'category' | 'parts'>): boolean {
+  if (entry.category !== 'manga') return false;
+  return entry.parts.some((p) => Boolean(p.suwayomiLink && p.suwayomiLink.mangaId > 0));
+}
+
+export function getSuwayomiCoverProxyUrl(
+  entry: Pick<MediaEntry, 'category' | 'parts'>
+): string {
+  if (entry.category !== 'manga' || !entry.parts?.length) return '';
+  const ordered = [...entry.parts].sort((a, b) => a.order - b.order);
+  const linked = ordered.find((p) => p.suwayomiLink && p.suwayomiLink.mangaId > 0);
+  if (!linked?.suwayomiLink) return '';
+  return `/api/v1/suwayomi/manga/${linked.suwayomiLink.mangaId}/cover`;
+}
+
+export function matchesSourceAvailability(
+  entry: MediaEntry,
+  filter: SourceAvailabilityFilter
+): boolean {
+  if (filter === 'all') return true;
+  const jf = hasJellyfinSource(entry);
+  const yt = hasYouTubeSource(entry);
+  if (filter === 'jellyfin') return jf;
+  if (filter === 'youtube') return yt && !jf;
+  return !jf && !yt;
+}
+
 export interface PlaybackSource {
   kind: PlaybackSourceKind;
   label: string;

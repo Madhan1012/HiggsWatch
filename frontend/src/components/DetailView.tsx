@@ -43,7 +43,9 @@ import { apiClient, type JellyfinCandidate, type YouTubeCandidate, type YouTubeP
 import {
   clearPendingLaunch,
   formatEpisodeLabel,
+  getSuwayomiCoverProxyUrl,
   getYouTubeMode,
+  hasSuwayomiSource,
   isReturnPromptDue,
   readPendingLaunch,
   recordExternalLaunch,
@@ -1260,15 +1262,26 @@ export function DetailView({
             monogramSize="lg"
             eager
           />
-        ) : entry.coverUrl ? (
+        ) : entry.coverUrl || (entry.category === 'manga' && getSuwayomiCoverProxyUrl(entry)) ? (
           <img
-            src={entry.coverUrl}
+            src={
+              (entry.category === 'manga' && getSuwayomiCoverProxyUrl(entry)) ||
+              entry.coverUrl
+            }
             alt=""
             aria-hidden="true"
             data-testid="detail-hero-ambient-backdrop"
             referrerPolicy="no-referrer"
             loading="eager"
             decoding="async"
+            onError={(e) => {
+              const img = e.currentTarget;
+              if (entry.coverUrl && img.src !== entry.coverUrl) {
+                img.src = entry.coverUrl;
+              } else {
+                img.style.display = 'none';
+              }
+            }}
             className="h-full w-full scale-110 object-cover object-center opacity-30 blur-2xl"
           />
         ) : null}
@@ -1357,6 +1370,14 @@ export function DetailView({
                   {entry.releaseYear && (
                     <span className="tv-hero-capsule rounded-full px-2.5 py-1 tabular-nums">
                       {entry.releaseYear}
+                    </span>
+                  )}
+                  {entry.category === 'manga' && hasSuwayomiSource(entry) && (
+                    <span
+                      data-testid="detail-local-manga-chip"
+                      className="tv-hero-capsule rounded-full px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-[0.06em]"
+                    >
+                      Local
                     </span>
                   )}
                 </div>

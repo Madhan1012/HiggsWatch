@@ -50,7 +50,11 @@ export function sanitizeUrl(raw: string | undefined, allowLocalAssets = false): 
   if (!raw) return '';
   const trimmed = raw.trim();
   if (!trimmed) return '';
-  if (allowLocalAssets && /^\/src\/assets\/images\/[a-zA-Z0-9._-]+$/.test(trimmed)) {
+  if (
+    allowLocalAssets &&
+    (/^\/src\/assets\/images\/[a-zA-Z0-9._-]+$/.test(trimmed) ||
+      /^\/api\/v1\/suwayomi\/manga\/\d+\/cover$/.test(trimmed))
+  ) {
     return trimmed;
   }
   try {

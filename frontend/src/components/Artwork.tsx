@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { sanitizeUrl } from '../services/storage';
 import type { MediaEntry } from '../types/media';
+import { getSuwayomiCoverProxyUrl } from '../utils/playback';
 
 /**
  * Neutral dark charcoal Apple TV fallback gradient — ZERO purple or blue flash
@@ -270,6 +271,15 @@ export const Artwork = React.memo(function Artwork({
   );
 });
 
+/** Clears any cached Suwayomi cover failures (e.g. after reconnecting Suwayomi). */
+export function clearSuwayomiFailedCovers(): void {
+  for (const url of Array.from(failedUrls)) {
+    if (url.startsWith('/api/v1/suwayomi/manga/')) {
+      failedUrls.delete(url);
+    }
+  }
+}
+
 /** Convenience wrapper binding directly to a MediaEntry */
 export const CoverArt = React.memo(function CoverArt({
   entry,
@@ -280,7 +290,8 @@ export const CoverArt = React.memo(function CoverArt({
   objectPosition = 'center',
   onStatusChange,
 }: {
-  entry: Pick<MediaEntry, 'id' | 'title' | 'coverUrl' | 'fallbackCoverUrl'>;
+  entry: Pick<MediaEntry, 'id' | 'title' | 'coverUrl' | 'fallbackCoverUrl'> &
+    Partial<Pick<MediaEntry, 'category' | 'parts'>>;
   className?: string;
   monogramSize?: 'sm' | 'md' | 'lg';
   size?: ArtworkSize;
@@ -288,11 +299,21 @@ export const CoverArt = React.memo(function CoverArt({
   objectPosition?: 'center' | 'top' | 'upper';
   onStatusChange?: (failed: boolean) => void;
 }) {
+  // Poster display order for Manga: Suwayomi cover -> stored cover_url -> fallback -> placeholder.
+  const suwayomiCover =
+    entry.category === 'manga' && entry.parts
+      ? getSuwayomiCoverProxyUrl({ category: entry.category, parts: entry.parts })
+      : '';
+  const primarySrc = suwayomiCover || entry.coverUrl;
+  const fallbackSrc = suwayomiCover
+    ? entry.coverUrl || entry.fallbackCoverUrl
+    : entry.fallbackCoverUrl;
+
   return (
     <Artwork
-      key={entry.id}
-      src={entry.coverUrl}
-      fallbackSrc={entry.fallbackCoverUrl}
+      key={`${entry.id}:${primarySrc ?? ''}`}
+      src={primarySrc}
+      fallbackSrc={fallbackSrc}
       title={entry.title}
       className={className}
       monogramSize={monogramSize}

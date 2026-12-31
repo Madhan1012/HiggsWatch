@@ -13,6 +13,7 @@ import {
 } from '../types/media';
 import { CoverArt } from './Artwork';
 import { StatusBadge, isDroppedStatus } from './StatusBadge';
+import { hasSuwayomiSource } from '../utils/playback';
 
 interface MediaCardProps {
   entry: MediaEntry;
@@ -59,6 +60,7 @@ export function MediaCard({
   }
 
   const isManga = entry.category === 'manga';
+  const isLocalManga = isManga && hasSuwayomiSource(entry);
   const effSecId = sections ? getEffectiveSectionId(entry, sections) : entry.sectionId;
   const activeSection = sections?.find((s) => s.id === effSecId);
   const dropped = isDroppedStatus(activeSection?.name, entry.isRewatch);
@@ -159,6 +161,18 @@ export function MediaCard({
               size="xs"
               overHero
             />
+          </div>
+        )}
+
+        {/* Local badge on Suwayomi-linked Manga cards */}
+        {isLocalManga && (
+          <div
+            data-testid={`local-manga-badge-${entry.id}`}
+            className="pointer-events-none absolute bottom-2.5 left-2.5"
+          >
+            <span className="tv-hero-capsule rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.06em]">
+              Local
+            </span>
           </div>
         )}
 
