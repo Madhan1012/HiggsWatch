@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   BookOpen,
@@ -67,10 +67,13 @@ import { ConfirmDialog } from './ConfirmDialog';
 import { MediaCard } from './MediaCard';
 import {
   computeChapterReadOutcome,
+  partitionMangaChapters,
   readSavedMangaPosition,
   selectContinueChapter,
   shouldAutoMoveToReading,
 } from '../utils/mangaReading';
+
+const MangaReader = lazy(() => import('./MangaReader'));
 
 interface DetailViewProps {
   entry: MediaEntry;
@@ -3436,6 +3439,26 @@ export function DetailView({
       )}
 
       {/* Ask before moving Manga to Completed when total_eps is known and reached */}
+      {readingChapter && activePart && (
+        <Suspense fallback={null}>
+          <MangaReader
+            open={true}
+            mediaId={entry.id}
+            mediaTitle={entry.title}
+            subcategory={entry.subcategory}
+            partId={activePart.id}
+            chapter={readingChapter}
+            orderedChapters={(() => {
+              const p = partitionMangaChapters(mangaChapters);
+              return [...p.numbered, ...p.extras];
+            })()}
+            onSelectChapter={(nextCh) => handleOpenMangaChapter(nextCh)}
+            onLastPageReached={handleMangaChapterLastPage}
+            onClose={() => setReadingChapter(null)}
+          />
+        </Suspense>
+      )}
+
       <ConfirmDialog
         open={confirmMangaComplete && Boolean(completedSection)}
         title={`Mark “${entry.title}” as Completed?`}
