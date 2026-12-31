@@ -944,8 +944,8 @@ export default function MangaReader({
           controlsVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
         }`}
       >
-        {/* Page indicator + scrubber */}
-        {pageCount > 0 && (
+        {/* Page indicator + scrubber (Paged RTL mode only; omitted in Strip mode) */}
+        {mode !== 'strip' && pageCount > 0 && (
           <div className="mx-auto flex max-w-3xl items-center gap-3">
             <span
               data-testid="manga-page-indicator"
@@ -960,9 +960,7 @@ export default function MangaReader({
               max={Math.max(0, pageCount - 1)}
               value={currentPage}
               onChange={(e) => {
-                const next = Number(e.target.value);
-                setCurrentPage(next);
-                if (mode === 'strip') scrollToPage(next, false);
+                setCurrentPage(Number(e.target.value));
               }}
               className="h-6 flex-1 accent-white cursor-pointer"
             />
@@ -1006,7 +1004,13 @@ export default function MangaReader({
                   data-testid="manga-autoscroll-toggle"
                   aria-pressed={autoScrollPlaying}
                   aria-label={autoScrollPlaying ? 'Pause auto scroll' : 'Start auto scroll'}
-                  onClick={() => setAutoScrollPlaying((v) => !v)}
+                  onClick={() => {
+                    const nextPlaying = !autoScrollPlaying;
+                    setAutoScrollPlaying(nextPlaying);
+                    if (nextPlaying) {
+                      setControlsVisible(false);
+                    }
+                  }}
                   className={`inline-flex min-h-[44px] sm:min-h-0 h-9 items-center gap-1.5 rounded-full px-3.5 text-[12px] font-semibold cursor-pointer transition-colors ${
                     autoScrollPlaying ? 'tv-hero-btn-primary' : 'tv-hero-btn-glass'
                   }`}
