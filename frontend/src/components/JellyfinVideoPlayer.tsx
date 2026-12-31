@@ -4,6 +4,7 @@ import {
   Check,
   Copy,
   ExternalLink,
+  Gauge,
   Loader2,
   SlidersHorizontal,
   Subtitles,
@@ -170,9 +171,23 @@ function TheaterSubmenuPortal({
   );
 }
 
+export type JellyfinVideoQuality = 'original' | '1080p' | '720p' | '480p';
+
+const JELLYFIN_QUALITY_OPTIONS: Array<{
+  value: JellyfinVideoQuality;
+  label: string;
+  detail: string;
+}> = [
+  { value: 'original', label: 'Original', detail: 'Full quality · Direct / max bitrate' },
+  { value: '1080p', label: '1080p', detail: 'Up to 12 Mbps' },
+  { value: '720p', label: '720p', detail: 'Up to 4 Mbps' },
+  { value: '480p', label: '480p', detail: 'Up to 1.5 Mbps · Data saver' },
+];
+
 interface JellyfinVideoSurfaceProps {
   itemId: string;
   mediaSourceId?: string;
+  quality: JellyfinVideoQuality;
   audioIdx: number | null;
   subIdx: number | null;
   videoRef: React.RefObject<HTMLVideoElement | null>;
@@ -190,6 +205,7 @@ interface JellyfinVideoSurfaceProps {
 export function JellyfinVideoSurface({
   itemId,
   mediaSourceId,
+  quality,
   audioIdx,
   subIdx,
   videoRef,
@@ -204,11 +220,12 @@ export function JellyfinVideoSurface({
   const masterUrl = useMemo(() => {
     const params = new URLSearchParams();
     if (mediaSourceId) params.set('mediaSourceId', mediaSourceId);
+    params.set('quality', quality);
     if (audioIdx !== null) params.set('audioStreamIndex', String(audioIdx));
     if (subIdx !== null && subIdx >= 0) params.set('subtitleStreamIndex', String(subIdx));
     const qs = params.toString();
     return `/api/v1/jellyfin/video/${encodeURIComponent(itemId)}/master.m3u8${qs ? `?${qs}` : ''}`;
-  }, [itemId, mediaSourceId, audioIdx, subIdx]);
+  }, [itemId, mediaSourceId, quality, audioIdx, subIdx]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -251,6 +268,9 @@ export function JellyfinVideoSurface({
             enableWorker: true,
             lowLatencyMode: false,
             maxBufferLength: 30,
+            startLevel: -1,
+            capLevelToPlayerSize: false,
+            abrEwmaDefaultEstimate: 20_000_000,
           });
           hlsInstance = hls;
           hls.loadSource(masterUrl);
@@ -365,6 +385,7 @@ export function JellyfinTheaterModal({
 }: JellyfinTheaterModalProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const resumeTimeRef = useRef<number>(0);
+  const qualityBtnRef = useRef<HTMLButtonElement | null>(null);
   const tracksBtnRef = useRef<HTMLButtonElement | null>(null);
   const externalBtnRef = useRef<HTMLButtonElement | null>(null);
 
@@ -372,8 +393,10 @@ export function JellyfinTheaterModal({
   const [currentEpisodeNum, setCurrentEpisodeNum] = useState<number | null>(episodeNum);
   const [showCompletePrompt, setShowCompletePrompt] = useState(false);
   const [info, setInfo] = useState<JellyfinPlaybackInfo | null>(null);
+  const [quality, setQuality] = useState<JellyfinVideoQuality>('original');
   const [audioIdx, setAudioIdx] = useState<number | null>(null);
   const [subIdx, setSubIdx] = useState<number | null>(null);
+  const [qualityOpen, setQualityOpen] = useState(false);
   const [tracksOpen, setTracksOpen] = useState(false);
   const [externalMenuOpen, setExternalMenuOpen] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
@@ -384,6 +407,7 @@ export function JellyfinTheaterModal({
       setCurrentItemId(jellyfinItemId);
       setCurrentEpisodeNum(episodeNum);
       setShowCompletePrompt(false);
+      setQualityOpen(false);
       setTracksOpen(false);
       setExternalMenuOpen(false);
       promptedRef.current = false;
@@ -420,6 +444,10 @@ export function JellyfinTheaterModal({
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (qualityOpen) {
+          setQualityOpen(false);
+          return;
+        }
         if (tracksOpen) {
           setTracksOpen(false);
           return;
@@ -433,10 +461,22 @@ export function JellyfinTheaterModal({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose, tracksOpen, externalMenuOpen]);
+  }, [open, onClose, qualityOpen, tracksOpen, externalMenuOpen]);
 
   const playableEpisodes = episodes.filter((e) => e.jellyfinEpisodeId);
   const currentEpisodeObj = playableEpisodes.find((e) => e.episodeNum === currentEpisodeNum);
+
+  const handleQualitySwitch = (nextQuality: JellyfinVideoQuality) => {
+    if (nextQuality === quality) {
+      setQualityOpen(false);
+      return;
+    }
+    if (videoRef.current && videoRef.current.currentTime > 0) {
+      resumeTimeRef.current = videoRef.current.currentTime;
+    }
+    setQuality(nextQuality);
+    setQualityOpen(false);
+  };
 
   const handleTrackSwitch = (kind: 'audio' | 'sub', nextIdx: number | null) => {
     if (videoRef.current && videoRef.current.currentTime > 0) {
@@ -546,10 +586,30 @@ export function JellyfinTheaterModal({
     : currentEpisodeNum !== null &&
       (showCompletePrompt || currentEpisodeNum > currentProgress);
 
+  const activeQualityLabel =
+    quality === 'original' && info?.videoHeight
+      ? `Original (${info.videoHeight}p)`
+      : JELLYFIN_QUALITY_OPTIONS.find((q) => q.value === quality)?.label ?? 'Original';
+
   const controlsBar = (
     <>
       <div className="flex flex-wrap items-center gap-2">{sourceSwitcherSlot}</div>
       <div className="flex flex-wrap items-center gap-2">
+        <button
+          ref={qualityBtnRef}
+          type="button"
+          data-testid="jellyfin-quality-btn"
+          aria-expanded={qualityOpen}
+          onClick={() => {
+            setTracksOpen(false);
+            setExternalMenuOpen(false);
+            setQualityOpen((v) => !v);
+          }}
+          className="tv-hero-btn-glass inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-3.5 text-[12.5px] font-semibold cursor-pointer"
+        >
+          <Gauge className="h-3.5 w-3.5" />
+          <span>{activeQualityLabel}</span>
+        </button>
         {hasTracks && (
           <button
             ref={tracksBtnRef}
@@ -557,6 +617,7 @@ export function JellyfinTheaterModal({
             data-testid="jellyfin-tracks-btn"
             aria-expanded={tracksOpen}
             onClick={() => {
+              setQualityOpen(false);
               setExternalMenuOpen(false);
               setTracksOpen((v) => !v);
             }}
@@ -572,6 +633,7 @@ export function JellyfinTheaterModal({
           data-testid="jellyfin-external-player-btn"
           aria-expanded={externalMenuOpen}
           onClick={() => {
+            setQualityOpen(false);
             setTracksOpen(false);
             setExternalMenuOpen((v) => !v);
           }}
@@ -618,6 +680,7 @@ export function JellyfinTheaterModal({
         <JellyfinVideoSurface
           itemId={currentItemId}
           mediaSourceId={info?.mediaSourceId}
+          quality={quality}
           audioIdx={audioIdx}
           subIdx={subIdx}
           videoRef={videoRef}
@@ -626,6 +689,51 @@ export function JellyfinTheaterModal({
           onEnded={handleEnded}
         />
       </MediaTheater>
+
+      {/* Portalized Quality Menu (Mobile Bottom Sheet / Desktop Popover) */}
+      <TheaterSubmenuPortal
+        open={open && qualityOpen}
+        title="Video Quality"
+        anchorEl={qualityBtnRef.current}
+        testId="jellyfin-quality-popover"
+        onClose={() => setQualityOpen(false)}
+      >
+        <div className="space-y-1">
+          {JELLYFIN_QUALITY_OPTIONS.map((opt) => {
+            const active = quality === opt.value;
+            const label =
+              opt.value === 'original' && info?.videoHeight
+                ? `Original (${info.videoHeight}p)`
+                : opt.label;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => handleQualitySwitch(opt.value)}
+                className={`flex min-h-[44px] sm:min-h-[38px] w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left cursor-pointer transition-colors ${
+                  active
+                    ? 'bg-white text-black'
+                    : 'text-white/85 hover:bg-white/10'
+                }`}
+              >
+                <div className="min-w-0">
+                  <p className="truncate text-[13.5px] sm:text-[12.5px] font-semibold">
+                    {label}
+                  </p>
+                  <p
+                    className={`truncate text-[11px] ${
+                      active ? 'text-black/65' : 'text-white/50'
+                    }`}
+                  >
+                    {opt.detail}
+                  </p>
+                </div>
+                {active && <Check className="h-4 w-4 shrink-0" />}
+              </button>
+            );
+          })}
+        </div>
+      </TheaterSubmenuPortal>
 
       {/* Portalized Audio & Subtitles Menu (Mobile Bottom Sheet / Desktop Popover) */}
       <TheaterSubmenuPortal

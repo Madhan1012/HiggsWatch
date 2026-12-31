@@ -409,6 +409,10 @@ export interface JellyfinPlaybackInfo {
   mediaSourceId: string;
   durationSec?: number;
   container?: string;
+  videoWidth?: number;
+  videoHeight?: number;
+  videoCodec?: string;
+  videoBitrate?: number;
   audioTracks: JellyfinMediaStream[];
   subtitleTracks: JellyfinMediaStream[];
 }

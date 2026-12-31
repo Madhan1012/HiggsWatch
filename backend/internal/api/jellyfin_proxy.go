@@ -19,7 +19,66 @@ import (
 const (
 	maxManifestBytes = 2 << 20 // 2 MiB cap for HLS manifests
 	maxImageBytes    = 4 << 20 // 4 MiB cap for proxied Music artwork
+
+	defaultOriginalVideoBitrate = 120_000_000 // 120 Mbps ceiling so Jellyfin never downscales to 256kbps/234p
+	defaultOriginalAudioBitrate = 384_000
 )
+
+// clearWriteDeadline disables the http.Server WriteTimeout for the current
+// long-lived media stream response while preserving WriteTimeout globally for
+// normal JSON API endpoints. Client disconnects still cancel r.Context().
+func clearWriteDeadline(w http.ResponseWriter) {
+	rc := http.NewResponseController(w)
+	_ = rc.SetWriteDeadline(time.Time{})
+}
+
+type hlsQualityPreset struct {
+	key            string
+	videoBitrate   int
+	audioBitrate   int
+	maxWidth       int
+	maxHeight      int
+	allowVideoCopy bool
+}
+
+func resolveHLSQualityPreset(raw string) hlsQualityPreset {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "1080p":
+		return hlsQualityPreset{
+			key:            "1080p",
+			videoBitrate:   12_000_000,
+			audioBitrate:   320_000,
+			maxWidth:       1920,
+			maxHeight:      1080,
+			allowVideoCopy: true,
+		}
+	case "720p":
+		return hlsQualityPreset{
+			key:            "720p",
+			videoBitrate:   4_000_000,
+			audioBitrate:   192_000,
+			maxWidth:       1280,
+			maxHeight:      720,
+			allowVideoCopy: false,
+		}
+	case "480p":
+		return hlsQualityPreset{
+			key:            "480p",
+			videoBitrate:   1_500_000,
+			audioBitrate:   128_000,
+			maxWidth:       854,
+			maxHeight:      480,
+			allowVideoCopy: false,
+		}
+	default:
+		return hlsQualityPreset{
+			key:            "original",
+			videoBitrate:   defaultOriginalVideoBitrate,
+			audioBitrate:   defaultOriginalAudioBitrate,
+			allowVideoCopy: true,
+		}
+	}
+}
 
 // streamingHTTPClient has no overall Request Timeout so long HLS segments and
 // audio streams never terminate mid-transfer, while bounding dial/header waits.
@@ -186,6 +245,30 @@ func (h *Handler) handleJellyfinHLSMaster(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	preset := resolveHLSQualityPreset(r.URL.Query().Get("quality"))
+	videoBitrate := preset.videoBitrate
+	if raw := strings.TrimSpace(r.URL.Query().Get("videoBitrate")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n >= 250_000 && n <= 200_000_000 {
+			videoBitrate = n
+		}
+	}
+	maxWidth := preset.maxWidth
+	if raw := strings.TrimSpace(r.URL.Query().Get("maxWidth")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n >= 320 && n <= 7680 {
+			maxWidth = n
+		}
+	}
+	maxHeight := preset.maxHeight
+	if raw := strings.TrimSpace(r.URL.Query().Get("maxHeight")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n >= 180 && n <= 4320 {
+			maxHeight = n
+		}
+	}
+
+	allowVideoCopy := preset.allowVideoCopy
+	audioTag := "def"
+	subTag := "off"
+
 	q := url.Values{}
 	mediaSourceID := strings.TrimSpace(r.URL.Query().Get("mediaSourceId"))
 	if mediaSourceID != "" {
@@ -197,22 +280,37 @@ func (h *Handler) handleJellyfinHLSMaster(w http.ResponseWriter, r *http.Request
 	}
 	q.Set("VideoCodec", "h264")
 	q.Set("AudioCodec", "aac,mp3")
+	q.Set("VideoBitrate", strconv.Itoa(videoBitrate))
+	q.Set("AudioBitrate", strconv.Itoa(preset.audioBitrate))
+	q.Set("MaxStreamingBitrate", strconv.Itoa(videoBitrate+preset.audioBitrate))
+	if maxWidth > 0 {
+		q.Set("MaxWidth", strconv.Itoa(maxWidth))
+	}
+	if maxHeight > 0 {
+		q.Set("MaxHeight", strconv.Itoa(maxHeight))
+	}
 	q.Set("TranscodingMaxAudioChannels", "2")
 	q.Set("SegmentContainer", "ts")
 	q.Set("DeviceId", "higgswatch-web")
-	q.Set("PlaySessionId", "hw-"+itemID)
 
 	if audioIdx := strings.TrimSpace(r.URL.Query().Get("audioStreamIndex")); audioIdx != "" {
 		if n, err := strconv.Atoi(audioIdx); err == nil && n >= 0 {
 			q.Set("AudioStreamIndex", strconv.Itoa(n))
+			audioTag = strconv.Itoa(n)
 		}
 	}
 	if subIdx := strings.TrimSpace(r.URL.Query().Get("subtitleStreamIndex")); subIdx != "" {
 		if n, err := strconv.Atoi(subIdx); err == nil && n >= 0 {
 			q.Set("SubtitleStreamIndex", strconv.Itoa(n))
 			q.Set("SubtitleMethod", "Encode")
+			// Burned-in subtitles require video transcode rather than stream copy.
+			allowVideoCopy = false
+			subTag = strconv.Itoa(n)
 		}
 	}
+	q.Set("AllowVideoStreamCopy", strconv.FormatBool(allowVideoCopy))
+	q.Set("AllowAudioStreamCopy", "true")
+	q.Set("PlaySessionId", fmt.Sprintf("hw-%s-%s-a%s-s%s", itemID, preset.key, audioTag, subTag))
 
 	upstreamURL := jellyfinBaseURL(cfg) + "/Videos/" + url.PathEscape(itemID) + "/master.m3u8?" + q.Encode()
 	h.proxyHLSManifest(w, r, cfg, upstreamURL, itemID, "")
@@ -250,6 +348,8 @@ func (h *Handler) handleJellyfinHLSSubpath(w http.ResponseWriter, r *http.Reques
 	}
 
 	// Stream binary segment (.ts / .m4s / etc.) directly with zero RAM buffering.
+	// Clear server WriteTimeout so large/transcoded HLS segments never abort mid-transfer.
+	clearWriteDeadline(w)
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, upstreamURL, nil)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
@@ -341,6 +441,8 @@ func (h *Handler) handleJellyfinAudioStream(w http.ResponseWriter, r *http.Reque
 		upstreamURL = jellyfinBaseURL(cfg) + "/Audio/" + url.PathEscape(itemID) + "/universal?" + q.Encode()
 	}
 
+	// Clear server WriteTimeout so long-lived audio streams aren't killed after 30s.
+	clearWriteDeadline(w)
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, upstreamURL, nil)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})

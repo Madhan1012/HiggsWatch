@@ -22,11 +22,15 @@ type MediaStream struct {
 
 // PlaybackInfo is the lean server-side summary for a Jellyfin video item.
 type PlaybackInfo struct {
-	ItemID        string        `json:"itemId"`
-	MediaSourceID string        `json:"mediaSourceId"`
-	DurationSec   int           `json:"durationSec,omitempty"`
-	Container     string        `json:"container,omitempty"`
-	AudioTracks   []MediaStream `json:"audioTracks"`
+	ItemID         string        `json:"itemId"`
+	MediaSourceID  string        `json:"mediaSourceId"`
+	DurationSec    int           `json:"durationSec,omitempty"`
+	Container      string        `json:"container,omitempty"`
+	VideoWidth     int           `json:"videoWidth,omitempty"`
+	VideoHeight    int           `json:"videoHeight,omitempty"`
+	VideoCodec     string        `json:"videoCodec,omitempty"`
+	VideoBitrate   int           `json:"videoBitrate,omitempty"`
+	AudioTracks    []MediaStream `json:"audioTracks"`
 	SubtitleTracks []MediaStream `json:"subtitleTracks"`
 }
 
@@ -110,6 +114,9 @@ func (c *Client) GetPlaybackInfo(ctx context.Context, cfg Config, itemID string)
 				Title        string `json:"Title"`
 				Codec        string `json:"Codec"`
 				Channels     int    `json:"Channels"`
+				Width        int    `json:"Width"`
+				Height       int    `json:"Height"`
+				BitRate      int    `json:"BitRate"`
 				IsDefault    bool   `json:"IsDefault"`
 				IsExternal   bool   `json:"IsExternal"`
 			} `json:"MediaStreams"`
@@ -157,6 +164,19 @@ func (c *Client) GetPlaybackInfo(ctx context.Context, cfg Config, itemID string)
 			IsExternal:   st.IsExternal,
 		}
 		switch strings.ToLower(st.Type) {
+		case "video":
+			if info.VideoWidth == 0 && st.Width > 0 {
+				info.VideoWidth = st.Width
+			}
+			if info.VideoHeight == 0 && st.Height > 0 {
+				info.VideoHeight = st.Height
+			}
+			if info.VideoCodec == "" && strings.TrimSpace(st.Codec) != "" {
+				info.VideoCodec = strings.TrimSpace(st.Codec)
+			}
+			if info.VideoBitrate == 0 && st.BitRate > 0 {
+				info.VideoBitrate = st.BitRate
+			}
 		case "audio":
 			info.AudioTracks = append(info.AudioTracks, ms)
 		case "subtitle":
