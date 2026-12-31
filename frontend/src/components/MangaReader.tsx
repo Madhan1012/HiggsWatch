@@ -127,6 +127,7 @@ export default function MangaReader({
   const initialScrollDoneRef = useRef(false);
   const currentPageRef = useRef(0);
   const loadedPagesRef = useRef<Record<number, boolean>>({});
+  const lastTouchAtRef = useRef(0);
 
   // Touch gesture state for Paged RTL (edge-swipe safe for iOS back gesture).
   const touchRef = useRef<{
@@ -353,60 +354,41 @@ export default function MangaReader({
     }
   }, [pageCount, currentPage, mode, scrollToPage, prevChapter, onSelectChapter]);
 
-  const advanceSpace = useCallback(() => {
-    if (mode === 'rtl') {
-      goNextPage();
-      return;
-    }
-    const scroller = stripScrollRef.current;
-    if (!scroller) return;
-    scroller.scrollBy({
-      top: Math.round(scroller.clientHeight * 0.85),
-      behavior: 'smooth',
-    });
-  }, [mode, goNextPage]);
-
-  // Desktop keyboard shortcuts: Esc close, RTL Left=next Right=prev, Space advance.
+  // Desktop keyboard shortcuts (both Strip and Paged modes):
+  // Space / ArrowRight / ArrowUp = next page, ArrowLeft / ArrowDown = previous page, Esc = close.
+  // Ignored while an input, slider, textarea, select, or contentEditable is focused.
   useEffect(() => {
     if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.isContentEditable)
-      ) {
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          onClose();
-        }
-        return;
-      }
+    const isInteractiveFocus = (el: EventTarget | null): boolean => {
+      const node = el as HTMLElement | null;
+      if (!node || !node.tagName) return false;
+      const tag = node.tagName.toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+      if (node.isContentEditable) return true;
+      return false;
+    };
 
+    const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
         onClose();
         return;
       }
-      if (e.key === ' ') {
-        e.preventDefault();
-        advanceSpace();
+      if (isInteractiveFocus(e.target) || isInteractiveFocus(document.activeElement)) {
         return;
       }
-      if (mode === 'rtl') {
-        if (e.key === 'ArrowLeft') {
-          e.preventDefault();
-          goNextPage();
-        } else if (e.key === 'ArrowRight') {
-          e.preventDefault();
-          goPrevPage();
-        }
+
+      if (e.key === ' ' || e.key === 'ArrowRight' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        goNextPage();
+      } else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
+        e.preventDefault();
+        goPrevPage();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, mode, onClose, advanceSpace, goNextPage, goPrevPage]);
+  }, [open, onClose, goNextPage, goPrevPage]);
 
   const handleModeChange = (nextMode: MangaReaderMode) => {
     setMode(nextMode);
@@ -445,9 +427,18 @@ export default function MangaReader({
       });
   };
 
+  const isTouchInteraction = () => {
+    if (Date.now() - lastTouchAtRef.current < 700) return true;
+    if (typeof window !== 'undefined' && window.matchMedia) {
+      return window.matchMedia('(hover: none) and (pointer: coarse)').matches;
+    }
+    return false;
+  };
+
   // Paged RTL touch handlers: ignore swipes starting < 28px from left edge (iOS back gesture),
   // while keeping tap zones active everywhere including the left edge.
   const handleRtlTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    lastTouchAtRef.current = Date.now();
     if (e.touches.length !== 1) return;
     const t = e.touches[0];
     touchRef.current = {
@@ -459,6 +450,7 @@ export default function MangaReader({
   };
 
   const handleRtlTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    lastTouchAtRef.current = Date.now();
     if (e.changedTouches.length !== 1) return;
     const t = e.changedTouches[0];
     const dx = t.clientX - touchRef.current.startX;
@@ -468,7 +460,7 @@ export default function MangaReader({
 
     if (!touchRef.current.ignoreSwipe && absX >= 40 && absX > absY * 1.2) {
       touchRef.current.handledSwipe = true;
-      // RTL: swipe left-to-right (dx > 0) = next page; right-to-left (dx < 0) = previous page.
+      // Mobile RTL: swipe left-to-right (dx > 0) = next page; right-to-left (dx < 0) = previous page.
       if (dx > 0) {
         goNextPage();
       } else {
@@ -486,11 +478,24 @@ export default function MangaReader({
     if (target?.closest('button, input, a')) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
-    // RTL tap zones: left 35% = next, right 35% = previous, center = toggle controls.
+
+    if (isTouchInteraction()) {
+      // Mobile Paged RTL tap zones (unchanged): left 35% = next, right 35% = previous, center = controls.
+      if (relX < 0.35) {
+        goNextPage();
+      } else if (relX > 0.65) {
+        goPrevPage();
+      } else {
+        setControlsVisible((v) => !v);
+      }
+      return;
+    }
+
+    // Desktop click zones: left = previous page, right = next page, center = controls.
     if (relX < 0.35) {
-      goNextPage();
-    } else if (relX > 0.65) {
       goPrevPage();
+    } else if (relX > 0.65) {
+      goNextPage();
     } else {
       setControlsVisible((v) => !v);
     }
@@ -499,7 +504,19 @@ export default function MangaReader({
   const handleStripClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement | null;
     if (target?.closest('button, input, a')) return;
-    setControlsVisible((v) => !v);
+    if (isTouchInteraction()) {
+      setControlsVisible((v) => !v);
+      return;
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
+    if (relX < 0.35) {
+      goPrevPage();
+    } else if (relX > 0.65) {
+      goNextPage();
+    } else {
+      setControlsVisible((v) => !v);
+    }
   };
 
   if (!open || typeof document === 'undefined') return null;
@@ -621,6 +638,9 @@ export default function MangaReader({
         <div
           ref={stripScrollRef}
           data-testid="manga-strip-scroller"
+          onTouchStart={() => {
+            lastTouchAtRef.current = Date.now();
+          }}
           onClick={handleStripClick}
           className="flex-1 overflow-y-auto overscroll-y-contain bg-black"
           style={{
@@ -889,7 +909,7 @@ export default function MangaReader({
 
           {mode === 'rtl' && (
             <span className="hidden sm:inline text-[11.5px] text-white/55">
-              ← Next · → Prev · Space Advance · Esc Close
+              ←/↓ Prev · →/↑/Space Next · Esc Close
             </span>
           )}
         </div>
