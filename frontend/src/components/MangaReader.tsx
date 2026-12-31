@@ -7,6 +7,8 @@ import {
   ChevronRight,
   Columns2,
   Loader2,
+  Pause,
+  Play,
   RefreshCw,
   Rows3,
   X,
@@ -24,9 +26,13 @@ export type MangaReaderMode = 'strip' | 'rtl';
 
 const MODE_PREFIX = 'higgswatch_manga_mode_';
 const WIDTH_KEY = 'higgswatch_manga_strip_width';
+const AUTOSCROLL_SPEED_KEY = 'higgswatch_manga_autoscroll_speed';
 const MIN_STRIP_WIDTH = 450;
 const MAX_STRIP_WIDTH = 1200;
 const DEFAULT_STRIP_WIDTH = 800;
+const MIN_AUTOSCROLL_SPEED = 10;
+const MAX_AUTOSCROLL_SPEED = 500;
+const DEFAULT_AUTOSCROLL_SPEED = 60;
 const STRIP_WINDOW_BEHIND = 3;
 const STRIP_WINDOW_AHEAD = 4;
 
@@ -63,6 +69,34 @@ function readStripWidth(): number {
 function saveStripWidth(width: number): void {
   try {
     localStorage.setItem(WIDTH_KEY, String(Math.round(width)));
+  } catch {
+    // ignore
+  }
+}
+
+function readAutoScrollSpeed(): number {
+  try {
+    const raw = Number(localStorage.getItem(AUTOSCROLL_SPEED_KEY));
+    if (
+      Number.isFinite(raw) &&
+      raw >= MIN_AUTOSCROLL_SPEED &&
+      raw <= MAX_AUTOSCROLL_SPEED
+    ) {
+      return Math.round(raw);
+    }
+  } catch {
+    // ignore
+  }
+  return DEFAULT_AUTOSCROLL_SPEED;
+}
+
+function saveAutoScrollSpeed(speed: number): void {
+  try {
+    const clamped = Math.min(
+      MAX_AUTOSCROLL_SPEED,
+      Math.max(MIN_AUTOSCROLL_SPEED, Math.round(speed))
+    );
+    localStorage.setItem(AUTOSCROLL_SPEED_KEY, String(clamped));
   } catch {
     // ignore
   }
@@ -108,6 +142,10 @@ export default function MangaReader({
     readSeriesMode(mediaId, defaultMode)
   );
   const [stripWidth, setStripWidth] = useState<number>(() => readStripWidth());
+  const [autoScrollPlaying, setAutoScrollPlaying] = useState(false);
+  const [autoScrollSpeed, setAutoScrollSpeed] = useState<number>(() =>
+    readAutoScrollSpeed()
+  );
   const [controlsVisible, setControlsVisible] = useState(true);
   const [loadingPages, setLoadingPages] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -128,6 +166,8 @@ export default function MangaReader({
   const currentPageRef = useRef(0);
   const loadedPagesRef = useRef<Record<number, boolean>>({});
   const lastTouchAtRef = useRef(0);
+  const autoScrollSpeedRef = useRef(autoScrollSpeed);
+  const pauseAutoScroll = useCallback(() => setAutoScrollPlaying(false), []);
 
   // Touch gesture state for Paged RTL (edge-swipe safe for iOS back gesture).
   const touchRef = useRef<{
@@ -144,6 +184,77 @@ export default function MangaReader({
   useEffect(() => {
     loadedPagesRef.current = loadedPages;
   }, [loadedPages]);
+
+  useEffect(() => {
+    autoScrollSpeedRef.current = autoScrollSpeed;
+  }, [autoScrollSpeed]);
+
+  // Pause auto-scroll on close, mode switch away from strip, chapter change, or tab hide.
+  useEffect(() => {
+    if (!open || mode !== 'strip') {
+      setAutoScrollPlaying(false);
+    }
+  }, [open, mode, chapter.chapterId]);
+
+  useEffect(() => {
+    if (!autoScrollPlaying) return;
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') {
+        setAutoScrollPlaying(false);
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, [autoScrollPlaying]);
+
+  // Elapsed-time requestAnimationFrame auto-scroll loop (refresh-rate independent).
+  useEffect(() => {
+    if (!open || mode !== 'strip' || !autoScrollPlaying || loadingPages || pageCount <= 0) {
+      return;
+    }
+    let rafId = 0;
+    let lastTs = 0;
+    let carry = 0;
+
+    const tick = (ts: number) => {
+      const scroller = stripScrollRef.current;
+      if (!scroller) {
+        setAutoScrollPlaying(false);
+        return;
+      }
+      if (lastTs === 0) {
+        lastTs = ts;
+        rafId = window.requestAnimationFrame(tick);
+        return;
+      }
+      const dtSec = Math.min(Math.max(0, (ts - lastTs) / 1000), 0.1);
+      lastTs = ts;
+
+      const maxScrollTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+      if (scroller.scrollTop >= maxScrollTop - 1) {
+        setAutoScrollPlaying(false);
+        return;
+      }
+
+      const exact = carry + autoScrollSpeedRef.current * dtSec;
+      const whole = Math.floor(exact);
+      carry = exact - whole;
+      if (whole > 0) {
+        scroller.scrollTop = Math.min(maxScrollTop, scroller.scrollTop + whole);
+      }
+
+      if (scroller.scrollTop >= maxScrollTop - 1) {
+        setAutoScrollPlaying(false);
+        return;
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [open, mode, autoScrollPlaying, loadingPages, pageCount]);
 
   useEffect(() => {
     setMode(readSeriesMode(mediaId, defaultMode));
@@ -380,15 +491,17 @@ export default function MangaReader({
 
       if (e.key === ' ' || e.key === 'ArrowRight' || e.key === 'ArrowUp') {
         e.preventDefault();
+        pauseAutoScroll();
         goNextPage();
       } else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
         e.preventDefault();
+        pauseAutoScroll();
         goPrevPage();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose, goNextPage, goPrevPage]);
+  }, [open, onClose, goNextPage, goPrevPage, pauseAutoScroll]);
 
   const handleModeChange = (nextMode: MangaReaderMode) => {
     setMode(nextMode);
@@ -504,6 +617,7 @@ export default function MangaReader({
   const handleStripClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement | null;
     if (target?.closest('button, input, a')) return;
+    pauseAutoScroll();
     if (isTouchInteraction()) {
       setControlsVisible((v) => !v);
       return;
@@ -638,8 +752,10 @@ export default function MangaReader({
         <div
           ref={stripScrollRef}
           data-testid="manga-strip-scroller"
+          onWheel={pauseAutoScroll}
           onTouchStart={() => {
             lastTouchAtRef.current = Date.now();
+            pauseAutoScroll();
           }}
           onClick={handleStripClick}
           className="flex-1 overflow-y-auto overscroll-y-contain bg-black"
@@ -878,32 +994,78 @@ export default function MangaReader({
             </button>
           </div>
 
-          {/* Desktop-only strip width slider (450–1200px) */}
+          {/* Strip mode: Auto-scroll Play/Pause + Speed (px/s) + Desktop Width Slider */}
           {mode === 'strip' && (
-            <div
-              data-testid="manga-width-slider-wrap"
-              className="hidden sm:flex items-center gap-2.5"
-            >
-              <label
-                htmlFor="manga-strip-width-slider"
-                className="tabular-nums text-[11.5px] font-medium text-white/70"
+            <div className="flex flex-wrap items-center gap-3">
+              <div
+                data-testid="manga-autoscroll-controls"
+                className="flex items-center gap-2"
               >
-                Width {stripWidth}px
-              </label>
-              <input
-                id="manga-strip-width-slider"
-                type="range"
-                min={MIN_STRIP_WIDTH}
-                max={MAX_STRIP_WIDTH}
-                step={25}
-                value={stripWidth}
-                onChange={(e) => {
-                  const w = Number(e.target.value);
-                  setStripWidth(w);
-                  saveStripWidth(w);
-                }}
-                className="w-32 accent-white cursor-pointer"
-              />
+                <button
+                  type="button"
+                  data-testid="manga-autoscroll-toggle"
+                  aria-pressed={autoScrollPlaying}
+                  aria-label={autoScrollPlaying ? 'Pause auto scroll' : 'Start auto scroll'}
+                  onClick={() => setAutoScrollPlaying((v) => !v)}
+                  className={`inline-flex min-h-[44px] sm:min-h-0 h-9 items-center gap-1.5 rounded-full px-3.5 text-[12px] font-semibold cursor-pointer transition-colors ${
+                    autoScrollPlaying ? 'tv-hero-btn-primary' : 'tv-hero-btn-glass'
+                  }`}
+                >
+                  {autoScrollPlaying ? (
+                    <Pause className="h-3.5 w-3.5" />
+                  ) : (
+                    <Play className="h-3.5 w-3.5 fill-current" />
+                  )}
+                  <span>{autoScrollPlaying ? 'Pause' : 'Auto'}</span>
+                </button>
+                <label
+                  htmlFor="manga-autoscroll-speed"
+                  className="tabular-nums text-[11.5px] font-medium text-white/70 whitespace-nowrap"
+                >
+                  {autoScrollSpeed} px/s
+                </label>
+                <input
+                  id="manga-autoscroll-speed"
+                  data-testid="manga-autoscroll-speed"
+                  type="range"
+                  min={MIN_AUTOSCROLL_SPEED}
+                  max={MAX_AUTOSCROLL_SPEED}
+                  step={5}
+                  value={autoScrollSpeed}
+                  onChange={(e) => {
+                    const next = Number(e.target.value);
+                    setAutoScrollSpeed(next);
+                    saveAutoScrollSpeed(next);
+                  }}
+                  className="w-24 sm:w-28 accent-white cursor-pointer"
+                />
+              </div>
+
+              <div
+                data-testid="manga-width-slider-wrap"
+                className="hidden sm:flex items-center gap-2.5"
+              >
+                <label
+                  htmlFor="manga-strip-width-slider"
+                  className="tabular-nums text-[11.5px] font-medium text-white/70"
+                >
+                  Width {stripWidth}px
+                </label>
+                <input
+                  id="manga-strip-width-slider"
+                  type="range"
+                  min={MIN_STRIP_WIDTH}
+                  max={MAX_STRIP_WIDTH}
+                  step={25}
+                  value={stripWidth}
+                  onChange={(e) => {
+                    const w = Number(e.target.value);
+                    setStripWidth(w);
+                    saveStripWidth(w);
+                  }}
+                  className="w-28 accent-white cursor-pointer"
+                />
+              </div>
             </div>
           )}
 
