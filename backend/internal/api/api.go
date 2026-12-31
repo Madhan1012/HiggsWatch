@@ -13,6 +13,7 @@ import (
 	"higgswatch/internal/models"
 	"higgswatch/internal/scanner"
 	"higgswatch/internal/service"
+	"higgswatch/internal/suwayomi"
 	"higgswatch/internal/youtube"
 )
 
@@ -20,19 +21,22 @@ const maxJSONBodyBytes = 10 << 20 // 10 MiB limit for import backups
 
 // Handler wraps the REST API routes using Go 1.22+ http.ServeMux routing.
 type Handler struct {
-	svc     *service.Service
-	lookup  *lookup.Client
-	scanner *scanner.Scanner
-	backups *backup.Manager
-	yt      *youtube.Client
-	jelly   *jellyfin.Client
+	svc           *service.Service
+	lookup        *lookup.Client
+	scanner       *scanner.Scanner
+	backups       *backup.Manager
+	yt            *youtube.Client
+	jelly         *jellyfin.Client
+	suwayomi      *suwayomi.Client
+	suwayomiProxy *suwayomiProxyState
 }
 
 // New constructs a Handler backed by svc.
 func New(svc *service.Service, opts ...Option) *Handler {
 	h := &Handler{
-		svc:    svc,
-		lookup: lookup.NewClient(lookup.Options{}),
+		svc:           svc,
+		lookup:        lookup.NewClient(lookup.Options{}),
+		suwayomiProxy: newSuwayomiProxyState(),
 	}
 	for _, opt := range opts {
 		opt(h)
@@ -70,6 +74,15 @@ func WithJellyfinClient(c *jellyfin.Client) Option {
 	}
 }
 
+// WithSuwayomiClient injects the read-only Suwayomi Local Source client.
+func WithSuwayomiClient(c *suwayomi.Client) Option {
+	return func(h *Handler) {
+		if c != nil {
+			h.suwayomi = c
+		}
+	}
+}
+
 // WithScanner injects the routine metadata scanner service.
 func WithScanner(s *scanner.Scanner) Option {
 	return func(h *Handler) {
@@ -89,6 +102,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /healthz", h.handleHealthz)
 	h.registerYouTubeRoutes(mux)
 	h.registerJellyfinRoutes(mux)
+	h.registerSuwayomiRoutes(mux)
 	h.registerMusicRoutes(mux)
 
 	mux.HandleFunc("GET /api/v1/bootstrap", h.handleBootstrap)

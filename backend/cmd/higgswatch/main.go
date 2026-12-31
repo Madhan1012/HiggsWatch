@@ -20,6 +20,7 @@ import (
 	"higgswatch/internal/lookup"
 	"higgswatch/internal/scanner"
 	"higgswatch/internal/service"
+	"higgswatch/internal/suwayomi"
 	"higgswatch/internal/web"
 	"higgswatch/internal/youtube"
 )
@@ -73,7 +74,7 @@ func main() {
 		YouTubeClient: ytClient,
 	})
 	bk := backup.New(conn, cfg.DBPath)
-	api.New(svc, api.WithLookupClient(lookupClient), api.WithScanner(sc), api.WithBackupManager(bk), api.WithYouTubeClient(ytClient), api.WithJellyfinClient(jellyfin.NewClient())).Register(mux)
+	api.New(svc, api.WithLookupClient(lookupClient), api.WithScanner(sc), api.WithBackupManager(bk), api.WithYouTubeClient(ytClient), api.WithJellyfinClient(jellyfin.NewClient()), api.WithSuwayomiClient(suwayomi.NewClient())).Register(mux)
 
 	spa, err := web.Handler()
 	if err != nil {
