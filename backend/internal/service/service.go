@@ -417,6 +417,9 @@ func (s *Service) listMedia(q queryer) ([]models.MediaEntry, error) {
 	if err := attachPartEpisodes(q, entries); err != nil {
 		return nil, err
 	}
+	if err := attachPartSuwayomiLinks(q, entries); err != nil {
+		return nil, err
+	}
 	return entries, nil
 }
 
@@ -560,6 +563,9 @@ func (s *Service) getMediaTx(q queryer, id string) (models.MediaEntry, error) {
 	}
 	single := []models.MediaEntry{e}
 	if err := attachPartEpisodes(q, single); err != nil {
+		return models.MediaEntry{}, err
+	}
+	if err := attachPartSuwayomiLinks(q, single); err != nil {
 		return models.MediaEntry{}, err
 	}
 	e = single[0]
@@ -880,6 +886,11 @@ func (s *Service) CreateMedia(in CreateMediaInput) (models.MediaEntry, error) {
 					dur = sql.NullInt64{Int64: int64(*ep.DurationSec), Valid: true}
 				}
 				if _, err := tx.Exec(`INSERT INTO part_episodes (part_id, episode_num, title, youtube_video_id, jellyfin_episode_id, duration_sec, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`, pID, ep.EpisodeNum, strings.TrimSpace(ep.Title), strings.TrimSpace(ep.YouTubeVideoID), strings.TrimSpace(ep.JellyfinEpisodeID), dur, now); err != nil {
+					return models.MediaEntry{}, err
+				}
+			}
+			if p.SuwayomiLink != nil && p.SuwayomiLink.MangaID > 0 {
+				if _, err := tx.Exec(`INSERT OR REPLACE INTO part_suwayomi_links (part_id, manga_id, manga_url, updated_at) VALUES (?, ?, ?, ?)`, pID, p.SuwayomiLink.MangaID, strings.TrimSpace(p.SuwayomiLink.MangaURL), now); err != nil {
 					return models.MediaEntry{}, err
 				}
 			}
@@ -2588,6 +2599,11 @@ func (s *Service) ImportJSON(payload models.ExportPayload) (models.BootstrapPayl
 						dur = sql.NullInt64{Int64: int64(*ep.DurationSec), Valid: true}
 					}
 					if _, err := tx.Exec(`INSERT INTO part_episodes (part_id, episode_num, title, youtube_video_id, jellyfin_episode_id, duration_sec, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`, pID, ep.EpisodeNum, strings.TrimSpace(ep.Title), strings.TrimSpace(ep.YouTubeVideoID), strings.TrimSpace(ep.JellyfinEpisodeID), dur, now); err != nil {
+						return models.BootstrapPayload{}, err
+					}
+				}
+				if p.SuwayomiLink != nil && p.SuwayomiLink.MangaID > 0 {
+					if _, err := tx.Exec(`INSERT OR REPLACE INTO part_suwayomi_links (part_id, manga_id, manga_url, updated_at) VALUES (?, ?, ?, ?)`, pID, p.SuwayomiLink.MangaID, strings.TrimSpace(p.SuwayomiLink.MangaURL), now); err != nil {
 						return models.BootstrapPayload{}, err
 					}
 				}

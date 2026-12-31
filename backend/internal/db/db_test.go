@@ -46,8 +46,8 @@ func TestOpenFreshDBAndSeeding(t *testing.T) {
 	if err := conn.QueryRow("PRAGMA user_version;").Scan(&userVer); err != nil {
 		t.Fatalf("user_version query: %v", err)
 	}
-	if userVer != 8 {
-		t.Errorf("expected user_version=8, got %d", userVer)
+	if userVer != 9 {
+		t.Errorf("expected user_version=9, got %d", userVer)
 	}
 
 	// Verify default sections (7 anime + 7 manga + 4 movie = 18).
@@ -118,6 +118,23 @@ func TestOpenFreshDBAndSeeding(t *testing.T) {
 	var musicEnabled string
 	if err := conn.QueryRow("SELECT value FROM preferences WHERE key = 'music_enabled'").Scan(&musicEnabled); err != nil {
 		t.Fatalf("read music_enabled pref: %v", err)
+	}
+
+	// Verify migration 009 Suwayomi tables and preferences.
+	for _, q := range []string{
+		"SELECT part_id, manga_id, manga_url FROM part_suwayomi_links LIMIT 1",
+		"SELECT part_id, chapter_id, chapter_num, title, page_count FROM part_chapters LIMIT 1",
+	} {
+		if _, err := conn.Exec(q); err != nil {
+			t.Errorf("migration 009 table check failed for %q: %v", q, err)
+		}
+	}
+	var suwEnabled string
+	if err := conn.QueryRow("SELECT value FROM preferences WHERE key = 'suwayomi_enabled'").Scan(&suwEnabled); err != nil {
+		t.Fatalf("read suwayomi_enabled pref: %v", err)
+	}
+	if suwEnabled != "false" {
+		t.Errorf("expected default suwayomi_enabled 'false', got %q", suwEnabled)
 	}
 	if musicEnabled != "false" {
 		t.Errorf("expected music_enabled='false', got %q", musicEnabled)

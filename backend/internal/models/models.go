@@ -114,19 +114,35 @@ type PartEpisode struct {
 	DurationSec       *int   `json:"durationSec,omitempty"`
 }
 
+// PartSuwayomiLink links a manga part to a Suwayomi Local Source manga.
+type PartSuwayomiLink struct {
+	MangaID  int    `json:"mangaId"`
+	MangaURL string `json:"mangaUrl"`
+}
+
+// PartChapter is one cached Suwayomi Local Source chapter mapped to a manga part.
+type PartChapter struct {
+	ChapterID  int     `json:"chapterId"`
+	ChapterNum float64 `json:"chapterNum"`
+	Title      string  `json:"title"`
+	PageCount  int     `json:"pageCount"`
+	ChapterURL string  `json:"chapterUrl,omitempty"`
+}
+
 // MediaPart matches frontend MediaPart JSON shape.
 type MediaPart struct {
-	ID                  string        `json:"id"`
-	Label               string        `json:"label"`
-	Current             float64       `json:"current"`
-	Total               *int          `json:"total"`
-	StreamURL           string        `json:"streamUrl,omitempty"`
-	Order               int           `json:"order"`
-	YouTubePlaylistID   string        `json:"youtubePlaylistId,omitempty"`
-	YouTubeChannel      string        `json:"youtubeChannel,omitempty"`
-	YouTubeSourceLocked bool          `json:"youtubeSourceLocked,omitempty"`
-	JellyfinSeasonID    string        `json:"jellyfinSeasonId,omitempty"`
-	Episodes            []PartEpisode `json:"episodes,omitempty"`
+	ID                  string            `json:"id"`
+	Label               string            `json:"label"`
+	Current             float64           `json:"current"`
+	Total               *int              `json:"total"`
+	StreamURL           string            `json:"streamUrl,omitempty"`
+	Order               int               `json:"order"`
+	YouTubePlaylistID   string            `json:"youtubePlaylistId,omitempty"`
+	YouTubeChannel      string            `json:"youtubeChannel,omitempty"`
+	YouTubeSourceLocked bool              `json:"youtubeSourceLocked,omitempty"`
+	JellyfinSeasonID    string            `json:"jellyfinSeasonId,omitempty"`
+	Episodes            []PartEpisode     `json:"episodes,omitempty"`
+	SuwayomiLink        *PartSuwayomiLink `json:"suwayomiLink,omitempty"`
 }
 
 // MediaEntry matches frontend MediaEntry JSON shape.
