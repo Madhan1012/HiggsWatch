@@ -45,6 +45,7 @@ type LocalTrack struct {
 	Artist      string `json:"artist,omitempty"`
 	Album       string `json:"album,omitempty"`
 	TrackNumber int    `json:"trackNumber,omitempty"`
+	DurationSec int    `json:"durationSec,omitempty"`
 	RelPath     string `json:"-"`
 }
 
@@ -145,12 +146,25 @@ func ScanLocalFolder(rootDir string) ([]LocalPlaylist, []LocalTrack, error) {
 		if dir != "" {
 			album = filepath.Base(dir)
 		}
+		title := cleanTrackTitle(d.Name())
+		artist := "Local Folder"
+		meta := ReadAudioMetadata(p)
+		if meta.Title != "" {
+			title = meta.Title
+		}
+		if meta.Artist != "" {
+			artist = meta.Artist
+		}
+		if meta.Album != "" {
+			album = meta.Album
+		}
 		tr := LocalTrack{
-			ID:      encodeRel(relSlash),
-			Title:   cleanTrackTitle(d.Name()),
-			Artist:  "Local Folder",
-			Album:   album,
-			RelPath: relSlash,
+			ID:          encodeRel(relSlash),
+			Title:       title,
+			Artist:      artist,
+			Album:       album,
+			DurationSec: meta.DurationSec,
+			RelPath:     relSlash,
 		}
 		byDir[dir] = append(byDir[dir], tr)
 		allTracks = append(allTracks, tr)

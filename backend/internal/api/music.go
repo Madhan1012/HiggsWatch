@@ -186,6 +186,12 @@ func (h *Handler) handleMusicPlaylistTracks(w http.ResponseWriter, r *http.Reque
 				ArtworkURL:  jellyfinTrackArtURL(t, ""),
 			})
 		}
+		if localDir != "" {
+			if _, localRaw, err := music.ScanLocalFolder(localDir); err == nil {
+				localDTOs := localTracksToDTOs(localRaw)
+				out = preferLocalInJellyfinPlaylist(out, localDTOs)
+			}
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"tracks": out})
 
 	case "local":
@@ -198,17 +204,11 @@ func (h *Handler) handleMusicPlaylistTracks(w http.ResponseWriter, r *http.Reque
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
-		out := make([]musicTrackDTO, 0, len(tracks))
-		for _, t := range tracks {
-			out = append(out, musicTrackDTO{
-				ID:          t.ID,
-				Source:      "local",
-				Title:       t.Title,
-				Artist:      t.Artist,
-				Album:       t.Album,
-				TrackNumber: t.TrackNumber,
-				StreamURL:   localAudioURL(t.ID),
-			})
+		out := localTracksToDTOs(tracks)
+		if jfActive {
+			if jfRaw, _, err := h.jellyClient().ListMusicTracks(r.Context(), h.jellyCfg(), "", 5000, 0); err == nil {
+				out = enrichLocalTracksWithJellyfinArt(out, jellyfinTracksToDTOs(jfRaw))
+			}
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"tracks": out})
 
@@ -350,59 +350,119 @@ func (h *Handler) handleMusicTracks(w http.ResponseWriter, r *http.Request) {
 	}
 
 	jfActive, localDir := h.musicSourcesState()
+	wantJF := jfActive && (sourceFilter == "" || sourceFilter == "all" || sourceFilter == "jellyfin")
+	wantLocal := localDir != "" && (sourceFilter == "" || sourceFilter == "all" || sourceFilter == "local")
+
+	if wantJF && wantLocal {
+		var jfDTOs []musicTrackDTO
+		if tracks, _, err := h.jellyClient().ListMusicTracks(r.Context(), h.jellyCfg(), q, 5000, 0); err == nil {
+			jfDTOs = jellyfinTracksToDTOs(tracks)
+		}
+		var localDTOs []musicTrackDTO
+		if _, tracks, err := music.ScanLocalFolder(localDir); err == nil {
+			localDTOs = filterLocalTracksDTOs(tracks, qLower)
+		}
+		merged := mergeAndDedupeMusicTracks(jfDTOs, localDTOs)
+		total := len(merged)
+		if offset >= total {
+			merged = []musicTrackDTO{}
+		} else {
+			end := offset + limit
+			if end > total {
+				end = total
+			}
+			merged = merged[offset:end]
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"tracks": merged, "total": total})
+		return
+	}
+
 	out := []musicTrackDTO{}
 	total := 0
 
-	if jfActive && (sourceFilter == "" || sourceFilter == "all" || sourceFilter == "jellyfin") {
+	if wantJF {
 		tracks, jfTotal, err := h.jellyClient().ListMusicTracks(r.Context(), h.jellyCfg(), q, limit, offset)
 		if err == nil {
 			total += jfTotal
-			for _, t := range tracks {
-				out = append(out, musicTrackDTO{
-					ID:          t.ID,
-					Source:      "jellyfin",
-					Title:       t.Title,
-					Artist:      t.Artist,
-					Album:       t.Album,
-					AlbumID:     t.AlbumID,
-					TrackNumber: t.TrackNumber,
-					DurationSec: t.DurationSec,
-					StreamURL:   jellyfinAudioURL(t.ID),
-					ArtworkURL:  jellyfinTrackArtURL(t, ""),
-				})
-			}
+			out = append(out, jellyfinTracksToDTOs(tracks)...)
 		}
 	}
 
-	if localDir != "" && (sourceFilter == "" || sourceFilter == "all" || sourceFilter == "local") {
+	if wantLocal {
 		_, tracks, err := music.ScanLocalFolder(localDir)
 		if err == nil {
-			matched := 0
-			for _, t := range tracks {
-				if qLower != "" &&
-					!strings.Contains(strings.ToLower(t.Title), qLower) &&
-					!strings.Contains(strings.ToLower(t.Album), qLower) {
-					continue
+			filtered := filterLocalTracksDTOs(tracks, qLower)
+			total += len(filtered)
+			if offset < len(filtered) {
+				end := offset + limit
+				if end > len(filtered) {
+					end = len(filtered)
 				}
-				matched++
-				if matched <= offset || len(out) >= limit {
-					continue
-				}
-				out = append(out, musicTrackDTO{
-					ID:          t.ID,
-					Source:      "local",
-					Title:       t.Title,
-					Artist:      t.Artist,
-					Album:       t.Album,
-					TrackNumber: t.TrackNumber,
-					StreamURL:   localAudioURL(t.ID),
-				})
+				out = append(out, filtered[offset:end]...)
 			}
-			total += matched
 		}
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{"tracks": out, "total": total})
+}
+
+func jellyfinTracksToDTOs(tracks []jellyfin.MusicTrack) []musicTrackDTO {
+	out := make([]musicTrackDTO, 0, len(tracks))
+	for _, t := range tracks {
+		out = append(out, musicTrackDTO{
+			ID:          t.ID,
+			Source:      "jellyfin",
+			Title:       t.Title,
+			Artist:      t.Artist,
+			Album:       t.Album,
+			AlbumID:     t.AlbumID,
+			TrackNumber: t.TrackNumber,
+			DurationSec: t.DurationSec,
+			StreamURL:   jellyfinAudioURL(t.ID),
+			ArtworkURL:  jellyfinTrackArtURL(t, ""),
+		})
+	}
+	return out
+}
+
+func localTracksToDTOs(tracks []music.LocalTrack) []musicTrackDTO {
+	out := make([]musicTrackDTO, 0, len(tracks))
+	for _, t := range tracks {
+		out = append(out, musicTrackDTO{
+			ID:          t.ID,
+			Source:      "local",
+			Title:       t.Title,
+			Artist:      t.Artist,
+			Album:       t.Album,
+			TrackNumber: t.TrackNumber,
+			DurationSec: t.DurationSec,
+			StreamURL:   localAudioURL(t.ID),
+		})
+	}
+	return out
+}
+
+func filterLocalTracksDTOs(tracks []music.LocalTrack, qLower string) []musicTrackDTO {
+	out := make([]musicTrackDTO, 0, len(tracks))
+	for _, t := range tracks {
+		if qLower != "" &&
+			!strings.Contains(strings.ToLower(t.Title), qLower) &&
+			!strings.Contains(strings.ToLower(t.Artist), qLower) &&
+			!strings.Contains(strings.ToLower(t.Album), qLower) {
+			continue
+		}
+		out = append(out, musicTrackDTO{
+			ID:          t.ID,
+			Source:      "local",
+			Title:       t.Title,
+			Artist:      t.Artist,
+			Album:       t.Album,
+			TrackNumber: t.TrackNumber,
+			DurationSec: t.DurationSec,
+			StreamURL:   localAudioURL(t.ID),
+		})
+	}
+	return out
 }
 
 func (h *Handler) handleMusicLocalStream(w http.ResponseWriter, r *http.Request) {
