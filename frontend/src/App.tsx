@@ -1457,7 +1457,7 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
   if (loading) {
     return (
       <div
-        className="flex h-[100dvh] w-full flex-col items-center justify-center gap-3"
+        className="flex h-[var(--app-height)] w-full flex-col items-center justify-center gap-3"
         style={{ backgroundColor: 'var(--bg, #000000)', color: 'var(--label, #F5F5F7)' }}
       >
         <div
@@ -1472,7 +1472,7 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
   return (
     <div
       data-testid="app-shell"
-      className="flex h-[100dvh] w-full overflow-hidden"
+      className="flex h-[var(--app-height)] w-full overflow-hidden"
       style={{ backgroundColor: 'var(--bg)', color: 'var(--label)' }}
     >
       {/* Left Fixed Collapsible Apple TV Sidebar (NEVER scrolls or gets cut off) */}
@@ -1499,7 +1499,9 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
         ref={mainScrollRef}
         data-testid="main-scroll-pane"
         className={`tv-main-scroll relative flex h-full min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden ${
-          hasMiniPlayer ? 'pb-40 lg:pb-24' : 'pb-20 lg:pb-0'
+          hasMiniPlayer
+            ? 'pb-[calc(115px+env(safe-area-inset-bottom,0px))] lg:pb-24'
+            : 'pb-[calc(49px+env(safe-area-inset-bottom,0px))] lg:pb-0'
         }`}
       >
         {route.view !== 'detail' && (
@@ -1660,7 +1662,7 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
           paddingBottom: 'env(safe-area-inset-bottom, 0px)',
         }}
       >
-        <div className="flex h-[54px] w-full items-center justify-around px-1">
+        <div className="flex h-[49px] w-full items-center justify-around px-1">
         {(
           [
             {

@@ -1475,7 +1475,7 @@ export function DetailView({
       </div>
 
       {/* Floating Top Controls: Back (top-left) + Edit & Delete (top-right) */}
-      <div className="relative z-10 flex items-center justify-between px-8 pt-5 lg:px-10">
+      <div className="relative z-10 flex items-center justify-between px-4 pt-[calc(env(safe-area-inset-top,0px)+8px)] sm:px-8 lg:px-10 lg:pt-5">
         <button
           type="button"
           onClick={onBack}
@@ -2073,7 +2073,7 @@ export function DetailView({
       {showStickyBar && (
         <div
           data-testid="detail-sticky-bar"
-          className="tv-topbar animate-tv-fade sticky top-0 z-30 flex h-14 items-center justify-between gap-3 px-4 sm:px-8 lg:px-10"
+          className="tv-topbar animate-tv-fade sticky top-0 z-30 flex items-center justify-between gap-3 px-4 pt-[calc(env(safe-area-inset-top,0px)+8px)] pb-2 sm:px-8 lg:h-14 lg:px-10 lg:py-0"
           style={{ borderBottom: '1px solid var(--hairline)' }}
         >
           <div className="flex min-w-0 items-center gap-2.5">

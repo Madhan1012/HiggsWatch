@@ -79,14 +79,13 @@ export function TopBar({
       data-testid="top-bar"
       data-scrolled={scrolled ? 'true' : 'false'}
       data-overlay={isTransparentOverHero ? 'true' : 'false'}
-      className={`sticky top-0 z-30 shrink-0 transition-[background-color,border-color,color] duration-200 ${
+      className={`sticky top-0 z-30 shrink-0 pt-[calc(env(safe-area-inset-top,0px)+8px)] lg:pt-0 transition-[background-color,border-color,color] duration-200 ${
         shouldOverlay ? '-mb-14' : ''
       } ${isTransparentOverHero ? 'tv-topbar-transparent' : 'tv-topbar'}`}
       style={{
         borderBottom: isTransparentOverHero
           ? 'none'
           : '1px solid var(--hairline)',
-        paddingTop: 'env(safe-area-inset-top, 0px)',
       }}
     >
       <div className="flex h-14 min-h-[56px] items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">

@@ -516,12 +516,11 @@ export default function MangaReader({
       aria-modal="true"
       aria-label={`Reading ${mediaTitle} ${chapterTitle}`}
       className="fixed inset-0 z-[100] flex flex-col bg-black text-white select-none"
-      style={{ height: '100dvh', width: '100vw' }}
     >
       {/* Top Frosted Chrome Bar */}
       <header
         data-testid="manga-reader-topbar"
-        className={`fixed inset-x-0 top-0 z-20 flex items-center justify-between gap-2 border-b border-white/12 bg-black/82 px-3 pb-2.5 pt-[max(10px,env(safe-area-inset-top))] backdrop-blur-xl transition-opacity duration-200 sm:px-5 ${
+        className={`absolute inset-x-0 top-0 z-20 flex items-center justify-between gap-2 border-b border-white/12 bg-black/82 px-3 pb-2.5 pt-[calc(env(safe-area-inset-top,0px)+8px)] backdrop-blur-xl transition-opacity duration-200 sm:px-5 ${
           controlsVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
         }`}
       >
@@ -756,7 +755,7 @@ export default function MangaReader({
           onTouchStart={handleRtlTouchStart}
           onTouchEnd={handleRtlTouchEnd}
           onClick={handleRtlClick}
-          className="relative flex flex-1 items-center justify-center overflow-hidden bg-black px-0 py-[env(safe-area-inset-top)]"
+          className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-black px-0 pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)]"
           style={{ touchAction: 'pinch-zoom pan-y' }}
         >
           {failedPages[currentPage] ? (
@@ -796,7 +795,7 @@ export default function MangaReader({
               onError={() => {
                 setFailedPages((prev) => ({ ...prev, [currentPage]: true }));
               }}
-              className="max-h-[100dvh] max-w-full object-contain"
+              className="max-h-full max-w-full object-contain"
             />
           )}
         </div>
@@ -805,7 +804,7 @@ export default function MangaReader({
       {/* Bottom Frosted Controls Bar */}
       <footer
         data-testid="manga-reader-bottombar"
-        className={`fixed inset-x-0 bottom-0 z-20 space-y-2.5 border-t border-white/12 bg-black/84 px-3 pt-2.5 pb-[max(12px,env(safe-area-inset-bottom))] backdrop-blur-xl transition-opacity duration-200 sm:px-5 ${
+        className={`absolute inset-x-0 bottom-0 z-20 space-y-2.5 border-t border-white/12 bg-black/84 px-3 pt-2.5 pb-[max(10px,env(safe-area-inset-bottom,0px))] backdrop-blur-xl transition-opacity duration-200 sm:px-5 ${
           controlsVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
         }`}
       >

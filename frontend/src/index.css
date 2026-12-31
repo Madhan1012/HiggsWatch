@@ -3,6 +3,7 @@
 
 :root,
 [data-theme="dark"] {
+  --app-height: 100dvh;
   --bg: #000000;
   --surface: #1C1C1E;
   --surface-card: #1C1C1E;
@@ -161,6 +162,21 @@
       "Plus Jakarta Sans", system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+  }
+
+  /* iOS Home Screen standalone PWA with viewport-fit=cover + black-translucent:
+     100dvh can evaluate short by safe-area-inset-top (~47pt on iPhone 13),
+     leaving a black band below fixed bottom bars. 100vh spans the full physical screen. */
+  @media (display-mode: standalone), (display-mode: fullscreen) {
+    :root {
+      --app-height: 100vh;
+    }
+
+    html,
+    body,
+    #root {
+      height: 100vh;
+    }
   }
 
   button:focus-visible,
