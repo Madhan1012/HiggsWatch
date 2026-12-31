@@ -18,7 +18,15 @@ import {
   resolvePlayback,
   targetEpisodeFor,
 } from '../src/utils/playback';
-import type { MediaEntry, MediaPart } from '../src/types/media';
+import {
+  chapterResumeKey,
+  computeChapterReadOutcome,
+  isChapterRead,
+  partitionMangaChapters,
+  selectContinueChapter,
+  shouldAutoMoveToReading,
+} from '../src/utils/mangaReading';
+import type { CategorySection, MediaEntry, MediaPart, PartChapter } from '../src/types/media';
 
 let failures = 0;
 function check(name: string, cond: boolean) {
@@ -314,6 +322,86 @@ check(
 check(
   'manga unlinked restores stored cover (empty proxy URL)',
   getSuwayomiCoverProxyUrl(mangaUnlinked) === ''
+);
+
+// Phase 4: Manga chapter sorting, read state, decimal/0/extra tracking, clamp, status move.
+const sampleChapters: PartChapter[] = [
+  { chapterId: 10, chapterNum: 12.5, title: 'Chapter 012.5 - Side', pageCount: 18, chapterUrl: 'Series/Chapter 012.5 - Side.cbz' },
+  { chapterId: 11, chapterNum: -1, title: 'Special', pageCount: 10, chapterUrl: 'Series/Special.cbz' },
+  { chapterId: 12, chapterNum: 2, title: 'Chapter 002', pageCount: 22, chapterUrl: 'Series/Chapter 002.cbz' },
+  { chapterId: 13, chapterNum: 0, title: 'Chapter 000', pageCount: 6, chapterUrl: 'Series/Chapter 000.cbz' },
+  { chapterId: 14, chapterNum: -1, title: 'Bonus', pageCount: 8, chapterUrl: 'Series/Bonus.cbz' },
+  { chapterId: 15, chapterNum: 12, title: 'Chapter 012', pageCount: 20, chapterUrl: 'Series/Chapter 012.cbz' },
+  { chapterId: 16, chapterNum: 1, title: 'Chapter 001', pageCount: 20, chapterUrl: 'Series/Chapter 001.cbz' },
+];
+const partitioned = partitionMangaChapters(sampleChapters);
+check(
+  'numbered chapters sort 0 first then decimals numerically',
+  partitioned.numbered.map((c) => c.chapterNum).join(',') === '0,1,2,12,12.5'
+);
+check(
+  'extras (-1) separated and sorted alphabetically by title',
+  partitioned.extras.map((c) => c.title).join(',') === 'Bonus,Special'
+);
+check('chapter 0 is never auto-marked read even when currentEp=12', !isChapterRead(sampleChapters[3], 12));
+check('unnumbered extra (-1) is never auto-marked read', !isChapterRead(sampleChapters[1], 12));
+check('chapter 12 is marked read when currentEp=12', isChapterRead(sampleChapters[5], 12));
+check('decimal chapter 12.5 is unread at currentEp=12 and read at 12.5',
+  !isChapterRead(sampleChapters[0], 12) && isChapterRead(sampleChapters[0], 12.5)
+);
+
+// Continue target picks next unread (12.5 after 12).
+const nextCont = selectContinueChapter('mp-1', sampleChapters, 12, null);
+check('continue picks decimal 12.5 after current=12', nextCont?.chapterNum === 12.5);
+
+// Resume key uses filename, not chapter_id or chapter_num.
+check(
+  'resume key stable across chapterId changes',
+  chapterResumeKey('mp-1', { title: 'Chapter 012.5 - Side', chapterUrl: 'Series/Chapter 012.5 - Side.cbz' }) ===
+    'mp-1::chapter 012.5 - side.cbz'
+);
+
+// Tracking outcomes:
+const ch0Out = computeChapterReadOutcome({ chapterNum: 0, currentEp: 5, totalEps: 20, isRewatch: false });
+check('chapter 0 never changes progress', !ch0Out.shouldUpdate && ch0Out.nextCurrent === 5 && !ch0Out.askCompleted);
+
+const extraOut = computeChapterReadOutcome({ chapterNum: -1, currentEp: 5, totalEps: 20, isRewatch: false });
+check('unnumbered extra (-1) never changes progress', !extraOut.shouldUpdate && extraOut.nextCurrent === 5);
+
+const rereadOut = computeChapterReadOutcome({ chapterNum: 2, currentEp: 12, totalEps: 20, isRewatch: false });
+check('reread of earlier chapter never lowers progress', !rereadOut.shouldUpdate && rereadOut.nextCurrent === 12);
+
+const decOut = computeChapterReadOutcome({ chapterNum: 12.5, currentEp: 12, totalEps: null, isRewatch: false });
+check(
+  'decimal chapter advances ongoing series without asking Completed',
+  decOut.shouldUpdate && decOut.nextCurrent === 12.5 && !decOut.exceededTotal && !decOut.askCompleted
+);
+
+const exactTotalOut = computeChapterReadOutcome({ chapterNum: 20, currentEp: 19, totalEps: 20, isRewatch: false });
+check(
+  'reaching known total asks about Completed',
+  exactTotalOut.shouldUpdate && exactTotalOut.nextCurrent === 20 && exactTotalOut.askCompleted && !exactTotalOut.exceededTotal
+);
+
+const exceedTotalOut = computeChapterReadOutcome({ chapterNum: 22, currentEp: 19, totalEps: 20, isRewatch: false });
+check(
+  'exceeding total clamps to total and flags notice',
+  exceedTotalOut.shouldUpdate && exceedTotalOut.nextCurrent === 20 && exceedTotalOut.exceededTotal && exceedTotalOut.askCompleted
+);
+
+const mangaSecs: CategorySection[] = [
+  { id: 'manga-to-read', category: 'manga', name: 'To Read', icon: 'bookmark', color: 'gray', order: 0, quickSlot: 'to_watch' },
+  { id: 'manga-reading', category: 'manga', name: 'Reading', icon: 'book', color: 'blue', order: 1, quickSlot: 'watching' },
+  { id: 'manga-completed', category: 'manga', name: 'Completed', icon: 'check', color: 'green', order: 2 },
+];
+check(
+  'first open moves To Read -> Reading',
+  shouldAutoMoveToReading({ category: 'manga', sectionId: 'manga-to-read', isRewatch: false }, mangaSecs) === 'manga-reading'
+);
+check(
+  'opening already-Reading or Completed manga does not auto-move',
+  shouldAutoMoveToReading({ category: 'manga', sectionId: 'manga-reading', isRewatch: false }, mangaSecs) === null &&
+    shouldAutoMoveToReading({ category: 'manga', sectionId: 'manga-completed', isRewatch: false }, mangaSecs) === null
 );
 
 if (failures > 0) {

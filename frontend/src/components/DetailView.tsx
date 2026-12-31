@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  BookOpen,
   Check,
   ChevronDown,
   Edit3,
@@ -35,10 +36,11 @@ import {
   type MediaEntry,
   type JellyfinConfigLike,
   type MediaPart,
+  type PartChapter,
   type RatingTier,
   type ResolvedTheme,
 } from '../types/media';
-import { CoverArt } from './Artwork';
+import { CoverArt, clearSuwayomiFailedCovers } from './Artwork';
 import { apiClient, type JellyfinCandidate, type YouTubeCandidate, type YouTubePreviewResponse } from '../services/api';
 import {
   clearPendingLaunch,
@@ -60,8 +62,15 @@ import { MonochromeSelect } from './MonochromeSelect';
 import { RatingPopover } from './RatingPopover';
 import { StatusBadge } from './StatusBadge';
 import { AnimeEpisodeGrid } from './AnimeEpisodeGrid';
+import { MangaChapterList } from './MangaChapterList';
 import { ConfirmDialog } from './ConfirmDialog';
 import { MediaCard } from './MediaCard';
+import {
+  computeChapterReadOutcome,
+  readSavedMangaPosition,
+  selectContinueChapter,
+  shouldAutoMoveToReading,
+} from '../utils/mangaReading';
 
 interface DetailViewProps {
   entry: MediaEntry;
@@ -208,6 +217,16 @@ export function DetailView({
     null
   );
 
+  // Suwayomi Local Manga chapters & reading tracking (Phase 4/5)
+  const [mangaChapters, setMangaChapters] = useState<PartChapter[]>([]);
+  const [mangaSyncing, setMangaSyncing] = useState(false);
+  const [mangaSyncError, setMangaSyncError] = useState<string | null>(null);
+  const [mangaUnlinking, setMangaUnlinking] = useState(false);
+  const [mangaClampNotice, setMangaClampNotice] = useState<string | null>(null);
+  const [confirmMangaComplete, setConfirmMangaComplete] = useState(false);
+  const [readingChapter, setReadingChapter] = useState<PartChapter | null>(null);
+  const markedChaptersRef = useRef<Set<number>>(new Set());
+
   useEffect(() => {
     const firstIncomplete = orderedParts.find(
       (p) => p.total === null || p.current < p.total
@@ -299,6 +318,155 @@ export function DetailView({
 
   const activePart =
     orderedParts.find((p) => p.id === selectedPartId) ?? orderedParts[0] ?? null;
+
+  const activePartSuwayomiMangaId =
+    entry.category === 'manga' ? activePart?.suwayomiLink?.mangaId ?? 0 : 0;
+
+  // Load cached local chapters and auto-sync when opening a linked manga part.
+  useEffect(() => {
+    if (entry.category !== 'manga' || !activePart || !activePart.suwayomiLink) {
+      setMangaChapters([]);
+      setMangaSyncError(null);
+      setMangaSyncing(false);
+      setMangaClampNotice(null);
+      return;
+    }
+    let cancelled = false;
+    const partId = activePart.id;
+    setMangaSyncError(null);
+    setMangaSyncing(true);
+
+    void apiClient
+      .partChapters(partId)
+      .then((res) => {
+        if (!cancelled) {
+          setMangaChapters(res.chapters ?? []);
+        }
+      })
+      .catch(() => {
+        // Non-fatal; sync below will attempt refresh or surface error.
+      });
+
+    void apiClient
+      .syncPartSuwayomi(partId)
+      .then((res) => {
+        if (!cancelled) {
+          clearSuwayomiFailedCovers();
+          setMangaChapters(res.chapters ?? []);
+          setMangaSyncError(null);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setMangaSyncError(
+            err instanceof Error ? err.message : 'Unable to reach Suwayomi'
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setMangaSyncing(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [entry.id, entry.category, activePart?.id, activePartSuwayomiMangaId]);
+
+  const savedMangaPos = useMemo(
+    () => (activePart ? readSavedMangaPosition(activePart.id) : null),
+    [activePart?.id, readingChapter]
+  );
+
+  const continueMangaChapter = useMemo(() => {
+    if (entry.category !== 'manga' || !activePart || mangaChapters.length === 0) {
+      return null;
+    }
+    return selectContinueChapter(
+      activePart.id,
+      mangaChapters,
+      activePart.current,
+      savedMangaPos
+    );
+  }, [entry.category, activePart, mangaChapters, savedMangaPos]);
+
+  const handleRefreshMangaChapters = async () => {
+    if (!activePart?.suwayomiLink) return;
+    setMangaSyncing(true);
+    setMangaSyncError(null);
+    try {
+      const res = await apiClient.syncPartSuwayomi(activePart.id);
+      clearSuwayomiFailedCovers();
+      setMangaChapters(res.chapters ?? []);
+    } catch (err) {
+      setMangaSyncError(
+        err instanceof Error ? err.message : 'Unable to reach Suwayomi'
+      );
+    } finally {
+      setMangaSyncing(false);
+    }
+  };
+
+  const handleUnlinkMangaPart = async () => {
+    if (!activePart?.suwayomiLink) return;
+    setMangaUnlinking(true);
+    try {
+      const updated = await apiClient.unlinkPartSuwayomi(activePart.id);
+      setMangaChapters([]);
+      setMangaSyncError(null);
+      setMangaClampNotice(null);
+      setReadingChapter(null);
+      applyUpdatedEntry(updated);
+    } catch (err) {
+      setMangaSyncError(
+        err instanceof Error ? err.message : 'Unlink failed'
+      );
+    } finally {
+      setMangaUnlinking(false);
+    }
+  };
+
+  const handleOpenMangaChapter = (chapter: PartChapter) => {
+    if (!activePart) return;
+    const readingSectionId = shouldAutoMoveToReading(entry, sections);
+    if (readingSectionId) {
+      onMoveToSection(entry.id, readingSectionId);
+    }
+    markedChaptersRef.current.delete(chapter.chapterId);
+    setReadingChapter(chapter);
+  };
+
+  const handleMangaChapterLastPage = (chapter: PartChapter) => {
+    if (!activePart) return;
+    if (markedChaptersRef.current.has(chapter.chapterId)) return;
+    markedChaptersRef.current.add(chapter.chapterId);
+
+    const outcome = computeChapterReadOutcome({
+      chapterNum: chapter.chapterNum,
+      currentEp: activePart.current,
+      totalEps: activePart.total,
+      isRewatch: entry.isRewatch,
+    });
+
+    if (outcome.exceededTotal && activePart.total !== null) {
+      setMangaClampNotice(
+        `Chapter ${chapter.chapterNum} exceeds this part's total (${activePart.total}). Progress stays clamped at ${activePart.total}.`
+      );
+    }
+
+    if (outcome.shouldUpdate) {
+      const prev = outcome.previousCurrent;
+      const partId = activePart.id;
+      onUpdatePartCounter(entry.id, partId, 'set', outcome.nextCurrent);
+      onShowUndoToast?.(
+        `Marked Chapter ${outcome.nextCurrent} read`,
+        () => onUpdatePartCounter(entry.id, partId, 'set', prev)
+      );
+    }
+
+    if (outcome.askCompleted && completedSection && currentSectionObj?.id !== completedSection.id) {
+      setConfirmMangaComplete(true);
+    }
+  };
 
   const sections = useMemo(
     () => getCategorySections(state, entry.category),
@@ -1218,8 +1386,13 @@ export function DetailView({
       if (entry.youtubeVideoId) parts.push('YouTube');
       return parts.length > 0 ? parts.join(' / ') : 'Not linked';
     }
+    if (entry.category === 'manga' && activePart?.suwayomiLink) {
+      return mangaChapters.length > 0
+        ? `Suwayomi Local · ${mangaChapters.length} ch`
+        : 'Suwayomi Local';
+    }
     return entry.chapterCountSource ? `Synced (${entry.chapterCountSource})` : 'Manual';
-  }, [entry.category, entry.youtubeVideoId, entry.jellyfinItemId, entry.chapterCountSource, activePart, ytEpisodesCount, jellyfinConfig?.enabled]);
+  }, [entry.category, entry.youtubeVideoId, entry.jellyfinItemId, entry.chapterCountSource, activePart, ytEpisodesCount, jellyfinConfig?.enabled, mangaChapters.length]);
 
   const detailHeroSection = (
     <section
@@ -1427,6 +1600,24 @@ export function DetailView({
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5 pt-0.5">
+              {entry.category === 'manga' && continueMangaChapter && (
+                <button
+                  type="button"
+                  onClick={() => handleOpenMangaChapter(continueMangaChapter)}
+                  data-testid="detail-read-cta"
+                  className="tv-hero-btn-primary inline-flex h-10 items-center gap-2 rounded-full px-5 text-[14px] font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <BookOpen className="h-3.5 w-3.5" />
+                  <span>
+                    {activePart && activePart.current > 0
+                      ? `Continue${continueMangaChapter.chapterNum > 0 ? ` Ch. ${continueMangaChapter.chapterNum}` : ''}`
+                      : `Read${continueMangaChapter.chapterNum >= 0 ? ` Ch. ${continueMangaChapter.chapterNum}` : ''}`}
+                  </span>
+                  <span className="rounded-full bg-black/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide">
+                    Local
+                  </span>
+                </button>
+              )}
               {watchPrimary && (
                 <>
                   <button
@@ -1899,7 +2090,18 @@ export function DetailView({
             </span>
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            {watchPrimary ? (
+            {entry.category === 'manga' && continueMangaChapter ? (
+              <button
+                type="button"
+                onClick={() => handleOpenMangaChapter(continueMangaChapter)}
+                className="tv-btn-primary inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-[12px] font-semibold cursor-pointer whitespace-nowrap"
+              >
+                <BookOpen className="h-3 w-3" />
+                <span>
+                  {activePart && activePart.current > 0 ? 'Continue' : 'Read'}
+                </span>
+              </button>
+            ) : watchPrimary ? (
               <button
                 type="button"
                 onClick={() => launchSource(watchPrimary)}
@@ -2387,6 +2589,22 @@ export function DetailView({
               </div>
             )}
             {sourcesPanel}
+            {entry.category === 'manga' && activePart?.suwayomiLink && (
+              <MangaChapterList
+                partLabel={activePart.label}
+                currentEp={activePart.current}
+                chapters={mangaChapters}
+                continueChapter={continueMangaChapter}
+                syncing={mangaSyncing}
+                syncError={mangaSyncError}
+                unlinking={mangaUnlinking}
+                clampNotice={mangaClampNotice}
+                onDismissClampNotice={() => setMangaClampNotice(null)}
+                onOpenChapter={handleOpenMangaChapter}
+                onRefresh={() => void handleRefreshMangaChapters()}
+                onUnlink={() => void handleUnlinkMangaPart()}
+              />
+            )}
             {entry.category === 'anime' && activePart && (
               <AnimeEpisodeGrid
                 part={activePart}
@@ -3216,6 +3434,28 @@ export function DetailView({
           </div>
         </div>
       )}
+
+      {/* Ask before moving Manga to Completed when total_eps is known and reached */}
+      <ConfirmDialog
+        open={confirmMangaComplete && Boolean(completedSection)}
+        title={`Mark “${entry.title}” as Completed?`}
+        description={
+          activePart && activePart.total
+            ? `You reached Chapter ${activePart.total} of ${activePart.total}. Move this manga to ${formatSectionName(completedSection?.name ?? 'Completed')}?`
+            : 'Move this manga to Completed?'
+        }
+        confirmLabel="Move to Completed"
+        onCancel={() => setConfirmMangaComplete(false)}
+        onConfirm={() => {
+          setConfirmMangaComplete(false);
+          if (completedSection) {
+            onMoveToSection(entry.id, completedSection.id);
+            setCompletedToast(
+              `Moved “${entry.title}” to ${formatSectionName(completedSection.name)}.`
+            );
+          }
+        }}
+      />
 
       {/* Confirm Delete Entry */}
       <ConfirmDialog
