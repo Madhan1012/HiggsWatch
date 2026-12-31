@@ -274,6 +274,7 @@ func (h *Handler) handleSuwayomiConfigPatch(w http.ResponseWriter, r *http.Reque
 	if cfg.URL != prev.URL || !cfg.Enabled {
 		h.suwayomiProxy.clearCache()
 	}
+	h.reachability().invalidateSuwayomi()
 	writeJSON(w, http.StatusOK, cfg)
 }
 
@@ -945,10 +946,21 @@ func (h *Handler) handleSuwayomiChapterPages(w http.ResponseWriter, r *http.Requ
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid chapter id"})
 		return
 	}
+	if h.isSuwayomiKnownOffline() {
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "PC offline", "code": "pc_offline"})
+		return
+	}
 	entry, err := h.getOrFetchChapterPages(r.Context(), chapterID)
 	if err != nil {
 		if errors.Is(err, suwayomi.ErrNotLocalSource) {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
+			return
+		}
+		if isUpstreamNetworkError(err) {
+			h.reachability().markSuwayomi(h.suwayomiCfg().URL, false, err)
+			w.Header().Set("Cache-Control", "no-store")
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "PC offline", "code": "pc_offline"})
 			return
 		}
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
@@ -995,10 +1007,21 @@ func (h *Handler) handleSuwayomiMangaCover(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	cfg := h.suwayomiCfg()
+	if h.isSuwayomiKnownOffline() {
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "PC offline", "code": "pc_offline"})
+		return
+	}
 	manga, err := h.suwayomiClient().GetManga(r.Context(), cfg, mangaID)
 	if err != nil {
 		if errors.Is(err, suwayomi.ErrNotLocalSource) {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
+			return
+		}
+		if isUpstreamNetworkError(err) {
+			h.reachability().markSuwayomi(cfg.URL, false, err)
+			w.Header().Set("Cache-Control", "no-store")
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "PC offline", "code": "pc_offline"})
 			return
 		}
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})

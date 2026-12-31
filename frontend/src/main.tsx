@@ -1,12 +1,15 @@
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import { AudioPlayerProvider } from './contexts/AudioPlayerContext.tsx';
+import { UpstreamStatusProvider } from './contexts/UpstreamStatusContext.tsx';
 import './index.css';
 
 createRoot(document.getElementById('root')!).render(
-  <AudioPlayerProvider>
-    <App />
-  </AudioPlayerProvider>
+  <UpstreamStatusProvider>
+    <AudioPlayerProvider>
+      <App />
+    </AudioPlayerProvider>
+  </UpstreamStatusProvider>
 );
 
 if ('serviceWorker' in navigator && import.meta.env.PROD) {

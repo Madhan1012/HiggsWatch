@@ -29,6 +29,7 @@ type Handler struct {
 	jelly         *jellyfin.Client
 	suwayomi      *suwayomi.Client
 	suwayomiProxy *suwayomiProxyState
+	upstream      *upstreamReachability
 }
 
 // New constructs a Handler backed by svc.
@@ -37,6 +38,7 @@ func New(svc *service.Service, opts ...Option) *Handler {
 		svc:           svc,
 		lookup:        lookup.NewClient(lookup.Options{}),
 		suwayomiProxy: newSuwayomiProxyState(),
+		upstream:      newUpstreamReachability(),
 	}
 	for _, opt := range opts {
 		opt(h)
@@ -100,6 +102,7 @@ func WithBackupManager(b *backup.Manager) Option {
 // Register mounts all API routes and /healthz onto mux.
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /healthz", h.handleHealthz)
+	mux.HandleFunc("GET /api/v1/upstream/status", h.handleUpstreamStatus)
 	h.registerYouTubeRoutes(mux)
 	h.registerJellyfinRoutes(mux)
 	h.registerSuwayomiRoutes(mux)

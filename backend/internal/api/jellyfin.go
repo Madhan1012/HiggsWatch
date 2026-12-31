@@ -63,6 +63,7 @@ func (h *Handler) handleJellyfinConfigPatch(w http.ResponseWriter, r *http.Reque
 		writeError(w, err)
 		return
 	}
+	h.reachability().invalidateJellyfin()
 	writeJSON(w, http.StatusOK, cfg)
 }
 
@@ -85,6 +86,9 @@ func (h *Handler) handleJellyfinTest(w http.ResponseWriter, r *http.Request) {
 		cfg.APIKey = strings.TrimSpace(body.APIKey)
 	}
 	res := h.jellyClient().TestConnection(r.Context(), cfg)
+	if res.OK {
+		h.reachability().markJellyfin(jellyfinBaseURL(cfg), true, nil)
+	}
 	if res.OK && res.ServerID != "" {
 		_ = h.svc.SetPreferenceValue("jellyfin_server_id", res.ServerID)
 	}

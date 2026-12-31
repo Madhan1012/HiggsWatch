@@ -13,7 +13,8 @@ import {
 } from '../types/media';
 import { CoverArt } from './Artwork';
 import { StatusBadge, isDroppedStatus } from './StatusBadge';
-import { hasSuwayomiSource } from '../utils/playback';
+import { hasJellyfinSource, hasSuwayomiSource } from '../utils/playback';
+import { useUpstreamStatus } from '../contexts/UpstreamStatusContext';
 
 interface MediaCardProps {
   entry: MediaEntry;
@@ -61,6 +62,10 @@ export function MediaCard({
 
   const isManga = entry.category === 'manga';
   const isLocalManga = isManga && hasSuwayomiSource(entry);
+  const { jellyfinOffline, suwayomiOffline } = useUpstreamStatus();
+  const isPcOffline =
+    (isLocalManga && suwayomiOffline) ||
+    (!isManga && hasJellyfinSource(entry) && jellyfinOffline);
   const effSecId = sections ? getEffectiveSectionId(entry, sections) : entry.sectionId;
   const activeSection = sections?.find((s) => s.id === effSecId);
   const dropped = isDroppedStatus(activeSection?.name, entry.isRewatch);
@@ -164,15 +169,29 @@ export function MediaCard({
           </div>
         )}
 
-        {/* Local badge on Suwayomi-linked Manga cards */}
-        {isLocalManga && (
+        {/* Local / PC offline badges */}
+        {(isLocalManga || isPcOffline) && (
           <div
-            data-testid={`local-manga-badge-${entry.id}`}
-            className="pointer-events-none absolute bottom-2.5 left-2.5"
+            data-testid={isPcOffline ? `pc-offline-badge-${entry.id}` : `local-manga-badge-${entry.id}`}
+            className="pointer-events-none absolute bottom-2.5 left-2.5 flex flex-wrap items-center gap-1"
           >
-            <span className="tv-hero-capsule rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.06em]">
-              Local
-            </span>
+            {isLocalManga && !isPcOffline && (
+              <span className="tv-hero-capsule rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.06em]">
+                Local
+              </span>
+            )}
+            {isPcOffline && (
+              <span
+                className="rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.06em]"
+                style={{
+                  backgroundColor: 'rgba(180, 83, 9, 0.88)',
+                  color: '#fff',
+                  backdropFilter: 'blur(8px)',
+                }}
+              >
+                PC offline
+              </span>
+            )}
           </div>
         )}
 

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { sanitizeUrl } from '../services/storage';
 import type { MediaEntry } from '../types/media';
 import { getSuwayomiCoverProxyUrl } from '../utils/playback';
+import { useUpstreamStatus } from '../contexts/UpstreamStatusContext';
 
 /**
  * Neutral dark charcoal Apple TV fallback gradient — ZERO purple or blue flash
@@ -299,9 +300,10 @@ export const CoverArt = React.memo(function CoverArt({
   objectPosition?: 'center' | 'top' | 'upper';
   onStatusChange?: (failed: boolean) => void;
 }) {
-  // Poster display order for Manga: Suwayomi cover -> stored cover_url -> fallback -> placeholder.
+  // Poster display order for Manga: Suwayomi cover (when PC online) -> stored cover_url -> fallback -> placeholder.
+  const { suwayomiOffline } = useUpstreamStatus();
   const suwayomiCover =
-    entry.category === 'manga' && entry.parts
+    !suwayomiOffline && entry.category === 'manga' && entry.parts
       ? getSuwayomiCoverProxyUrl({ category: entry.category, parts: entry.parts })
       : '';
   const primarySrc = suwayomiCover || entry.coverUrl;

@@ -459,6 +459,18 @@ export interface MusicTrack {
   artworkUrl?: string;
 }
 
+export interface UpstreamServiceStatus {
+  configured: boolean;
+  reachable: boolean;
+  checkedAt?: string;
+  error?: string;
+}
+
+export interface UpstreamStatusResponse {
+  jellyfin: UpstreamServiceStatus;
+  suwayomi: UpstreamServiceStatus;
+}
+
 export interface JellyfinCandidate {
   id: string;
   name: string;
@@ -1042,11 +1054,16 @@ export const apiClient = {
     );
   },
 
-  musicPlaylists(source?: string): Promise<{ playlists: MusicPlaylist[]; warnings?: string[] }> {
+  musicPlaylists(source?: string): Promise<{ playlists: MusicPlaylist[]; warnings?: string[]; pcOffline?: boolean }> {
     const qs = source && source !== 'all' ? `?source=${encodeURIComponent(source)}` : '';
-    return requestJson<{ playlists: MusicPlaylist[]; warnings?: string[] }>(
+    return requestJson<{ playlists: MusicPlaylist[]; warnings?: string[]; pcOffline?: boolean }>(
       `/api/v1/music/playlists${qs}`
     );
+  },
+
+  upstreamStatus(refresh = false): Promise<UpstreamStatusResponse> {
+    const qs = refresh ? '?refresh=1' : '';
+    return requestJson<UpstreamStatusResponse>(`/api/v1/upstream/status${qs}`);
   },
 
   musicPlaylistTracks(source: MusicSourceKind, id: string): Promise<{ tracks: MusicTrack[] }> {

@@ -23,6 +23,7 @@ import {
   type MusicSourceKind,
   type MusicTrack,
 } from '../services/api';
+import { useUpstreamStatus } from '../contexts/UpstreamStatusContext';
 import {
   clearOfflineMusicDb,
   deleteOfflinePlaylist,
@@ -100,6 +101,8 @@ export function MusicView({
     setExpanded,
     syncPlaylistQueueOrder,
   } = useAudioPlayer();
+  const { jellyfinOffline } = useUpstreamStatus();
+  const prevJellyfinOfflineRef = useRef(jellyfinOffline);
 
   const [tab, setTab] = useState<MusicSubTab>('playlists');
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>(
@@ -276,6 +279,16 @@ export function MusicView({
       return () => window.clearTimeout(timer);
     }
   }, [loadTab, query, selected]);
+
+  // Automatically refresh Music view when PC Jellyfin transitions between offline and online.
+  useEffect(() => {
+    if (prevJellyfinOfflineRef.current !== jellyfinOffline) {
+      prevJellyfinOfflineRef.current = jellyfinOffline;
+      if (!selected) {
+        void loadTab();
+      }
+    }
+  }, [jellyfinOffline, loadTab, selected]);
 
   const handleZipSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -1107,6 +1120,20 @@ export function MusicView({
           >
             Playback Settings
           </button>
+        </div>
+      )}
+
+      {jellyfinOffline && !offlineOnly && sourceFilter !== 'offline' && (
+        <div
+          data-testid="music-pc-offline-banner"
+          className="flex items-center justify-between gap-3 rounded-[14px] px-4 py-2.5 text-[13px] font-medium"
+          style={{
+            backgroundColor: 'rgba(180, 83, 9, 0.16)',
+            color: '#f59e0b',
+            border: '1px solid rgba(245, 158, 11, 0.35)',
+          }}
+        >
+          <span>PC offline — playing local music. Jellyfin library and covers will recover automatically when the PC is back online.</span>
         </div>
       )}
 

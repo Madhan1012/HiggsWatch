@@ -113,22 +113,30 @@ func (h *Handler) handleMusicPlaylists(w http.ResponseWriter, r *http.Request) {
 	jfActive, localDir := h.musicSourcesState()
 	out := []musicPlaylistDTO{}
 	var warnings []string
+	pcOffline := false
 
 	if jfActive && (sourceFilter == "" || sourceFilter == "all" || sourceFilter == "jellyfin") {
-		pls, err := h.jellyClient().ListMusicPlaylists(r.Context(), h.jellyCfg())
-		if err != nil {
-			warnings = append(warnings, "Jellyfin playlists unavailable: "+err.Error())
+		if h.isJellyfinKnownOffline() {
+			pcOffline = true
+			warnings = append(warnings, "PC offline — showing local music")
 		} else {
-			for _, p := range pls {
-				out = append(out, musicPlaylistDTO{
-					ID:          p.ID,
-					Source:      "jellyfin",
-					Name:        p.Name,
-					TrackCount:  p.TrackCount,
-					DurationSec: p.DurationSec,
-					ArtworkURL:  jellyfinMusicArtURL(p.ID, p.HasArtwork),
-					Overview:    p.Overview,
-				})
+			pls, err := h.jellyClient().ListMusicPlaylists(r.Context(), h.jellyCfg())
+			if err != nil {
+				h.reachability().markJellyfin(jellyfinBaseURL(h.jellyCfg()), false, err)
+				pcOffline = true
+				warnings = append(warnings, "PC offline — showing local music")
+			} else {
+				for _, p := range pls {
+					out = append(out, musicPlaylistDTO{
+						ID:          p.ID,
+						Source:      "jellyfin",
+						Name:        p.Name,
+						TrackCount:  p.TrackCount,
+						DurationSec: p.DurationSec,
+						ArtworkURL:  jellyfinMusicArtURL(p.ID, p.HasArtwork),
+						Overview:    p.Overview,
+					})
+				}
 			}
 		}
 	}
@@ -152,6 +160,7 @@ func (h *Handler) handleMusicPlaylists(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"playlists": out,
 		"warnings":  warnings,
+		"pcOffline": pcOffline,
 	})
 }
 
@@ -205,9 +214,11 @@ func (h *Handler) handleMusicPlaylistTracks(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		out := localTracksToDTOs(tracks)
-		if jfActive {
+		if jfActive && !h.isJellyfinKnownOffline() {
 			if jfRaw, err := h.jellyClient().ListAllMusicTracks(r.Context(), h.jellyCfg(), "", 5000); err == nil {
 				out = enrichLocalTracksWithJellyfinArt(out, jellyfinTracksToDTOs(jfRaw))
+			} else {
+				h.reachability().markJellyfin(jellyfinBaseURL(h.jellyCfg()), false, err)
 			}
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"tracks": out})
@@ -222,25 +233,33 @@ func (h *Handler) handleMusicAlbums(w http.ResponseWriter, r *http.Request) {
 	sourceFilter := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("source")))
 	jfActive, _ := h.musicSourcesState()
 	out := []musicAlbumDTO{}
+	pcOffline := false
 
 	if jfActive && (sourceFilter == "" || sourceFilter == "all" || sourceFilter == "jellyfin") {
-		albums, _, err := h.jellyClient().ListMusicAlbums(r.Context(), h.jellyCfg(), q, 80, 0)
-		if err == nil {
-			for _, a := range albums {
-				out = append(out, musicAlbumDTO{
-					ID:          a.ID,
-					Source:      "jellyfin",
-					Name:        a.Name,
-					Artist:      a.Artist,
-					Year:        a.Year,
-					TrackCount:  a.TrackCount,
-					DurationSec: a.DurationSec,
-					ArtworkURL:  jellyfinMusicArtURL(a.ID, a.HasArtwork),
-				})
+		if h.isJellyfinKnownOffline() {
+			pcOffline = true
+		} else {
+			albums, _, err := h.jellyClient().ListMusicAlbums(r.Context(), h.jellyCfg(), q, 80, 0)
+			if err != nil {
+				h.reachability().markJellyfin(jellyfinBaseURL(h.jellyCfg()), false, err)
+				pcOffline = true
+			} else {
+				for _, a := range albums {
+					out = append(out, musicAlbumDTO{
+						ID:          a.ID,
+						Source:      "jellyfin",
+						Name:        a.Name,
+						Artist:      a.Artist,
+						Year:        a.Year,
+						TrackCount:  a.TrackCount,
+						DurationSec: a.DurationSec,
+						ArtworkURL:  jellyfinMusicArtURL(a.ID, a.HasArtwork),
+					})
+				}
 			}
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"albums": out})
+	writeJSON(w, http.StatusOK, map[string]any{"albums": out, "pcOffline": pcOffline})
 }
 
 func (h *Handler) handleMusicAlbumTracks(w http.ResponseWriter, r *http.Request) {
@@ -279,23 +298,31 @@ func (h *Handler) handleMusicArtists(w http.ResponseWriter, r *http.Request) {
 	sourceFilter := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("source")))
 	jfActive, _ := h.musicSourcesState()
 	out := []musicArtistDTO{}
+	pcOffline := false
 
 	if jfActive && (sourceFilter == "" || sourceFilter == "all" || sourceFilter == "jellyfin") {
-		artists, _, err := h.jellyClient().ListMusicArtists(r.Context(), h.jellyCfg(), q, 80, 0)
-		if err == nil {
-			for _, a := range artists {
-				out = append(out, musicArtistDTO{
-					ID:         a.ID,
-					Source:     "jellyfin",
-					Name:       a.Name,
-					AlbumCount: a.AlbumCount,
-					TrackCount: a.TrackCount,
-					ArtworkURL: jellyfinMusicArtURL(a.ID, a.HasArtwork),
-				})
+		if h.isJellyfinKnownOffline() {
+			pcOffline = true
+		} else {
+			artists, _, err := h.jellyClient().ListMusicArtists(r.Context(), h.jellyCfg(), q, 80, 0)
+			if err != nil {
+				h.reachability().markJellyfin(jellyfinBaseURL(h.jellyCfg()), false, err)
+				pcOffline = true
+			} else {
+				for _, a := range artists {
+					out = append(out, musicArtistDTO{
+						ID:         a.ID,
+						Source:     "jellyfin",
+						Name:       a.Name,
+						AlbumCount: a.AlbumCount,
+						TrackCount: a.TrackCount,
+						ArtworkURL: jellyfinMusicArtURL(a.ID, a.HasArtwork),
+					})
+				}
 			}
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"artists": out})
+	writeJSON(w, http.StatusOK, map[string]any{"artists": out, "pcOffline": pcOffline})
 }
 
 func (h *Handler) handleMusicArtistTracks(w http.ResponseWriter, r *http.Request) {
@@ -352,11 +379,20 @@ func (h *Handler) handleMusicTracks(w http.ResponseWriter, r *http.Request) {
 	jfActive, localDir := h.musicSourcesState()
 	wantJF := jfActive && (sourceFilter == "" || sourceFilter == "all" || sourceFilter == "jellyfin")
 	wantLocal := localDir != "" && (sourceFilter == "" || sourceFilter == "all" || sourceFilter == "local")
+	pcOffline := false
+
+	if wantJF && h.isJellyfinKnownOffline() {
+		wantJF = false
+		pcOffline = true
+	}
 
 	if wantJF && wantLocal {
 		var jfDTOs []musicTrackDTO
 		if tracks, err := h.jellyClient().ListAllMusicTracks(r.Context(), h.jellyCfg(), q, 5000); err == nil {
 			jfDTOs = jellyfinTracksToDTOs(tracks)
+		} else {
+			h.reachability().markJellyfin(jellyfinBaseURL(h.jellyCfg()), false, err)
+			pcOffline = true
 		}
 		var localDTOs []musicTrackDTO
 		if _, tracks, err := music.ScanLocalFolder(localDir); err == nil {
@@ -373,7 +409,7 @@ func (h *Handler) handleMusicTracks(w http.ResponseWriter, r *http.Request) {
 			}
 			merged = merged[offset:end]
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"tracks": merged, "total": total})
+		writeJSON(w, http.StatusOK, map[string]any{"tracks": merged, "total": total, "pcOffline": pcOffline})
 		return
 	}
 
@@ -385,6 +421,9 @@ func (h *Handler) handleMusicTracks(w http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			total += jfTotal
 			out = append(out, jellyfinTracksToDTOs(tracks)...)
+		} else {
+			h.reachability().markJellyfin(jellyfinBaseURL(h.jellyCfg()), false, err)
+			pcOffline = true
 		}
 	}
 
@@ -403,7 +442,7 @@ func (h *Handler) handleMusicTracks(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{"tracks": out, "total": total})
+	writeJSON(w, http.StatusOK, map[string]any{"tracks": out, "total": total, "pcOffline": pcOffline})
 }
 
 func jellyfinTracksToDTOs(tracks []jellyfin.MusicTrack) []musicTrackDTO {

@@ -372,6 +372,11 @@ func (h *Handler) handleJellyfinMusicImage(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
+	if h.isJellyfinKnownOffline() {
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
 	upstreamURL := jellyfinBaseURL(cfg) + "/Items/" + url.PathEscape(itemID) + "/Images/Primary?maxWidth=500&quality=85"
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, upstreamURL, nil)
 	if err != nil {
@@ -381,7 +386,9 @@ func (h *Handler) handleJellyfinMusicImage(w http.ResponseWriter, r *http.Reques
 	attachJellyfinAuth(req, cfg.APIKey)
 	resp, err := streamingHTTPClient.Do(req)
 	if err != nil {
-		w.WriteHeader(http.StatusBadGateway)
+		h.reachability().markJellyfin(jellyfinBaseURL(cfg), false, err)
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
 	defer resp.Body.Close()

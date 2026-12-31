@@ -29,6 +29,7 @@ import {
   sanitizeUrl,
 } from '../services/storage';
 import { formatDate } from '../utils/formatDate';
+import { useUpstreamStatus } from '../contexts/UpstreamStatusContext';
 import {
   CATEGORY_LABELS,
   RATING_TIERS,
@@ -182,6 +183,7 @@ export function DetailView({
 
   // Unified playback (Jellyfin HLS + YouTube theater + return toast).
   const [jellyfinConfig, setJellyfinConfig] = useState<JellyfinConfigLike | null>(null);
+  const { jellyfinOffline, suwayomiOffline } = useUpstreamStatus();
   const [preferredSource, setPreferredSource] = useState<'jellyfin' | 'youtube' | null>(null);
   const [theater, setTheater] = useState<{
     source: 'youtube' | 'jellyfin';
@@ -1172,6 +1174,19 @@ export function DetailView({
                 Jellyfin linked
                 {jellyfinEpisodesCount > 0 ? ` · ${jellyfinEpisodesCount} eps matched` : ''}
               </span>
+              {jellyfinOffline && (
+                <span
+                  data-testid="detail-jellyfin-pc-offline"
+                  className="rounded-full px-2.5 py-0.5 text-[11px] font-semibold"
+                  style={{
+                    backgroundColor: 'rgba(180, 83, 9, 0.22)',
+                    color: '#f59e0b',
+                    border: '1px solid rgba(245, 158, 11, 0.35)',
+                  }}
+                >
+                  PC offline
+                </span>
+              )}
               <button
                 type="button"
                 disabled={sourceBusy !== null}
@@ -2593,7 +2608,21 @@ export function DetailView({
             )}
             {sourcesPanel}
             {entry.category === 'manga' && activePart?.suwayomiLink && (
-              <MangaChapterList
+              <>
+                {suwayomiOffline && (
+                  <div
+                    data-testid="detail-suwayomi-pc-offline"
+                    className="flex items-center justify-between gap-3 rounded-[14px] px-4 py-2.5 text-[13px]"
+                    style={{
+                      backgroundColor: 'rgba(180, 83, 9, 0.16)',
+                      color: '#f59e0b',
+                      border: '1px solid rgba(245, 158, 11, 0.35)',
+                    }}
+                  >
+                    <span>PC offline — chapters and reading progress are saved locally; reading will resume when the PC is back online.</span>
+                  </div>
+                )}
+                <MangaChapterList
                 partLabel={activePart.label}
                 currentEp={activePart.current}
                 chapters={mangaChapters}
@@ -2607,6 +2636,7 @@ export function DetailView({
                 onRefresh={() => void handleRefreshMangaChapters()}
                 onUnlink={() => void handleUnlinkMangaPart()}
               />
+              </>
             )}
             {entry.category === 'anime' && activePart && (
               <AnimeEpisodeGrid
