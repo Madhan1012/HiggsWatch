@@ -4,9 +4,12 @@ import {
   createEmptyState,
   deleteSectionWithReassignment,
   formatCardProgress,
+  getCategorySections,
   getEffectiveSectionId,
   matchesQuickStatus,
   moveEntryToSection,
+  partitionCategorySectionTabs,
+  reorderCategorySections,
   sanitizeUrl,
   toggleRelatedLink,
   updatePartCounter,
@@ -244,4 +247,43 @@ test('URL sanitization blocks unsafe schemes and import validation rejects inval
   const seed = createTestState();
   const roundtrip = validateImportedState(JSON.parse(JSON.stringify(seed)));
   assert.equal(roundtrip.entries.length, 6);
+});
+
+test('reorderCategorySections updates list tabs and board column order immediately and after reload', () => {
+  const seed = createTestState();
+  const customMangaOrder = [
+    'manga-completed',
+    'manga-reading',
+    'manga-marinate',
+    'manga-to-read',
+    'manga-hiatus',
+    'manga-reread',
+    'manga-dropped',
+  ];
+  const reordered = reorderCategorySections(seed, 'manga', customMangaOrder);
+
+  // Immediate order (Kanban board uses getCategorySections directly).
+  const boardOrder = getCategorySections(reordered, 'manga').map((s) => s.id);
+  assert.deepEqual(boardOrder, customMangaOrder);
+
+  // List view primary + overflow tabs follow saved order.
+  const tabs = partitionCategorySectionTabs(getCategorySections(reordered, 'manga'), 3);
+  assert.deepEqual(
+    tabs.primary.map((s) => s.id),
+    ['manga-completed', 'manga-reading', 'manga-marinate']
+  );
+  assert.deepEqual(
+    tabs.overflow.map((s) => s.id),
+    ['manga-to-read', 'manga-hiatus', 'manga-reread', 'manga-dropped']
+  );
+
+  // Reload simulation: shuffle raw array order and verify saved `order` still wins.
+  const reloaded: HiggsWatchState = {
+    ...reordered,
+    sections: [...reordered.sections].reverse(),
+  };
+  assert.deepEqual(
+    getCategorySections(reloaded, 'manga').map((s) => s.id),
+    customMangaOrder
+  );
 });

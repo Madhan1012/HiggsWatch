@@ -72,3 +72,51 @@ func TestReorderAndUndoDeleteRoundTrip(t *testing.T) {
 		t.Errorf("expected relation preserved, got %+v", restored.RelatedIDs)
 	}
 }
+
+func TestReorderSectionsPersistsAcrossBootstrap(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "sec.db")
+	conn, err := db.Open(dbPath)
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	svc := New(conn)
+
+	wantOrder := map[models.MainCategory][]string{
+		models.CategoryAnime: {"anime-completed", "anime-watching", "anime-on-hold", "anime-to-watch", "anime-rewatch", "anime-dropped", "anime-bitter"},
+		models.CategoryManga: {"manga-reading", "manga-completed", "manga-marinate", "manga-to-read", "manga-hiatus", "manga-reread", "manga-dropped"},
+		models.CategoryMovie: {"movie-completed", "movie-rewatch", "movie-to-watch", "movie-dropped"},
+	}
+
+	for cat, ids := range wantOrder {
+		if _, err := svc.ReorderSections(cat, ids); err != nil {
+			t.Fatalf("ReorderSections(%s): %v", cat, err)
+		}
+	}
+	_ = conn.Close()
+
+	// Re-open DB (simulates full server/browser reload) and verify Bootstrap order.
+	conn2, err := db.Open(dbPath)
+	if err != nil {
+		t.Fatalf("reopen db: %v", err)
+	}
+	defer conn2.Close()
+	boot, err := New(conn2).Bootstrap()
+	if err != nil {
+		t.Fatalf("Bootstrap: %v", err)
+	}
+	byCat := map[models.MainCategory][]string{}
+	for _, s := range boot.Sections {
+		byCat[s.Category] = append(byCat[s.Category], s.ID)
+	}
+	for cat, want := range wantOrder {
+		got := byCat[cat]
+		if len(got) != len(want) {
+			t.Fatalf("%s sections len=%d want=%d", cat, len(got), len(want))
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("%s idx %d: got %q want %q (full=%v)", cat, i, got[i], want[i], got)
+			}
+		}
+	}
+}

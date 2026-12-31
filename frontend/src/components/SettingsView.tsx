@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { MonochromeSelect } from './MonochromeSelect';
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   BookOpen,
   CheckCircle2,
   ChevronDown,
@@ -482,6 +484,16 @@ export function SettingsView({
     }
     setDraggingSecId(null);
     setDragOverSecId(null);
+  };
+
+  const moveSectionOrder = (sectionId: string, delta: -1 | 1) => {
+    const ids = catSections.map((s) => s.id);
+    const idx = ids.indexOf(sectionId);
+    const nextIdx = idx + delta;
+    if (idx === -1 || nextIdx < 0 || nextIdx >= ids.length) return;
+    ids.splice(idx, 1);
+    ids.splice(nextIdx, 0, sectionId);
+    onReorderSections(secCategory, ids);
   };
 
   const openDeleteSectionDialog = (sec: CategorySection) => {
@@ -1002,7 +1014,7 @@ export function SettingsView({
                   </div>
 
                   <div className="tv-grouped-list">
-                    {catSections.map((sec) => {
+                    {catSections.map((sec, secIdx) => {
                       const count = sectionCounts.get(sec.id) ?? 0;
                       const isEditing = editingSecId === sec.id;
                       const isDragOver = dragOverSecId === sec.id;
@@ -1074,6 +1086,28 @@ export function SettingsView({
                           </div>
 
                           <div className="flex shrink-0 items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={secIdx === 0}
+                              onClick={() => moveSectionOrder(sec.id, -1)}
+                              aria-label={`Move ${sec.name} up`}
+                              title="Move up"
+                              className="tv-nav-item flex h-8 w-8 items-center justify-center rounded-full cursor-pointer disabled:opacity-25 disabled:cursor-default"
+                              style={{ color: 'var(--label-2)' }}
+                            >
+                              <ArrowUp className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={secIdx === catSections.length - 1}
+                              onClick={() => moveSectionOrder(sec.id, 1)}
+                              aria-label={`Move ${sec.name} down`}
+                              title="Move down"
+                              className="tv-nav-item flex h-8 w-8 items-center justify-center rounded-full cursor-pointer disabled:opacity-25 disabled:cursor-default"
+                              style={{ color: 'var(--label-2)' }}
+                            >
+                              <ArrowDown className="h-3.5 w-3.5" />
+                            </button>
                             <button
                               type="button"
                               onClick={() => startEditSection(sec)}

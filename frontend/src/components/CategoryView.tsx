@@ -13,6 +13,7 @@ import {
   getCategorySections,
   getEffectiveSectionId,
   getQuickStatusSectionId,
+  partitionCategorySectionTabs,
   sortEntries,
 } from '../services/storage';
 import {
@@ -43,13 +44,16 @@ import { MonochromeSelect } from './MonochromeSelect';
 type ViewMode = 'list' | 'kanban';
 
 interface StoredSectionChoice {
+  mode?: 'section' | 'all';
+  sectionId?: string | null;
+  // Legacy format support
   slot?: QuickStatusSlot | 'custom' | 'all';
   customIds?: string[];
 }
 
-interface ResolvedCategoryTab {
-  slot: QuickStatusSlot | 'custom' | 'all';
-  customIds: string[];
+export interface ResolvedCategoryTab {
+  mode: 'section' | 'all';
+  sectionId: string | null;
 }
 
 function readStoredSectionChoice(category: MainCategory): StoredSectionChoice | null {
@@ -69,63 +73,50 @@ export function resolveInitialCategoryTab(
   categoryEntries: MediaEntry[],
   stored: StoredSectionChoice | null
 ): ResolvedCategoryTab {
-  const defaultSlot: QuickStatusSlot = category === 'movie' ? 'to_watch' : 'watching';
-  const preferredOrder: QuickStatusSlot[] =
-    category === 'movie'
-      ? ['to_watch', 'watching', 'rewatch']
-      : ['watching', 'to_watch', 'rewatch'];
-
-  const quickIds: Record<QuickStatusSlot, string | null> = {
-    to_watch: getQuickStatusSectionId(sections, category, 'to_watch'),
-    watching: getQuickStatusSectionId(sections, category, 'watching'),
-    rewatch: getQuickStatusSectionId(sections, category, 'rewatch'),
-  };
-
-  const validSectionIds = new Set(sections.map((s) => s.id));
+  const ordered = [...sections].sort(
+    (a, b) => a.order - b.order || a.name.localeCompare(b.name)
+  );
+  const validSectionIds = new Set(ordered.map((s) => s.id));
   const rawCounts = new Map<string, number>();
   for (const entry of categoryEntries) {
-    const eff = getEffectiveSectionId(entry, sections);
+    const eff = getEffectiveSectionId(entry, ordered);
     rawCounts.set(eff, (rawCounts.get(eff) ?? 0) + 1);
   }
 
-  const selectionHasEntries = (
-    slot: QuickStatusSlot | 'custom' | 'all',
-    customIds: string[]
-  ): boolean => {
-    if (slot === 'all') return categoryEntries.length > 0;
-    if (slot === 'custom') {
-      if (customIds.length === 0) return categoryEntries.length > 0;
-      return customIds.some((id) => validSectionIds.has(id) && (rawCounts.get(id) ?? 0) > 0);
+  // 1) Respect explicit stored choice (new or legacy format) if still valid and non-empty.
+  if (stored) {
+    if (stored.mode === 'all' || stored.slot === 'all') {
+      if (categoryEntries.length === 0 || categoryEntries.length > 0) {
+        return { mode: 'all', sectionId: null };
+      }
     }
-    const secId = quickIds[slot];
-    return Boolean(secId && (rawCounts.get(secId) ?? 0) > 0);
-  };
-
-  if (stored?.slot) {
-    const customIds = Array.isArray(stored.customIds)
-      ? stored.customIds.filter((id) => validSectionIds.has(id))
-      : [];
-    const validCustom = stored.slot !== 'custom' || customIds.length > 0;
-    if (validCustom && (categoryEntries.length === 0 || selectionHasEntries(stored.slot, customIds))) {
-      return { slot: stored.slot, customIds };
+    let storedId: string | null = null;
+    if (stored.mode === 'section' && stored.sectionId && validSectionIds.has(stored.sectionId)) {
+      storedId = stored.sectionId;
+    } else if (stored.slot === 'custom' && Array.isArray(stored.customIds)) {
+      storedId = stored.customIds.find((id) => validSectionIds.has(id)) ?? null;
+    } else if (
+      stored.slot === 'to_watch' ||
+      stored.slot === 'watching' ||
+      stored.slot === 'rewatch'
+    ) {
+      const legacyId = getQuickStatusSectionId(ordered, category, stored.slot);
+      if (legacyId && validSectionIds.has(legacyId)) storedId = legacyId;
+    }
+    if (storedId && (categoryEntries.length === 0 || (rawCounts.get(storedId) ?? 0) > 0)) {
+      return { mode: 'section', sectionId: storedId };
     }
   }
 
-  if (categoryEntries.length === 0) {
-    return { slot: defaultSlot, customIds: [] };
+  // 2) Otherwise pick the first non-empty section in the user's saved section order.
+  if (categoryEntries.length > 0) {
+    const firstNonEmpty = ordered.find((s) => (rawCounts.get(s.id) ?? 0) > 0);
+    if (firstNonEmpty) {
+      return { mode: 'section', sectionId: firstNonEmpty.id };
+    }
   }
 
-  const firstNonEmptyQuick = preferredOrder.find((slot) => selectionHasEntries(slot, []));
-  if (firstNonEmptyQuick) {
-    return { slot: firstNonEmptyQuick, customIds: [] };
-  }
-
-  const firstNonEmptyOther = sections.find((s) => (rawCounts.get(s.id) ?? 0) > 0);
-  if (firstNonEmptyOther) {
-    return { slot: 'custom', customIds: [firstNonEmptyOther.id] };
-  }
-
-  return { slot: defaultSlot, customIds: [] };
+  return { mode: 'section', sectionId: ordered[0]?.id ?? null };
 }
 
 function readStoredViewMode(category: MainCategory): ViewMode {
@@ -186,10 +177,6 @@ export function CategoryView({
     [state.entries, category]
   );
 
-  // Preferred default tab per category (falls back to first non-empty tab when count == 0)
-  const defaultQuickSlot: QuickStatusSlot =
-    category === 'movie' ? 'to_watch' : 'watching';
-
   const initialTab = useMemo(
     () =>
       resolveInitialCategoryTab(
@@ -203,24 +190,24 @@ export function CategoryView({
     [category]
   );
 
-  const [quickSlot, setQuickSlot] = useState<QuickStatusSlot | 'custom' | 'all'>(
-    () => initialTab.slot
+  const [sectionViewMode, setSectionViewMode] = useState<'section' | 'all'>(
+    () => initialTab.mode
+  );
+  const [selectedSectionId, setSelectedSectionId] = useState<string | null>(
+    () => initialTab.sectionId
   );
   const [userSelectedSlot, setUserSelectedSlot] = useState(false);
-  const [selectedCustomSectionIds, setSelectedCustomSectionIds] = useState<string[]>(
-    () => initialTab.customIds
-  );
   const [otherSectionsExpanded, setOtherSectionsExpanded] = useState(false);
   const didResolveWithEntriesRef = useRef(categoryEntries.length > 0);
 
   const persistSectionChoice = (
-    slot: QuickStatusSlot | 'custom' | 'all',
-    customIds: string[] = []
+    mode: 'section' | 'all',
+    sectionId: string | null = null
   ) => {
     try {
       window.localStorage.setItem(
         `higgswatch_last_section_${category}`,
-        JSON.stringify({ slot, customIds })
+        JSON.stringify({ mode, sectionId })
       );
     } catch {
       // ignore storage errors
@@ -261,9 +248,18 @@ export function CategoryView({
       categoryEntries,
       readStoredSectionChoice(category)
     );
-    setQuickSlot(resolved.slot);
-    setSelectedCustomSectionIds(resolved.customIds);
+    setSectionViewMode(resolved.mode);
+    setSelectedSectionId(resolved.sectionId);
   }, [category, sections, categoryEntries, userSelectedSlot]);
+
+  // Keep selectedSectionId valid if sections change (e.g. deletion).
+  useEffect(() => {
+    if (sectionViewMode !== 'section') return;
+    if (selectedSectionId && sections.some((s) => s.id === selectedSectionId)) {
+      return;
+    }
+    setSelectedSectionId(sections[0]?.id ?? null);
+  }, [sections, sectionViewMode, selectedSectionId]);
 
   const handleSetViewMode = (mode: ViewMode) => {
     if (onViewModeChange) {
@@ -293,33 +289,17 @@ export function CategoryView({
 
   const subcategories = state.subcategories[category] ?? [];
 
-  const quickSectionIds = useMemo(
-    () => ({
-      to_watch: getQuickStatusSectionId(sections, category, 'to_watch'),
-      watching: getQuickStatusSectionId(sections, category, 'watching'),
-      rewatch: getQuickStatusSectionId(sections, category, 'rewatch'),
-    }),
-    [sections, category]
+  const { primary: primarySections, overflow: overflowSections } = useMemo(
+    () => partitionCategorySectionTabs(sections, 3),
+    [sections]
   );
 
-  const otherSections = useMemo(() => {
-    const quickSet = new Set(
-      Object.values(quickSectionIds).filter(Boolean) as string[]
-    );
-    return sections.filter((s) => !quickSet.has(s.id));
-  }, [sections, quickSectionIds]);
-
   const visibleSections: CategorySection[] = useMemo(() => {
-    if (quickSlot === 'all') return sections;
-    if (quickSlot === 'custom') {
-      if (selectedCustomSectionIds.length === 0) return sections;
-      const set = new Set(selectedCustomSectionIds);
-      return sections.filter((s) => set.has(s.id));
-    }
-    const targetId = quickSectionIds[quickSlot];
-    if (!targetId) return sections;
-    return sections.filter((s) => s.id === targetId);
-  }, [quickSlot, selectedCustomSectionIds, sections, quickSectionIds]);
+    if (sectionViewMode === 'all') return sections;
+    if (!selectedSectionId) return sections;
+    const found = sections.find((s) => s.id === selectedSectionId);
+    return found ? [found] : sections;
+  }, [sectionViewMode, selectedSectionId, sections]);
 
   const supportsSourceFilter = category === 'anime' || category === 'movie';
   const supportsLocalMangaFilter = category === 'manga';
@@ -430,14 +410,13 @@ export function CategoryView({
     );
   };
 
-  const toggleOtherSection = (sectionId: string) => {
-    setQuickSlot('custom');
-    setSelectedCustomSectionIds((prev) =>
-      prev.includes(sectionId)
-        ? prev.filter((id) => id !== sectionId)
-        : [...prev, sectionId]
-    );
-  };
+  const isOverflowSelected =
+    sectionViewMode === 'all' ||
+    (sectionViewMode === 'section' &&
+      Boolean(
+        selectedSectionId &&
+          overflowSections.some((s) => s.id === selectedSectionId)
+      ));
 
   const hasSecondaryFilters =
     selectedSubcategory !== 'all' ||
@@ -501,28 +480,6 @@ export function CategoryView({
 
   const catMeta = CATEGORY_LABELS[category];
 
-  const quickTabs: ReadonlyArray<{
-    slot: QuickStatusSlot;
-    label: string;
-    sectionId: string | null;
-  }> = [
-    {
-      slot: 'to_watch',
-      label: catMeta.quickToWatch,
-      sectionId: quickSectionIds.to_watch,
-    },
-    {
-      slot: 'watching',
-      label: catMeta.quickWatching,
-      sectionId: quickSectionIds.watching,
-    },
-    {
-      slot: 'rewatch',
-      label: catMeta.quickRewatch,
-      sectionId: quickSectionIds.rewatch,
-    },
-  ];
-
   const isManga = category === 'manga';
   const gridColsClass = isManga
     ? 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 2xl:grid-cols-6'
@@ -560,23 +517,23 @@ export function CategoryView({
                     boxShadow: 'inset 0 0 0 1px var(--hairline)',
                   }}
                 >
-                  {quickTabs.map((tab) => {
-                    const active = quickSlot === tab.slot;
-                    const count = tab.sectionId
-                      ? sectionCountMap.get(tab.sectionId) ?? 0
-                      : 0;
+                  {primarySections.map((sec) => {
+                    const active =
+                      sectionViewMode === 'section' && selectedSectionId === sec.id;
+                    const count = sectionCountMap.get(sec.id) ?? 0;
                     return (
                       <button
-                        key={tab.slot}
+                        key={sec.id}
                         type="button"
                         role="tab"
+                        data-testid={`section-tab-${sec.id}`}
                         aria-selected={active}
                         onClick={() => {
                           setUserSelectedSlot(true);
-                          setQuickSlot(tab.slot);
-                          setSelectedCustomSectionIds([]);
+                          setSectionViewMode('section');
+                          setSelectedSectionId(sec.id);
                           setOtherSectionsExpanded(false);
-                          persistSectionChoice(tab.slot);
+                          persistSectionChoice('section', sec.id);
                         }}
                         className="inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1.5 text-[12px] font-semibold transition-all duration-200 cursor-pointer whitespace-nowrap sm:gap-1.5 sm:px-3.5 sm:text-[13px]"
                         style={{
@@ -589,7 +546,7 @@ export function CategoryView({
                           boxShadow: active ? 'var(--seg-thumb-shadow)' : 'none',
                         }}
                       >
-                        <span>{tab.label}</span>
+                        <span>{formatSectionName(sec.name)}</span>
                         <span
                           className="tabular-nums text-[11px] sm:text-[11.5px]"
                           style={{ opacity: active ? 0.65 : 0.7 }}
@@ -601,7 +558,7 @@ export function CategoryView({
                   })}
 
                   {/* Overflow More / All Sections Popover inside the single section bar */}
-                  {otherSections.length > 0 && (
+                  {overflowSections.length > 0 && (
                     <div className="relative shrink-0">
                       <button
                         type="button"
@@ -610,28 +567,24 @@ export function CategoryView({
                         onClick={() => setOtherSectionsExpanded((v) => !v)}
                         className="inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-[12px] font-semibold transition-all duration-200 cursor-pointer whitespace-nowrap sm:px-3 sm:text-[13px]"
                         style={{
-                          backgroundColor:
-                            quickSlot === 'custom' || quickSlot === 'all'
-                              ? 'var(--seg-thumb)'
-                              : 'transparent',
-                          color:
-                            quickSlot === 'custom' || quickSlot === 'all'
-                              ? 'var(--seg-thumb-fg)'
-                              : 'var(--seg-inactive-fg)',
-                          boxShadow:
-                            quickSlot === 'custom' || quickSlot === 'all'
-                              ? 'var(--seg-thumb-shadow)'
-                              : 'none',
+                          backgroundColor: isOverflowSelected
+                            ? 'var(--seg-thumb)'
+                            : 'transparent',
+                          color: isOverflowSelected
+                            ? 'var(--seg-thumb-fg)'
+                            : 'var(--seg-inactive-fg)',
+                          boxShadow: isOverflowSelected
+                            ? 'var(--seg-thumb-shadow)'
+                            : 'none',
                         }}
                       >
                         <span className="max-w-[78px] truncate sm:max-w-[130px]">
-                          {quickSlot === 'all'
+                          {sectionViewMode === 'all'
                             ? 'All'
-                            : quickSlot === 'custom' &&
-                              selectedCustomSectionIds.length === 1
+                            : isOverflowSelected && selectedSectionId
                             ? (() => {
-                                const found = sections.find(
-                                  (s) => s.id === selectedCustomSectionIds[0]
+                                const found = overflowSections.find(
+                                  (s) => s.id === selectedSectionId
                                 );
                                 return found ? formatSectionName(found.name) : 'More';
                               })()
@@ -660,19 +613,19 @@ export function CategoryView({
                               type="button"
                               onClick={() => {
                                 setUserSelectedSlot(true);
-                                setQuickSlot('all');
-                                setSelectedCustomSectionIds([]);
+                                setSectionViewMode('all');
+                                setSelectedSectionId(null);
                                 setOtherSectionsExpanded(false);
-                                persistSectionChoice('all');
+                                persistSectionChoice('all', null);
                               }}
                               className="flex w-full items-center justify-between rounded-[10px] px-2.5 py-2 text-[12.5px] font-semibold transition-colors cursor-pointer"
                               style={{
                                 backgroundColor:
-                                  quickSlot === 'all'
+                                  sectionViewMode === 'all'
                                     ? 'var(--sidebar-active-bg)'
                                     : 'transparent',
                                 color:
-                                  quickSlot === 'all'
+                                  sectionViewMode === 'all'
                                     ? 'var(--label)'
                                     : 'var(--label-2)',
                               }}
@@ -682,21 +635,22 @@ export function CategoryView({
                                 {filteredEntries.length}
                               </span>
                             </button>
-                            {otherSections.map((sec) => {
+                            {overflowSections.map((sec) => {
                               const active =
-                                quickSlot === 'custom' &&
-                                selectedCustomSectionIds.includes(sec.id);
+                                sectionViewMode === 'section' &&
+                                selectedSectionId === sec.id;
                               const count = sectionCountMap.get(sec.id) ?? 0;
                               return (
                                 <button
                                   key={sec.id}
                                   type="button"
+                                  data-testid={`section-overflow-${sec.id}`}
                                   onClick={() => {
                                     setUserSelectedSlot(true);
-                                    setQuickSlot('custom');
-                                    setSelectedCustomSectionIds([sec.id]);
+                                    setSectionViewMode('section');
+                                    setSelectedSectionId(sec.id);
                                     setOtherSectionsExpanded(false);
-                                    persistSectionChoice('custom', [sec.id]);
+                                    persistSectionChoice('section', sec.id);
                                   }}
                                   className="flex w-full items-center justify-between rounded-[10px] px-2.5 py-2 text-[12.5px] font-medium transition-colors cursor-pointer"
                                   style={{
@@ -927,21 +881,19 @@ export function CategoryView({
                 </div>
               )}
 
-              {viewMode === 'list' && (quickSlot === 'all' || quickSlot === 'custom') ? (
+              {viewMode === 'list' && isOverflowSelected && primarySections[0] ? (
                 <button
                   type="button"
                   onClick={() => {
                     setUserSelectedSlot(true);
-                    setQuickSlot(defaultQuickSlot);
-                    setSelectedCustomSectionIds([]);
+                    setSectionViewMode('section');
+                    setSelectedSectionId(primarySections[0].id);
+                    persistSectionChoice('section', primarySections[0].id);
                   }}
                   className="text-[12.5px] font-semibold cursor-pointer transition-opacity hover:opacity-75"
                   style={{ color: 'var(--label)' }}
                 >
-                  Back to{' '}
-                  {category === 'movie'
-                    ? catMeta.quickToWatch
-                    : catMeta.quickWatching}
+                  Back to {formatSectionName(primarySections[0].name)}
                 </button>
               ) : null}
 

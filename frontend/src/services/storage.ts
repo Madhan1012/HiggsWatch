@@ -140,7 +140,24 @@ export function getCategorySections(
 ): CategorySection[] {
   return state.sections
     .filter((s) => s.category === category)
-    .sort((a, b) => a.order - b.order);
+    .sort((a, b) => a.order - b.order || a.name.localeCompare(b.name));
+}
+
+/**
+ * Partitions a category's sections into primary tabs + overflow menu
+ * strictly in the user's saved section order.
+ */
+export function partitionCategorySectionTabs(
+  sections: CategorySection[],
+  maxPrimary = 3
+): { primary: CategorySection[]; overflow: CategorySection[] } {
+  const ordered = [...sections].sort(
+    (a, b) => a.order - b.order || a.name.localeCompare(b.name)
+  );
+  return {
+    primary: ordered.slice(0, maxPrimary),
+    overflow: ordered.slice(maxPrimary),
+  };
 }
 
 export function getRewatchSection(

@@ -26,6 +26,12 @@ import {
   selectContinueChapter,
   shouldAutoMoveToReading,
 } from '../src/utils/mangaReading';
+import {
+  createEmptyState,
+  getCategorySections,
+  partitionCategorySectionTabs,
+  reorderCategorySections,
+} from '../src/services/storage';
 import type { CategorySection, MediaEntry, MediaPart, PartChapter } from '../src/types/media';
 
 let failures = 0;
@@ -403,6 +409,18 @@ check(
   shouldAutoMoveToReading({ category: 'manga', sectionId: 'manga-reading', isRewatch: false }, mangaSecs) === null &&
     shouldAutoMoveToReading({ category: 'manga', sectionId: 'manga-completed', isRewatch: false }, mangaSecs) === null
 );
+
+// Section ordering across Anime, Manga, Movies (List tabs + Board columns).
+{
+  const base = createEmptyState();
+  const customAnime = ['anime-completed', 'anime-watching', 'anime-on-hold', 'anime-to-watch', 'anime-rewatch', 'anime-dropped', 'anime-bitter'];
+  const next = reorderCategorySections(base, 'anime', customAnime);
+  const ordered = getCategorySections(next, 'anime');
+  const tabs = partitionCategorySectionTabs(ordered, 3);
+  check('reordered anime board sections follow saved order', ordered.map((s) => s.id).join(',') === customAnime.join(','));
+  check('reordered anime list primary tabs follow saved order', tabs.primary.map((s) => s.id).join(',') === 'anime-completed,anime-watching,anime-on-hold');
+  check('reordered anime list overflow tabs follow saved order', tabs.overflow.map((s) => s.id).join(',') === 'anime-to-watch,anime-rewatch,anime-dropped,anime-bitter');
+}
 
 if (failures > 0) {
   console.error(`${failures} playback logic check(s) FAILED`);
