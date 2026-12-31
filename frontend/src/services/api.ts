@@ -355,6 +355,44 @@ export interface SuwayomiChapterPagesResponse {
   pageCount: number;
 }
 
+export interface SuwayomiUpdateCandidate {
+  mediaId: string;
+  partId: string;
+  mediaTitle: string;
+  partLabel: string;
+  score: number;
+  existingMangaId?: number;
+  existingMangaUrl?: string;
+}
+
+export interface SuwayomiAutoLinkedItem {
+  mangaId: number;
+  title: string;
+  mediaId: string;
+  mediaTitle: string;
+  partId: string;
+  partLabel: string;
+  chapters: number;
+}
+
+export interface SuwayomiPendingApproval {
+  mangaId: number;
+  title: string;
+  url: string;
+  coverProxyUrl: string;
+  kind: 'fuzzy_match' | 'multiple_matches' | 'replace_link' | 'create_entry';
+  before: string;
+  after: string;
+  candidates?: SuwayomiUpdateCandidate[];
+}
+
+export interface SuwayomiUpdateLocalResponse {
+  autoLinked: SuwayomiAutoLinkedItem[];
+  synced: SuwayomiAutoLinkedItem[];
+  pendingApprovals: SuwayomiPendingApproval[];
+  errors: string[];
+}
+
 export interface JellyfinMediaStream {
   index: number;
   type: string;
@@ -952,6 +990,12 @@ export const apiClient = {
 
   suwayomiLibrary(): Promise<{ items: SuwayomiLibraryItem[] }> {
     return requestJson<{ items: SuwayomiLibraryItem[] }>('/api/v1/suwayomi/library');
+  },
+
+  suwayomiUpdateLocal(): Promise<SuwayomiUpdateLocalResponse> {
+    return requestJson<SuwayomiUpdateLocalResponse>('/api/v1/suwayomi/update-local', {
+      method: 'POST',
+    });
   },
 
   linkPartSuwayomi(

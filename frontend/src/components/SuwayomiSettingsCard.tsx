@@ -14,6 +14,7 @@ import {
   apiClient,
   type SuwayomiConfig,
   type SuwayomiLibraryItem,
+  type SuwayomiPendingApproval,
 } from '../services/api';
 import type { MediaEntry } from '../types/media';
 import { clearSuwayomiFailedCovers } from './Artwork';
@@ -40,6 +41,11 @@ export function SuwayomiSettingsCard({
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [libraryItems, setLibraryItems] = useState<SuwayomiLibraryItem[]>([]);
   const [libraryError, setLibraryError] = useState<string | null>(null);
+
+  // "Update from local library" approval queue state
+  const [pendingApprovals, setPendingApprovals] = useState<SuwayomiPendingApproval[]>([]);
+  const [approvalSelection, setApprovalSelection] = useState<Record<number, string>>({});
+  const [updateSummary, setUpdateSummary] = useState<string | null>(null);
 
   // Per-item "Choose other" picker state
   const [pickerMangaId, setPickerMangaId] = useState<number | null>(null);
@@ -201,6 +207,95 @@ export function SuwayomiSettingsCard({
     } finally {
       setBusy(null);
     }
+  };
+
+  const handleUpdateFromLocalLibrary = async () => {
+    setBusy('update-local');
+    setMessage(null);
+    setUpdateSummary(null);
+    try {
+      const res = await apiClient.suwayomiUpdateLocal();
+      clearSuwayomiFailedCovers();
+      const autoCount = res.autoLinked?.length ?? 0;
+      const syncedCount = res.synced?.length ?? 0;
+      const pendingList = res.pendingApprovals ?? [];
+      setPendingApprovals(pendingList);
+
+      const nextSel: Record<number, string> = {};
+      for (const p of pendingList) {
+        if (p.candidates && p.candidates.length > 0) {
+          nextSel[p.mangaId] = p.candidates[0].partId;
+        }
+      }
+      setApprovalSelection(nextSel);
+
+      const summaryParts: string[] = [];
+      if (autoCount > 0) summaryParts.push(`Auto-linked ${autoCount} exact`);
+      if (syncedCount > 0) summaryParts.push(`Refreshed ${syncedCount} linked`);
+      if (pendingList.length > 0) {
+        summaryParts.push(`${pendingList.length} waiting for approval`);
+      }
+      if (summaryParts.length === 0) {
+        summaryParts.push('Everything up to date');
+      }
+      if (res.errors && res.errors.length > 0) {
+        summaryParts.push(`${res.errors.length} error(s)`);
+      }
+      setUpdateSummary(summaryParts.join(' · '));
+      if (autoCount > 0 || syncedCount > 0) {
+        onLibraryChanged?.();
+      }
+      if (libraryOpen) {
+        await loadLibrary();
+      }
+    } catch (err) {
+      setMessage(
+        err instanceof Error ? err.message : 'Update from local library failed.'
+      );
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleApprovePending = async (item: SuwayomiPendingApproval) => {
+    setBusy(`approve-${item.mangaId}`);
+    setMessage(null);
+    try {
+      if (item.kind === 'create_entry') {
+        await handleAddAndLink({
+          mangaId: item.mangaId,
+          title: item.title,
+          url: item.url,
+          coverProxyUrl: item.coverProxyUrl,
+          status: 'unmatched',
+        });
+      } else {
+        const chosenPartId =
+          approvalSelection[item.mangaId] ?? item.candidates?.[0]?.partId ?? '';
+        if (!chosenPartId) return;
+        const res = await apiClient.linkPartSuwayomi(chosenPartId, {
+          mangaId: item.mangaId,
+          mangaUrl: item.url,
+        });
+        clearSuwayomiFailedCovers();
+        onEntryUpdated?.(res.entry);
+        setMessage(
+          `Approved: linked "${item.title}" to "${res.entry.title}" (${res.chapters.length} chapters).`
+        );
+        if (libraryOpen) {
+          await loadLibrary();
+        }
+      }
+      setPendingApprovals((prev) => prev.filter((p) => p.mangaId !== item.mangaId));
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : 'Approval failed.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleSkipPending = (mangaId: number) => {
+    setPendingApprovals((prev) => prev.filter((p) => p.mangaId !== mangaId));
   };
 
   const handleAddAndLink = async (item: SuwayomiLibraryItem) => {
@@ -409,6 +504,20 @@ export function SuwayomiSettingsCard({
           </button>
           <button
             type="button"
+            data-testid="suwayomi-update-local-btn"
+            disabled={busy !== null}
+            onClick={() => void handleUpdateFromLocalLibrary()}
+            className="tv-btn-primary inline-flex h-9 items-center gap-2 rounded-full px-4 text-[13px] font-semibold cursor-pointer disabled:opacity-60"
+          >
+            {busy === 'update-local' ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <RefreshCw className="h-3.5 w-3.5" />
+            )}
+            <span>Update from local library</span>
+          </button>
+          <button
+            type="button"
             data-testid="suwayomi-library-btn"
             disabled={busy !== null}
             onClick={() => void loadLibrary()}
@@ -423,14 +532,146 @@ export function SuwayomiSettingsCard({
           </button>
         </div>
 
-        {message && (
+        {(updateSummary || message) && (
           <p
             data-testid="suwayomi-status-msg"
             className="text-[12.5px] font-medium"
             style={{ color: 'var(--label-2)' }}
           >
-            {message}
+            {[updateSummary, message].filter(Boolean).join(' — ')}
           </p>
+        )}
+
+        {pendingApprovals.length > 0 && (
+          <div
+            data-testid="suwayomi-approval-queue"
+            className="space-y-3 rounded-[14px] p-3.5"
+            style={{
+              backgroundColor: 'var(--surface-2)',
+              boxShadow: 'inset 0 0 0 1px var(--hairline-strong)',
+            }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[13px] font-semibold" style={{ color: 'var(--label)' }}>
+                Needs Approval ({pendingApprovals.length})
+              </p>
+              <button
+                type="button"
+                onClick={() => setPendingApprovals([])}
+                className="tv-btn-glass h-7 rounded-full px-2.5 text-[11.5px] font-semibold cursor-pointer"
+              >
+                Skip all
+              </button>
+            </div>
+
+            <div className="space-y-2.5">
+              {pendingApprovals.map((item) => {
+                const chosenPartId =
+                  approvalSelection[item.mangaId] ?? item.candidates?.[0]?.partId ?? '';
+                const chosenCand = item.candidates?.find((c) => c.partId === chosenPartId) ?? item.candidates?.[0];
+                const kindLabel =
+                  item.kind === 'replace_link'
+                    ? 'Replace link'
+                    : item.kind === 'multiple_matches'
+                    ? 'Multiple matches'
+                    : item.kind === 'fuzzy_match'
+                    ? 'Fuzzy match'
+                    : 'New entry';
+
+                const beforeLine =
+                  chosenCand && item.kind !== 'create_entry'
+                    ? chosenCand.existingMangaId
+                      ? `${chosenCand.mediaTitle} (${chosenCand.partLabel}): linked to "${chosenCand.existingMangaUrl || `Manga #${chosenCand.existingMangaId}`}"`
+                      : `${chosenCand.mediaTitle} (${chosenCand.partLabel}): no local source`
+                    : item.before;
+
+                const afterLine =
+                  chosenCand && item.kind !== 'create_entry'
+                    ? `${chosenCand.mediaTitle} (${chosenCand.partLabel}): link local "${item.title}"`
+                    : item.after;
+
+                return (
+                  <div
+                    key={item.mangaId}
+                    data-testid={`suwayomi-approval-item-${item.mangaId}`}
+                    className="space-y-2 border-t pt-2.5 first:border-t-0 first:pt-0"
+                    style={{ borderColor: 'var(--hairline)' }}
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="truncate text-[13px] font-semibold" style={{ color: 'var(--label)' }}>
+                            {item.title}
+                          </p>
+                          <span
+                            className="rounded-full px-2 py-0.5 text-[10.5px] font-semibold uppercase tracking-[0.04em]"
+                            style={{
+                              backgroundColor: 'var(--surface)',
+                              color: 'var(--label-2)',
+                              boxShadow: 'inset 0 0 0 1px var(--hairline)',
+                            }}
+                          >
+                            {kindLabel}
+                          </span>
+                        </div>
+                        <p className="text-[11.5px]" style={{ color: 'var(--label-3)' }}>
+                          <span className="font-semibold">Before:</span> {beforeLine}
+                        </p>
+                        <p className="text-[11.5px]" style={{ color: 'var(--label-2)' }}>
+                          <span className="font-semibold">After:</span> {afterLine}
+                        </p>
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          data-testid={`suwayomi-approve-btn-${item.mangaId}`}
+                          disabled={busy !== null}
+                          onClick={() => void handleApprovePending(item)}
+                          className="tv-btn-primary inline-flex h-8 items-center gap-1 rounded-full px-3.5 text-[12px] font-semibold cursor-pointer disabled:opacity-60"
+                        >
+                          {busy === `approve-${item.mangaId}` ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <Check className="h-3 w-3" />
+                          )}
+                          <span>Approve</span>
+                        </button>
+                        <button
+                          type="button"
+                          data-testid={`suwayomi-skip-btn-${item.mangaId}`}
+                          disabled={busy !== null}
+                          onClick={() => handleSkipPending(item.mangaId)}
+                          className="tv-btn-glass inline-flex h-8 items-center rounded-full px-3 text-[12px] font-semibold cursor-pointer disabled:opacity-60"
+                        >
+                          Skip
+                        </button>
+                      </div>
+                    </div>
+
+                    {item.candidates && item.candidates.length > 1 && (
+                      <div className="max-w-sm">
+                        <MonochromeSelect
+                          variant="compact"
+                          value={chosenPartId}
+                          options={item.candidates.map((c) => ({
+                            value: c.partId,
+                            label: `${c.mediaTitle} (${c.partLabel}) · ${Math.round(c.score * 100)}%`,
+                          }))}
+                          onChange={(nextPartId) =>
+                            setApprovalSelection((prev) => ({
+                              ...prev,
+                              [item.mangaId]: nextPartId,
+                            }))
+                          }
+                        />
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         )}
 
         {libraryOpen && (

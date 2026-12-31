@@ -434,6 +434,146 @@ func TestSuwayomiLibraryMatchingAndFailedSyncPreservesData(t *testing.T) {
 	}
 }
 
+func TestSuwayomiUpdateLocalAutoLinksExactAndQueuesApprovals(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body := readBody(r)
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.Contains(body, "fetchSourceManga"):
+			_, _ = w.Write([]byte(`{"data":{"fetchSourceManga":{"hasNextPage":false,"mangas":[
+				{"id":101,"title":"Nano Machine!","url":"Nano Machine!","sourceId":"0","thumbnailUrl":"/api/v1/manga/101/thumbnail"},
+				{"id":102,"title":"Already Linked Title","url":"Already Linked Title","sourceId":"0","thumbnailUrl":"/api/v1/manga/102/thumbnail"},
+				{"id":103,"title":"Duplicate Exact","url":"Duplicate Exact","sourceId":"0","thumbnailUrl":"/api/v1/manga/103/thumbnail"},
+				{"id":104,"title":"Absolute Sword Senses","url":"Absolute Sword Senses","sourceId":"0","thumbnailUrl":"/api/v1/manga/104/thumbnail"},
+				{"id":105,"title":"Brand New Unmatched","url":"Brand New Unmatched","sourceId":"0","thumbnailUrl":"/api/v1/manga/105/thumbnail"}
+			]}}}`))
+		case strings.Contains(body, "fetchMangaAndChapters"):
+			_, _ = w.Write([]byte(`{"data":{"fetchMangaAndChapters":{"manga":{"id":101,"title":"Nano Machine!","url":"Nano Machine!","sourceId":"0","thumbnailUrl":"/api/v1/manga/101/thumbnail"},"chapters":[
+				{"id":5001,"name":"Chapter 001","chapterNumber":1,"pageCount":-1,"sourceOrder":1,"url":"Nano Machine!/Chapter 001.cbz"}
+			]}}}`))
+		case strings.Contains(body, "manga(id:"):
+			_, _ = w.Write([]byte(`{"data":{"manga":{"id":101,"title":"Nano Machine!","url":"Nano Machine!","sourceId":"0","thumbnailUrl":"/api/v1/manga/101/thumbnail"}}}`))
+		}
+	}))
+	defer upstream.Close()
+
+	_, mux, svc := setupSuwayomiTestHandler(t, upstream.URL)
+
+	// 1) Single exact normalized match with NO local source -> should auto-link and preserve user fields.
+	exactEntry, err := svc.CreateMedia(service.CreateMediaInput{
+		Title:       "Nano Machine",
+		Category:    models.CategoryManga,
+		Subcategory: "Manhwa",
+		SectionID:   "manga-reading",
+		CoverURL:    "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx101.jpg",
+		CoverSource: "anilist",
+		Notes:       "My sacred notes",
+		Parts:       []models.MediaPart{{Label: "Part 1", Current: 42}},
+	})
+	if err != nil {
+		t.Fatalf("create exactEntry: %v", err)
+	}
+
+	// 2) Exact match that ALREADY has a different local source -> must NOT auto-replace, must queue replace_link.
+	existingLinked, err := svc.CreateMedia(service.CreateMediaInput{
+		Title:       "Already Linked Title",
+		Category:    models.CategoryManga,
+		Subcategory: "Manhwa",
+		SectionID:   "manga-reading",
+		Parts:       []models.MediaPart{{Label: "Part 1", Current: 10}},
+	})
+	if err != nil {
+		t.Fatalf("create existingLinked: %v", err)
+	}
+	if _, _, err := svc.LinkPartSuwayomi(existingLinked.Parts[0].ID, 999, "Old Folder", nil); err != nil {
+		t.Fatalf("seed existing link: %v", err)
+	}
+
+	// 3) Multiple exact normalized matches -> must NOT auto-link, must queue multiple_matches.
+	for _, title := range []string{"Duplicate Exact", "duplicate-exact"} {
+		if _, err := svc.CreateMedia(service.CreateMediaInput{
+			Title:       title,
+			Category:    models.CategoryManga,
+			Subcategory: "Manga",
+			SectionID:   "manga-to-read",
+			Parts:       []models.MediaPart{{Label: "Part 1", Current: 0}},
+		}); err != nil {
+			t.Fatalf("create dup %q: %v", title, err)
+		}
+	}
+
+	// 4) Fuzzy match -> must NOT auto-link, must queue fuzzy_match.
+	if _, err := svc.CreateMedia(service.CreateMediaInput{
+		Title:       "Absolute Sword Sense",
+		Category:    models.CategoryManga,
+		Subcategory: "Manhwa",
+		SectionID:   "manga-to-read",
+		Parts:       []models.MediaPart{{Label: "Part 1", Current: 0}},
+	}); err != nil {
+		t.Fatalf("create fuzzy: %v", err)
+	}
+
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/suwayomi/update-local", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update-local status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	var resp struct {
+		AutoLinked       []suwayomiAutoLinkedItem  `json:"autoLinked"`
+		Synced           []suwayomiAutoLinkedItem  `json:"synced"`
+		PendingApprovals []suwayomiPendingApproval `json:"pendingApprovals"`
+		Errors           []string                  `json:"errors"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode update-local: %v", err)
+	}
+
+	// Exactly 1 auto-linked (Nano Machine).
+	if len(resp.AutoLinked) != 1 || resp.AutoLinked[0].MediaID != exactEntry.ID || resp.AutoLinked[0].Chapters != 1 {
+		t.Fatalf("unexpected autoLinked: %+v", resp.AutoLinked)
+	}
+	// Verify user fields untouched on auto-linked entry.
+	reloaded, err := svc.GetMedia(exactEntry.ID)
+	if err != nil {
+		t.Fatalf("GetMedia: %v", err)
+	}
+	if reloaded.Title != "Nano Machine" ||
+		reloaded.Notes != "My sacred notes" ||
+		reloaded.CoverURL != "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx101.jpg" ||
+		reloaded.Parts[0].Current != 42 ||
+		reloaded.Parts[0].SuwayomiLink == nil || reloaded.Parts[0].SuwayomiLink.MangaID != 101 {
+		t.Fatalf("auto-link mutated user fields or failed link: %+v", reloaded)
+	}
+
+	// Verify pending approvals cover all 4 remaining categories with before/after.
+	byManga := map[int]suwayomiPendingApproval{}
+	for _, p := range resp.PendingApprovals {
+		byManga[p.MangaID] = p
+		if p.Before == "" || p.After == "" {
+			t.Fatalf("pending approval missing before/after: %+v", p)
+		}
+	}
+	if byManga[102].Kind != "replace_link" {
+		t.Fatalf("expected 102 replace_link, got %+v", byManga[102])
+	}
+	if byManga[103].Kind != "multiple_matches" || len(byManga[103].Candidates) != 2 {
+		t.Fatalf("expected 103 multiple_matches(2), got %+v", byManga[103])
+	}
+	if byManga[104].Kind != "fuzzy_match" {
+		t.Fatalf("expected 104 fuzzy_match, got %+v", byManga[104])
+	}
+	if byManga[105].Kind != "create_entry" {
+		t.Fatalf("expected 105 create_entry, got %+v", byManga[105])
+	}
+
+	// Verify existing link on 102 was NOT replaced automatically.
+	reloadedExisting, _ := svc.GetMedia(existingLinked.ID)
+	if reloadedExisting.Parts[0].SuwayomiLink == nil || reloadedExisting.Parts[0].SuwayomiLink.MangaID != 999 {
+		t.Fatalf("existing link should not have been replaced without approval: %+v", reloadedExisting.Parts[0].SuwayomiLink)
+	}
+}
+
 func readBody(r *http.Request) string {
 	b, _ := io.ReadAll(r.Body)
 	return string(b)
