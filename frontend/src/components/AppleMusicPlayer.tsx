@@ -74,8 +74,13 @@ export function AppleMusicPlayer() {
 
   const [showQueue, setShowQueue] = useState(false);
   const [dragOffsetY, setDragOffsetY] = useState(0);
+  const [artFailed, setArtFailed] = useState(false);
   const touchStartYRef = useRef<number | null>(null);
   const isIOS = useMemo(() => isIOSDevice(), []);
+
+  useEffect(() => {
+    setArtFailed(false);
+  }, [currentTrack?.artworkUrl]);
 
   useEffect(() => {
     if (!expanded) return;
@@ -148,11 +153,12 @@ export function AppleMusicPlayer() {
     >
       {/* Dynamic Blurred Darkened Cover Art Ambient Backdrop (Monochrome Fallback) */}
       <div className="pointer-events-none absolute inset-0 overflow-hidden">
-        {currentTrack.artworkUrl ? (
+        {currentTrack.artworkUrl && !artFailed ? (
           <img
             src={currentTrack.artworkUrl}
             alt=""
             aria-hidden="true"
+            onError={() => setArtFailed(true)}
             className="h-full w-full scale-125 object-cover opacity-50 blur-[72px] saturate-150 transition-all duration-700"
           />
         ) : (
@@ -196,10 +202,11 @@ export function AppleMusicPlayer() {
           {showQueue && (
             <div className="mt-1 flex w-full items-center gap-3">
               <div className="flex aspect-square h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-[10px] bg-white/10 shadow-md">
-                {currentTrack.artworkUrl ? (
+                {currentTrack.artworkUrl && !artFailed ? (
                   <img
                     src={currentTrack.artworkUrl}
                     alt={currentTrack.title}
+                    onError={() => setArtFailed(true)}
                     className="aspect-square h-full w-full object-cover"
                   />
                 ) : (
@@ -501,10 +508,11 @@ export function AppleMusicPlayer() {
                     : '0 14px 32px rgba(0, 0, 0, 0.42)',
                 }}
               >
-                {currentTrack.artworkUrl ? (
+                {currentTrack.artworkUrl && !artFailed ? (
                   <img
                     src={currentTrack.artworkUrl}
                     alt={currentTrack.title}
+                    onError={() => setArtFailed(true)}
                     className="h-full w-full object-cover"
                   />
                 ) : (

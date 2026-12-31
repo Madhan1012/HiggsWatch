@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ChevronUp,
   ListMusic,
@@ -135,6 +135,11 @@ export function MusicMiniPlayer({ sidebarCollapsed = false }: MusicMiniPlayerPro
   } = useAudioPlayer();
 
   const [queueOpen, setQueueOpen] = useState(false);
+  const [artFailed, setArtFailed] = useState(false);
+
+  useEffect(() => {
+    setArtFailed(false);
+  }, [currentTrack?.artworkUrl]);
 
   if (!currentTrack) return null;
 
@@ -293,10 +298,11 @@ export function MusicMiniPlayer({ sidebarCollapsed = false }: MusicMiniPlayerPro
                   border: '1px solid var(--hairline)',
                 }}
               >
-                {currentTrack.artworkUrl ? (
+                {currentTrack.artworkUrl && !artFailed ? (
                   <img
                     src={currentTrack.artworkUrl}
                     alt={currentTrack.title}
+                    onError={() => setArtFailed(true)}
                     className="aspect-square h-full w-full object-cover"
                   />
                 ) : (

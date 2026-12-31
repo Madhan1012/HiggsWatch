@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -504,6 +505,23 @@ func filterLocalTracksDTOs(tracks []music.LocalTrack, qLower string) []musicTrac
 	return out
 }
 
+func localAudioContentType(filename string) string {
+	switch strings.ToLower(filepath.Ext(filename)) {
+	case ".mp3":
+		return "audio/mpeg"
+	case ".m4a":
+		return "audio/mp4"
+	case ".flac":
+		return "audio/flac"
+	case ".ogg", ".opus":
+		return "audio/ogg"
+	case ".wav":
+		return "audio/wav"
+	default:
+		return ""
+	}
+}
+
 func (h *Handler) handleMusicLocalStream(w http.ResponseWriter, r *http.Request) {
 	_, localDir := h.musicSourcesState()
 	if localDir == "" {
@@ -526,5 +544,12 @@ func (h *Handler) handleMusicLocalStream(w http.ResponseWriter, r *http.Request)
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
+	// Clear server WriteTimeout so long-lived mobile Safari <audio> streams
+	// (which throttle TCP reads mid-track) are never aborted after 30s.
+	clearWriteDeadline(w)
+	if ct := localAudioContentType(stat.Name()); ct != "" {
+		w.Header().Set("Content-Type", ct)
+	}
+	w.Header().Set("Cache-Control", "private, no-transform")
 	http.ServeContent(w, r, stat.Name(), stat.ModTime(), f)
 }

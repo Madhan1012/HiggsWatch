@@ -379,3 +379,111 @@ func TestMusicDedupeTracksAndPlaylists(t *testing.T) {
 		t.Fatalf("expected local playlist track to be enriched with Jellyfin artwork: %+v", localPLResp.Tracks)
 	}
 }
+
+func TestMusicLocalStreamRangeHeadersAndMimeTypes(t *testing.T) {
+	musicRoot := t.TempDir()
+	sub := filepath.Join(musicRoot, "Formats")
+	if err := os.MkdirAll(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	payload := make([]byte, 2048)
+	for i := range payload {
+		payload[i] = byte(i % 251)
+	}
+
+	cases := []struct {
+		filename string
+		wantCT   string
+	}{
+		{"01 - Sample.mp3", "audio/mpeg"},
+		{"02 - Sample.m4a", "audio/mp4"},
+		{"03 - Sample.flac", "audio/flac"},
+		{"04 - Sample.ogg", "audio/ogg"},
+		{"05 - Sample.opus", "audio/ogg"},
+		{"06 - Sample.wav", "audio/wav"},
+	}
+	for _, tc := range cases {
+		if err := os.WriteFile(filepath.Join(sub, tc.filename), payload, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	conn, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	svc := service.New(conn)
+	on := true
+	off := false
+	if _, err := svc.UpdatePreferences(service.UpdatePreferencesInput{
+		MusicEnabled:         &on,
+		MusicJellyfinEnabled: &off,
+		MusicLocalEnabled:    &on,
+		MusicLocalDir:        &musicRoot,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	h := New(svc)
+	mux := http.NewServeMux()
+	h.Register(mux)
+
+	recTr := httptest.NewRecorder()
+	mux.ServeHTTP(recTr, httptest.NewRequest(http.MethodGet, "/api/v1/music/tracks?source=local&limit=20", nil))
+	if recTr.Code != http.StatusOK {
+		t.Fatalf("tracks status=%d", recTr.Code)
+	}
+	var trResp struct {
+		Tracks []musicTrackDTO `json:"tracks"`
+	}
+	if err := json.Unmarshal(recTr.Body.Bytes(), &trResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(trResp.Tracks) != len(cases) {
+		t.Fatalf("got %d tracks, want %d", len(trResp.Tracks), len(cases))
+	}
+
+	for i, tc := range cases {
+		t.Run(tc.filename, func(t *testing.T) {
+			streamURL := trResp.Tracks[i].StreamURL
+
+			// iOS Safari 2-byte initial probe: Range: bytes=0-1
+			recProbe := httptest.NewRecorder()
+			reqProbe := httptest.NewRequest(http.MethodGet, streamURL, nil)
+			reqProbe.Header.Set("Range", "bytes=0-1")
+			mux.ServeHTTP(recProbe, reqProbe)
+			if recProbe.Code != http.StatusPartialContent {
+				t.Fatalf("probe status=%d, want 206", recProbe.Code)
+			}
+			if got := recProbe.Header().Get("Accept-Ranges"); got != "bytes" {
+				t.Fatalf("Accept-Ranges=%q, want bytes", got)
+			}
+			if got := recProbe.Header().Get("Content-Range"); got != "bytes 0-1/2048" {
+				t.Fatalf("Content-Range=%q, want bytes 0-1/2048", got)
+			}
+			if got := recProbe.Header().Get("Content-Length"); got != "2" {
+				t.Fatalf("Content-Length=%q, want 2", got)
+			}
+			if got := recProbe.Header().Get("Content-Type"); got != tc.wantCT {
+				t.Fatalf("Content-Type=%q, want %q", got, tc.wantCT)
+			}
+			if got := recProbe.Header().Get("Cache-Control"); !strings.Contains(got, "no-transform") {
+				t.Fatalf("Cache-Control=%q, want no-transform", got)
+			}
+
+			// Standard 1 KiB range: Range: bytes=0-1023
+			recRange := httptest.NewRecorder()
+			reqRange := httptest.NewRequest(http.MethodGet, streamURL, nil)
+			reqRange.Header.Set("Range", "bytes=0-1023")
+			mux.ServeHTTP(recRange, reqRange)
+			if recRange.Code != http.StatusPartialContent || recRange.Body.Len() != 1024 {
+				t.Fatalf("1KiB range status=%d len=%d", recRange.Code, recRange.Body.Len())
+			}
+			if got := recRange.Header().Get("Content-Range"); got != "bytes 0-1023/2048" {
+				t.Fatalf("Content-Range=%q, want bytes 0-1023/2048", got)
+			}
+		})
+	}
+}

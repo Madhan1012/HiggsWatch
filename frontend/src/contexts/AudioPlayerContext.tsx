@@ -213,6 +213,16 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
   } | null>(null);
   const syncSwappedTrackIdRef = useRef<string | null>(null);
   const fallbackAttemptedRef = useRef<Set<string>>(new Set());
+  const stallTimerRef = useRef<number | null>(null);
+  const stallRetryCountRef = useRef<number>(0);
+  const lastProgressTimeRef = useRef<number>(0);
+
+  const clearStallTimer = useCallback(() => {
+    if (stallTimerRef.current !== null) {
+      window.clearTimeout(stallTimerRef.current);
+      stallTimerRef.current = null;
+    }
+  }, []);
 
   const currentTrack =
     currentIndex >= 0 && currentIndex < queue.length ? queue[currentIndex] : null;
@@ -237,14 +247,15 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
     mediaSessionArtRef.current = null;
   }, []);
 
-  // Clean up any owned blob URLs on unmount
+  // Clean up any owned blob URLs and timers on unmount
   useEffect(() => {
     return () => {
+      clearStallTimer();
       revokeStaged();
       revokeActiveOwned();
       clearMediaSessionArtCache();
     };
-  }, [revokeStaged, revokeActiveOwned, clearMediaSessionArtCache]);
+  }, [clearStallTimer, revokeStaged, revokeActiveOwned, clearMediaSessionArtCache]);
 
   // Resolves the best zero-network URL for an offline track (preferring SW 206 route on iOS/PWA).
   const resolveTrackSrc = useCallback(
@@ -296,7 +307,6 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
         if (!altSrc) return false;
         el.removeAttribute('crossOrigin');
         el.src = altSrc;
-        el.currentTime = 0;
         el.load();
         await el.play();
         setPlaying(true);
@@ -314,14 +324,19 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
     (track: MusicTrack) => {
       const el = audioRef.current;
       if (!el) return;
+      clearStallTimer();
+      stallRetryCountRef.current = 0;
+      lastProgressTimeRef.current = 0;
       setPlaybackError(null);
       fallbackAttemptedRef.current.delete(track.id);
 
-      // Never set crossOrigin on offline tracks (breaks iOS Safari blob / SW audio)
+      // Never set crossOrigin on offline tracks (breaks iOS Safari blob / SW audio).
+      // Call el.load() after updating src instead of mutating el.currentTime=0 while
+      // readyState===0, which can throw InvalidStateError or stall WebKit on iOS Safari.
       el.removeAttribute('crossOrigin');
       const src = resolveTrackSrc(track);
       el.src = src;
-      el.currentTime = 0;
+      el.load();
       setCurrentTime(0);
       setDuration(track.durationSec ?? 0);
 
@@ -341,7 +356,7 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
         }
       );
     },
-    [resolveTrackSrc, tryOfflineFallback]
+    [clearStallTimer, resolveTrackSrc, tryOfflineFallback]
   );
 
   // Pre-stage next offline track Blob URL only when SW is NOT controlling the page.
@@ -468,16 +483,85 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
     setCurrentIndex(prevIdx);
   }, [startTrackImmediately]);
 
-  // Audio DOM event listeners.
+  // Audio DOM event listeners (including iOS Safari stall/waiting recovery).
   useEffect(() => {
     const el = audioRef.current;
     if (!el) return;
+
+    const scheduleStallRecovery = () => {
+      if (el.paused || el.ended) return;
+      if (stallTimerRef.current !== null) return;
+      const stalledAt = el.currentTime || 0;
+      stallTimerRef.current = window.setTimeout(() => {
+        stallTimerRef.current = null;
+        if (el.paused || el.ended) return;
+        // If playback actually advanced while waiting, no recovery needed.
+        if ((el.currentTime || 0) > stalledAt + 0.25) {
+          return;
+        }
+        const cur = queueRef.current[currentIndexRef.current];
+        if (!cur) return;
+
+        if (cur.source === 'offline') {
+          const failedSrc = el.currentSrc || el.src || '';
+          void tryOfflineFallback(cur, failedSrc).then((recovered) => {
+            if (!recovered) {
+              setPlaying(false);
+              setPlaybackError('Playback stalled — tap Play to retry');
+            }
+          });
+          return;
+        }
+
+        if (stallRetryCountRef.current >= 2) {
+          setPlaying(false);
+          setPlaybackError('Playback stalled — tap Play to retry');
+          return;
+        }
+        stallRetryCountRef.current += 1;
+        const resumeAt = el.currentTime || 0;
+        const onReady = () => {
+          if (resumeAt > 1) {
+            try {
+              el.currentTime = resumeAt;
+            } catch {
+              // ignore seek errors before seekable range ready
+            }
+          }
+          void el.play().catch((err) => {
+            if (!isAbortError(err)) {
+              setPlaying(false);
+              setPlaybackError(formatPlayError(err));
+            }
+          });
+        };
+        el.addEventListener('loadedmetadata', onReady, { once: true });
+        el.load();
+      }, 6000);
+    };
+
     const onPlay = () => {
       setPlaying(true);
       setPlaybackError(null);
     };
-    const onPause = () => setPlaying(false);
-    const onTime = () => setCurrentTime(el.currentTime || 0);
+    const onPlaying = () => {
+      clearStallTimer();
+      setPlaying(true);
+      setPlaybackError(null);
+    };
+    const onPause = () => {
+      clearStallTimer();
+      setPlaying(false);
+    };
+    const onTime = () => {
+      const t = el.currentTime || 0;
+      if (t > lastProgressTimeRef.current + 0.25) {
+        lastProgressTimeRef.current = t;
+        stallRetryCountRef.current = 0;
+        clearStallTimer();
+      }
+      setCurrentTime(t);
+    };
     const onMeta = () => {
       if (Number.isFinite(el.duration) && el.duration > 0) {
         setDuration(el.duration);
@@ -487,8 +571,14 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
         }
       }
     };
-    const onEnded = () => advanceSyncIfPossible();
+    const onEnded = () => {
+      clearStallTimer();
+      advanceSyncIfPossible();
+    };
+    const onStalled = () => scheduleStallRecovery();
+    const onWaiting = () => scheduleStallRecovery();
     const onError = () => {
+      clearStallTimer();
       const mediaErr = el.error;
       if (!mediaErr) return;
       const cur = queueRef.current[currentIndexRef.current];
@@ -502,27 +592,34 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
         });
       } else {
         setPlaying(false);
-        setPlaybackError(`Audio error code ${mediaErr.code}`);
+        setPlaybackError(`Audio error code ${mediaErr.code} — tap Play to retry`);
       }
     };
 
     el.addEventListener('play', onPlay);
+    el.addEventListener('playing', onPlaying);
     el.addEventListener('pause', onPause);
     el.addEventListener('timeupdate', onTime);
     el.addEventListener('loadedmetadata', onMeta);
     el.addEventListener('durationchange', onMeta);
     el.addEventListener('ended', onEnded);
+    el.addEventListener('stalled', onStalled);
+    el.addEventListener('waiting', onWaiting);
     el.addEventListener('error', onError);
     return () => {
+      clearStallTimer();
       el.removeEventListener('play', onPlay);
+      el.removeEventListener('playing', onPlaying);
       el.removeEventListener('pause', onPause);
       el.removeEventListener('timeupdate', onTime);
       el.removeEventListener('loadedmetadata', onMeta);
       el.removeEventListener('durationchange', onMeta);
       el.removeEventListener('ended', onEnded);
+      el.removeEventListener('stalled', onStalled);
+      el.removeEventListener('waiting', onWaiting);
       el.removeEventListener('error', onError);
     };
-  }, [advanceSyncIfPossible, tryOfflineFallback]);
+  }, [advanceSyncIfPossible, clearStallTimer, tryOfflineFallback]);
 
   // Auto-pause music whenever MediaTheater begins playing a video.
   useEffect(() => {
@@ -598,7 +695,12 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
 
       const firstTrack = nextQueue[nextIdx];
       if (firstTrack) {
-        syncSwappedTrackIdRef.current = firstTrack.id;
+        const active = queueRef.current[currentIndexRef.current];
+        if (!active || active.id !== firstTrack.id || active.source !== firstTrack.source) {
+          syncSwappedTrackIdRef.current = firstTrack.id;
+        } else {
+          syncSwappedTrackIdRef.current = null;
+        }
         startTrackImmediately(firstTrack);
       }
 
@@ -874,9 +976,9 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
       <audio
         ref={audioRef}
         data-testid="global-audio-element"
-        preload="metadata"
+        preload="auto"
         playsInline
-        className="hidden"
+        className="sr-only"
       />
       {children}
     </AudioPlayerContext.Provider>
