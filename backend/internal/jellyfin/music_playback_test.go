@@ -90,3 +90,42 @@ func TestMatchItemWithAltTitles(t *testing.T) {
 		t.Fatalf("alt title match = %q, %v; want e1, true", got, ok)
 	}
 }
+
+func TestListAllMusicTracksPaginates(t *testing.T) {
+	pagesRequested := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/Users":
+			_, _ = w.Write([]byte(`[{"Id":"user-1","Name":"Test"}]`))
+		case "/Users/user-1/Items":
+			pagesRequested++
+			start := r.URL.Query().Get("StartIndex")
+			var items []string
+			if start == "0" {
+				for i := 0; i < 200; i++ {
+					items = append(items, `{"Id":"tr-p1","Name":"P1","Type":"Audio","MediaType":"Audio","ImageTags":{"Primary":"img1"}}`)
+				}
+			} else {
+				for i := 0; i < 6; i++ {
+					items = append(items, `{"Id":"tr-p2","Name":"P2","Type":"Audio","MediaType":"Audio","ImageTags":{"Primary":"img2"}}`)
+				}
+			}
+			_, _ = w.Write([]byte(`{"Items":[` + strings.Join(items, ",") + `],"TotalRecordCount":206}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	c := NewClient()
+	tracks, err := c.ListAllMusicTracks(context.Background(), Config{InternalURL: srv.URL, APIKey: "k"}, "", 5000)
+	if err != nil {
+		t.Fatalf("ListAllMusicTracks: %v", err)
+	}
+	if len(tracks) != 206 {
+		t.Fatalf("got %d tracks, want 206", len(tracks))
+	}
+	if pagesRequested != 2 {
+		t.Fatalf("pagesRequested = %d, want 2", pagesRequested)
+	}
+}

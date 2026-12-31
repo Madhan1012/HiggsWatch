@@ -382,6 +382,30 @@ func (c *Client) ListMusicTracks(ctx context.Context, cfg Config, q string, limi
 	return mapMusicTracks(resp.Items), resp.Total, nil
 }
 
+// ListAllMusicTracks paginates ListMusicTracks in chunks of 200 (up to maxItems)
+// so callers merging/deduplicating across sources never miss tracks past page 1.
+func (c *Client) ListAllMusicTracks(ctx context.Context, cfg Config, q string, maxItems int) ([]MusicTrack, error) {
+	if maxItems <= 0 {
+		maxItems = 5000
+	}
+	const pageSize = 200
+	var all []MusicTrack
+	for offset := 0; offset < maxItems; offset += pageSize {
+		batch, total, err := c.ListMusicTracks(ctx, cfg, q, pageSize, offset)
+		if err != nil {
+			if len(all) > 0 {
+				return all, nil
+			}
+			return nil, err
+		}
+		all = append(all, batch...)
+		if len(batch) < pageSize || (total > 0 && len(all) >= total) {
+			break
+		}
+	}
+	return all, nil
+}
+
 func mapMusicTracks(items []musicItemRaw) []MusicTrack {
 	out := make([]MusicTrack, 0, len(items))
 	for _, it := range items {

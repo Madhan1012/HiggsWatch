@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"higgswatch/internal/db"
+	"higgswatch/internal/jellyfin"
 	"higgswatch/internal/service"
 )
 
@@ -114,5 +115,10 @@ func TestJellyfinProxyManifestRewriteAndRange(t *testing.T) {
 	mux.ServeHTTP(recImg, httptest.NewRequest(http.MethodGet, "/api/v1/jellyfin/music/image/alb1", nil))
 	if recImg.Code != http.StatusOK || recImg.Body.String() != "JPEGDATA" || !strings.Contains(recImg.Header().Get("Cache-Control"), "max-age=86400") {
 		t.Fatalf("music image status=%d cc=%q", recImg.Code, recImg.Header().Get("Cache-Control"))
+	}
+
+	// 6. jellyfinBaseURL falls back to PublicURL when InternalURL is empty.
+	if got := jellyfinBaseURL(jellyfin.Config{PublicURL: "https://example.ts.net:8096/"}); got != "https://example.ts.net:8096" {
+		t.Fatalf("jellyfinBaseURL PublicURL fallback = %q", got)
 	}
 }

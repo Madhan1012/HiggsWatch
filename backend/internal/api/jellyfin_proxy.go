@@ -43,11 +43,13 @@ func (h *Handler) requireJellyfinStreamConfig(w http.ResponseWriter) (jellyfin.C
 }
 
 func jellyfinBaseURL(cfg jellyfin.Config) string {
-	u := strings.TrimRight(strings.TrimSpace(cfg.InternalURL), "/")
-	if u == "" {
-		return "http://127.0.0.1:8096"
+	if u := strings.TrimRight(strings.TrimSpace(cfg.InternalURL), "/"); u != "" {
+		return u
 	}
-	return u
+	if u := strings.TrimRight(strings.TrimSpace(cfg.PublicURL), "/"); u != "" {
+		return u
+	}
+	return "http://127.0.0.1:8096"
 }
 
 func attachJellyfinAuth(req *http.Request, apiKey string) {

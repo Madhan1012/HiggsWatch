@@ -206,7 +206,7 @@ func (h *Handler) handleMusicPlaylistTracks(w http.ResponseWriter, r *http.Reque
 		}
 		out := localTracksToDTOs(tracks)
 		if jfActive {
-			if jfRaw, _, err := h.jellyClient().ListMusicTracks(r.Context(), h.jellyCfg(), "", 5000, 0); err == nil {
+			if jfRaw, err := h.jellyClient().ListAllMusicTracks(r.Context(), h.jellyCfg(), "", 5000); err == nil {
 				out = enrichLocalTracksWithJellyfinArt(out, jellyfinTracksToDTOs(jfRaw))
 			}
 		}
@@ -355,7 +355,7 @@ func (h *Handler) handleMusicTracks(w http.ResponseWriter, r *http.Request) {
 
 	if wantJF && wantLocal {
 		var jfDTOs []musicTrackDTO
-		if tracks, _, err := h.jellyClient().ListMusicTracks(r.Context(), h.jellyCfg(), q, 5000, 0); err == nil {
+		if tracks, err := h.jellyClient().ListAllMusicTracks(r.Context(), h.jellyCfg(), q, 5000); err == nil {
 			jfDTOs = jellyfinTracksToDTOs(tracks)
 		}
 		var localDTOs []musicTrackDTO
