@@ -1,10 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertCircle,
   Download,
   HardDrive,
   Loader2,
+  Smartphone,
   Trash2,
   X,
 } from 'lucide-react';
@@ -12,16 +13,33 @@ import {
   apiClient,
   type PartMangaCacheStatus,
 } from '../services/api';
+import {
+  deleteDeviceCachedChapters,
+  downloadChaptersToDevice,
+  getDeviceStorageEstimate,
+  isMobileDevice,
+  type DeviceDownloadProgress,
+  type DevicePartCacheStatus,
+  type DeviceStorageEstimate,
+} from '../services/offlineManga';
 import type { PartChapter } from '../types/media';
 
 interface SaveOfflinePopoverProps {
   partId: string;
+  mediaId: string;
+  mediaTitle: string;
   partLabel: string;
+  subcategory: string;
+  coverUrl?: string;
+  totalEps?: number | null;
   currentEp: number;
   chapters: PartChapter[];
   cacheStatus: PartMangaCacheStatus | null;
+  deviceCacheStatus: DevicePartCacheStatus | null;
   suwayomiOffline: boolean;
+  serverOffline?: boolean;
   onRefreshStatus: () => void;
+  onRefreshDeviceStatus: () => void;
 }
 
 export function formatCacheBytes(bytes: number): string {
@@ -34,41 +52,65 @@ export function formatCacheBytes(bytes: number): string {
   return `${(mb / 1024).toFixed(2)} GB`;
 }
 
-function formatRangeBadge(status: PartMangaCacheStatus | null): string | null {
-  if (!status || status.cachedCount <= 0) return null;
-  if (status.totalChapters > 0 && status.cachedCount >= status.totalChapters) {
-    return 'Laptop: All';
+function formatRangeBadge(
+  prefix: 'Laptop' | 'Device',
+  cachedCount: number,
+  totalChapters: number,
+  chapterNums: number[]
+): string | null {
+  if (cachedCount <= 0) return null;
+  if (totalChapters > 0 && cachedCount >= totalChapters) {
+    return `${prefix}: All`;
   }
-  const nums = status.cachedChapters
-    .map((c) => c.chapterNum)
-    .filter((n) => n >= 0)
-    .sort((a, b) => a - b);
+  const nums = chapterNums.filter((n) => n >= 0).sort((a, b) => a - b);
   if (nums.length === 0) {
-    return `Laptop: ${status.cachedCount} ch`;
+    return `${prefix}: ${cachedCount} ch`;
   }
   const min = nums[0];
   const max = nums[nums.length - 1];
   if (min === max) {
-    return `Laptop: Ch. ${min}`;
+    return `${prefix}: Ch. ${min}`;
   }
-  return `Laptop: ${min}–${max}`;
+  return `${prefix}: ${min}–${max}`;
 }
 
 export function SaveOfflinePopover({
   partId,
+  mediaId,
+  mediaTitle,
   partLabel,
+  subcategory,
+  coverUrl,
+  totalEps,
   currentEp,
   chapters,
   cacheStatus,
+  deviceCacheStatus,
   suwayomiOffline,
+  serverOffline = false,
   onRefreshStatus,
+  onRefreshDeviceStatus,
 }: SaveOfflinePopoverProps) {
+  const defaultDest: 'device' | 'laptop' = useMemo(
+    () => (isMobileDevice() || serverOffline ? 'device' : 'laptop'),
+    [serverOffline]
+  );
+
   const [open, setOpen] = useState(false);
+  const [destination, setDestination] = useState<'device' | 'laptop'>(defaultDest);
   const [mode, setMode] = useState<'all' | 'range'>('range');
   const [fromDraft, setFromDraft] = useState('');
   const [toDraft, setToDraft] = useState('');
   const [busy, setBusy] = useState<'start' | 'cancel' | 'delete' | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [deviceProgress, setDeviceProgress] = useState<DeviceDownloadProgress | null>(null);
+  const [storageEst, setStorageEst] = useState<DeviceStorageEstimate | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    if (!open || destination !== 'device') return;
+    void getDeviceStorageEstimate().then(setStorageEst);
+  }, [open, destination, deviceCacheStatus?.totalBytes]);
 
   const numberedChapters = useMemo(
     () =>
@@ -78,10 +120,30 @@ export function SaveOfflinePopover({
     [chapters]
   );
 
-  const job = cacheStatus?.job ?? null;
-  const isDownloading = Boolean(job?.active);
-  const cachedCount = cacheStatus?.cachedCount ?? 0;
-  const badgeText = formatRangeBadge(cacheStatus);
+  const laptopJob = cacheStatus?.job ?? null;
+  const isLaptopDownloading = Boolean(laptopJob?.active);
+  const isDeviceDownloading = Boolean(deviceProgress?.active);
+  const isAnyDownloading = isLaptopDownloading || isDeviceDownloading;
+
+  const laptopCount = cacheStatus?.cachedCount ?? 0;
+  const deviceCount = deviceCacheStatus?.cachedCount ?? 0;
+
+  const laptopBadge = formatRangeBadge(
+    'Laptop',
+    laptopCount,
+    cacheStatus?.totalChapters ?? chapters.length,
+    (cacheStatus?.cachedChapters ?? []).map((c) => c.chapterNum)
+  );
+  const deviceBadge = formatRangeBadge(
+    'Device',
+    deviceCount,
+    chapters.length,
+    (deviceCacheStatus?.cachedChapters ?? []).map((c) => c.chapterNum)
+  );
+
+  const activeBadge = isMobileDevice()
+    ? deviceBadge ?? laptopBadge
+    : laptopBadge ?? deviceBadge;
 
   const applyQuickChip = (kind: 'next10' | 'next25' | 'unread') => {
     setMode('range');
@@ -126,6 +188,39 @@ export function SaveOfflinePopover({
       setLocalError('Enter a valid chapter range (From ≤ To).');
       return;
     }
+
+    if (destination === 'device') {
+      const controller = new AbortController();
+      abortRef.current = controller;
+      setBusy('start');
+      try {
+        await downloadChaptersToDevice({
+          partId,
+          mediaId,
+          title: mediaTitle,
+          partLabel,
+          subcategory,
+          coverUrl,
+          totalEps,
+          currentEp,
+          chapters,
+          scope: mode,
+          from: mode === 'range' ? parsedRange.from : undefined,
+          to: mode === 'range' ? parsedRange.to : undefined,
+          signal: controller.signal,
+          onProgress: (p) => setDeviceProgress(p),
+        });
+        onRefreshDeviceStatus();
+        void getDeviceStorageEstimate().then(setStorageEst);
+      } catch (err) {
+        setLocalError(err instanceof Error ? err.message : 'Device download failed.');
+      } finally {
+        abortRef.current = null;
+        setBusy(null);
+      }
+      return;
+    }
+
     setBusy('start');
     try {
       await apiClient.partSuwayomiCacheStart(
@@ -143,6 +238,10 @@ export function SaveOfflinePopover({
   };
 
   const handleCancel = async () => {
+    if (destination === 'device' || isDeviceDownloading) {
+      abortRef.current?.abort();
+      return;
+    }
     setBusy('cancel');
     setLocalError(null);
     try {
@@ -159,13 +258,24 @@ export function SaveOfflinePopover({
     setBusy('delete');
     setLocalError(null);
     try {
-      await apiClient.partSuwayomiCacheDelete(
-        partId,
-        onlyRange && parsedRange.valid
-          ? { from: parsedRange.from, to: parsedRange.to }
-          : undefined
-      );
-      onRefreshStatus();
+      if (destination === 'device') {
+        await deleteDeviceCachedChapters(
+          partId,
+          onlyRange && parsedRange.valid
+            ? { from: parsedRange.from, to: parsedRange.to }
+            : undefined
+        );
+        onRefreshDeviceStatus();
+        void getDeviceStorageEstimate().then(setStorageEst);
+      } else {
+        await apiClient.partSuwayomiCacheDelete(
+          partId,
+          onlyRange && parsedRange.valid
+            ? { from: parsedRange.from, to: parsedRange.to }
+            : undefined
+        );
+        onRefreshStatus();
+      }
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : 'Remove failed.');
     } finally {
@@ -173,9 +283,34 @@ export function SaveOfflinePopover({
     }
   };
 
-  const buttonLabel = isDownloading
-    ? `Saving ${job?.completedChapters ?? 0}/${job?.totalChapters ?? 0}`
-    : badgeText ?? 'Save Offline';
+  const activeJob = destination === 'device' ? deviceProgress : laptopJob;
+  const activeDownloading = destination === 'device' ? isDeviceDownloading : isLaptopDownloading;
+  const activeCount = destination === 'device' ? deviceCount : laptopCount;
+  const activeBytes =
+    destination === 'device'
+      ? deviceCacheStatus?.totalBytes ?? 0
+      : cacheStatus?.totalBytes ?? 0;
+
+  const buttonLabel = isDeviceDownloading
+    ? `Saving ${deviceProgress?.completedChapters ?? 0}/${deviceProgress?.totalChapters ?? 0}`
+    : isLaptopDownloading
+    ? `Saving ${laptopJob?.completedChapters ?? 0}/${laptopJob?.totalChapters ?? 0}`
+    : activeBadge ?? 'Save Offline';
+
+  const canDownloadDevice =
+    !isDeviceDownloading &&
+    busy === null &&
+    !serverOffline &&
+    chapters.length > 0 &&
+    (mode === 'all' || parsedRange.valid);
+
+  const canDownloadLaptop =
+    !isLaptopDownloading &&
+    busy === null &&
+    !serverOffline &&
+    !suwayomiOffline &&
+    chapters.length > 0 &&
+    (mode === 'all' || parsedRange.valid);
 
   return (
     <>
@@ -185,12 +320,14 @@ export function SaveOfflinePopover({
         onClick={handleOpen}
         className="tv-btn-glass inline-flex min-h-[40px] sm:min-h-0 h-9 items-center gap-1.5 rounded-full px-3.5 text-[12px] font-semibold cursor-pointer whitespace-nowrap"
         style={{
-          color: badgeText || isDownloading ? 'var(--label)' : 'var(--label-2)',
+          color: activeBadge || isAnyDownloading ? 'var(--label)' : 'var(--label-2)',
         }}
       >
-        {isDownloading ? (
+        {isAnyDownloading ? (
           <Loader2 className="h-3.5 w-3.5 animate-spin" />
-        ) : badgeText ? (
+        ) : deviceBadge && isMobileDevice() ? (
+          <Smartphone className="h-3.5 w-3.5" />
+        ) : activeBadge ? (
           <HardDrive className="h-3.5 w-3.5" />
         ) : (
           <Download className="h-3.5 w-3.5" />
@@ -208,7 +345,7 @@ export function SaveOfflinePopover({
             <div
               role="dialog"
               aria-modal="true"
-              aria-label="Save Offline to Laptop Disk"
+              aria-label="Save Offline"
               data-testid="save-offline-popover"
               onClick={(e) => e.stopPropagation()}
               className="tv-vibrancy-strong w-full max-w-md space-y-4 rounded-t-[24px] p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:rounded-[22px] sm:pb-5"
@@ -221,13 +358,13 @@ export function SaveOfflinePopover({
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <h3 className="font-display text-[17px] font-bold">
-                    Save Offline · Laptop Disk
+                    Save Offline
                   </h3>
                   <p className="mt-0.5 text-[12px]" style={{ color: 'var(--label-2)' }}>
                     {partLabel} ·{' '}
-                    {cachedCount > 0
-                      ? `${cachedCount}/${cacheStatus?.totalChapters ?? chapters.length} cached (${formatCacheBytes(cacheStatus?.totalBytes ?? 0)})`
-                      : 'No chapters cached yet'}
+                    {activeCount > 0
+                      ? `${activeCount}/${chapters.length} cached (${formatCacheBytes(activeBytes)})`
+                      : 'No chapters cached here yet'}
                   </p>
                 </div>
                 <button
@@ -238,6 +375,65 @@ export function SaveOfflinePopover({
                 >
                   <X className="h-4 w-4" />
                 </button>
+              </div>
+
+              {/* Destination selector: This Device (Airplane Mode) vs Laptop Disk (PC-Offline) */}
+              <div className="space-y-1.5">
+                <span className="text-[11px] font-semibold uppercase tracking-[0.06em]" style={{ color: 'var(--label-3)' }}>
+                  Destination
+                </span>
+                <div
+                  className="grid grid-cols-2 gap-1 rounded-full p-1"
+                  style={{
+                    backgroundColor: 'var(--surface-2)',
+                    border: '1px solid var(--hairline)',
+                  }}
+                >
+                  <button
+                    type="button"
+                    data-testid="save-offline-dest-device"
+                    onClick={() => {
+                      setDestination('device');
+                      setLocalError(null);
+                    }}
+                    className="inline-flex h-8 items-center justify-center gap-1.5 rounded-full px-2 text-[12px] font-semibold transition-colors cursor-pointer"
+                    style={{
+                      backgroundColor:
+                        destination === 'device' ? 'var(--cta-primary-bg)' : 'transparent',
+                      color:
+                        destination === 'device' ? 'var(--cta-primary-fg)' : 'var(--label-2)',
+                    }}
+                  >
+                    <Smartphone className="h-3.5 w-3.5" />
+                    <span>This Device</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="save-offline-dest-laptop"
+                    disabled={serverOffline}
+                    onClick={() => {
+                      setDestination('laptop');
+                      setLocalError(null);
+                    }}
+                    className="inline-flex h-8 items-center justify-center gap-1.5 rounded-full px-2 text-[12px] font-semibold transition-colors cursor-pointer disabled:opacity-45"
+                    style={{
+                      backgroundColor:
+                        destination === 'laptop' ? 'var(--cta-primary-bg)' : 'transparent',
+                      color:
+                        destination === 'laptop' ? 'var(--cta-primary-fg)' : 'var(--label-2)',
+                    }}
+                  >
+                    <HardDrive className="h-3.5 w-3.5" />
+                    <span>Laptop Disk</span>
+                  </button>
+                </div>
+                <p className="text-[11px]" style={{ color: 'var(--label-3)' }}>
+                  {destination === 'device'
+                    ? storageEst && storageEst.quotaBytes > 0
+                      ? `Airplane Mode ready · Device storage: ${formatCacheBytes(storageEst.usageBytes)} / ${formatCacheBytes(storageEst.quotaBytes)}`
+                      : 'Airplane Mode ready · Stored in browser IndexedDB on this device.'
+                    : 'PC-Offline ready · Stored on laptop disk for both Laptop and iPhone.'}
+                </p>
               </div>
 
               {/* Mode toggle */}
@@ -344,13 +540,13 @@ export function SaveOfflinePopover({
                     </label>
                   </div>
                   <p className="text-[11.5px]" style={{ color: 'var(--label-3)' }}>
-                    Includes decimal chapters (e.g. 24.5) automatically and skips chapters already cached.
+                    Includes decimal chapters (e.g. 24.5) automatically and skips chapters already saved.
                   </p>
                 </div>
               )}
 
               {/* Live progress */}
-              {isDownloading && job && (
+              {activeDownloading && activeJob && (
                 <div
                   data-testid="save-offline-progress"
                   className="space-y-2 rounded-[14px] p-3"
@@ -362,9 +558,9 @@ export function SaveOfflinePopover({
                   <div className="flex items-center justify-between gap-2 text-[12.5px] font-semibold">
                     <span className="flex items-center gap-1.5">
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      Ch {job.completedChapters}/{job.totalChapters}
-                      {job.currentChapterPages > 0
-                        ? ` · Page ${job.currentPage}/${job.currentChapterPages}`
+                      Ch {activeJob.completedChapters}/{activeJob.totalChapters}
+                      {activeJob.currentChapterPages > 0
+                        ? ` · Page ${activeJob.currentPage}/${activeJob.currentChapterPages}`
                         : ''}
                     </span>
                     <button
@@ -386,11 +582,11 @@ export function SaveOfflinePopover({
                         width: `${Math.min(
                           100,
                           Math.round(
-                            ((job.completedChapters +
-                              (job.currentChapterPages > 0
-                                ? job.currentPage / job.currentChapterPages
+                            ((activeJob.completedChapters +
+                              (activeJob.currentChapterPages > 0
+                                ? activeJob.currentPage / activeJob.currentChapterPages
                                 : 0)) /
-                              Math.max(1, job.totalChapters)) *
+                              Math.max(1, activeJob.totalChapters)) *
                               100
                           )
                         )}%`,
@@ -402,7 +598,7 @@ export function SaveOfflinePopover({
               )}
 
               {/* Errors */}
-              {(localError || (!isDownloading && job?.error)) && (
+              {(localError || (!activeDownloading && activeJob?.error)) && (
                 <div
                   role="alert"
                   className="flex items-start gap-2 rounded-[12px] px-3 py-2 text-[12px]"
@@ -413,28 +609,22 @@ export function SaveOfflinePopover({
                   }}
                 >
                   <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                  <span>{localError || job?.error}</span>
+                  <span>{localError || activeJob?.error}</span>
                 </div>
               )}
 
-              {suwayomiOffline && !isDownloading && (
+              {destination === 'laptop' && suwayomiOffline && !isLaptopDownloading && (
                 <p className="text-[12px]" style={{ color: '#f59e0b' }}>
-                  PC is currently offline. Cached chapters remain readable; new downloads require Suwayomi on the PC.
+                  PC is currently offline. Cached chapters remain readable; new laptop downloads require Suwayomi on the PC.
                 </p>
               )}
 
-              {/* Actions */}
+              {/* Download button */}
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                 <button
                   type="button"
                   data-testid="save-offline-start-btn"
-                  disabled={
-                    isDownloading ||
-                    busy !== null ||
-                    suwayomiOffline ||
-                    chapters.length === 0 ||
-                    (mode === 'range' && !parsedRange.valid)
-                  }
+                  disabled={destination === 'device' ? !canDownloadDevice : !canDownloadLaptop}
                   onClick={() => void handleStartDownload()}
                   className="tv-btn-primary inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-full px-4 text-[13px] font-semibold cursor-pointer disabled:opacity-50"
                 >
@@ -444,12 +634,18 @@ export function SaveOfflinePopover({
                     <Download className="h-4 w-4" />
                   )}
                   <span>
-                    {mode === 'all' ? 'Download Entire Series' : 'Download Range'}
+                    {destination === 'device'
+                      ? mode === 'all'
+                        ? 'Save Series to Device'
+                        : 'Save Range to Device'
+                      : mode === 'all'
+                      ? 'Download Series to Laptop'
+                      : 'Download Range to Laptop'}
                   </span>
                 </button>
               </div>
 
-              {cachedCount > 0 && (
+              {activeCount > 0 && (
                 <div
                   className="flex flex-wrap items-center justify-between gap-2 border-t pt-3"
                   style={{ borderColor: 'var(--hairline)' }}
@@ -475,7 +671,10 @@ export function SaveOfflinePopover({
                     style={{ color: 'var(--label-2)' }}
                   >
                     <Trash2 className="h-3 w-3" />
-                    <span>Remove Cached Copy ({formatCacheBytes(cacheStatus?.totalBytes ?? 0)})</span>
+                    <span>
+                      Remove {destination === 'device' ? 'Device' : 'Laptop'} Copy (
+                      {formatCacheBytes(activeBytes)})
+                    </span>
                   </button>
                 </div>
               )}

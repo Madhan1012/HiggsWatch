@@ -35,6 +35,7 @@ import {
   matchesSourceAvailability,
   type SourceAvailabilityFilter,
 } from '../utils/playback';
+import { listOfflineMangaSeries } from '../services/offlineManga';
 import { SectionIcon } from './AppleIcons';
 import { HeroBanner } from './HeroBanner';
 import { KanbanBoard } from './KanbanBoard';
@@ -133,6 +134,7 @@ interface CategoryViewProps {
   category: MainCategory;
   state: HiggsWatchState;
   resolvedTheme: ResolvedTheme;
+  serverOffline?: boolean;
   filterRailOpen: boolean;
   onCloseFilterRail?: () => void;
   viewMode?: ViewMode;
@@ -155,6 +157,7 @@ export function CategoryView({
   category,
   state,
   resolvedTheme,
+  serverOffline = false,
   filterRailOpen,
   onCloseFilterRail,
   viewMode: controlledViewMode,
@@ -219,7 +222,21 @@ export function CategoryView({
   const [selectedRating, setSelectedRating] = useState<RatingTier | 'all'>('all');
   const [sourceFilter, setSourceFilter] = useState<SourceAvailabilityFilter>('all');
   const [localMangaOnly, setLocalMangaOnly] = useState(false);
+  const [offlineMangaOnly, setOfflineMangaOnly] = useState(false);
+  const [offlineMangaMediaIds, setOfflineMangaMediaIds] = useState<Set<string>>(new Set());
   const [kanbanMissingCoverOnly, setKanbanMissingCoverOnly] = useState(false);
+
+  useEffect(() => {
+    if (category !== 'manga') return;
+    let cancelled = false;
+    void listOfflineMangaSeries().then((list) => {
+      if (cancelled) return;
+      setOfflineMangaMediaIds(new Set(list.map((s) => s.mediaId)));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [category, serverOffline]);
   const [internalViewMode, setInternalViewMode] = useState<ViewMode>(() =>
     readStoredViewMode(category)
   );
@@ -340,6 +357,9 @@ export function CategoryView({
     if (supportsLocalMangaFilter && localMangaOnly) {
       list = list.filter((entry) => hasSuwayomiSource(entry));
     }
+    if (category === 'manga' && offlineMangaOnly) {
+      list = list.filter((entry) => offlineMangaMediaIds.has(entry.id));
+    }
     return sortEntries(list, sortMode);
   }, [
     baseFilteredEntries,
@@ -347,6 +367,9 @@ export function CategoryView({
     sourceFilter,
     supportsLocalMangaFilter,
     localMangaOnly,
+    category,
+    offlineMangaOnly,
+    offlineMangaMediaIds,
     sortMode,
   ]);
 
@@ -761,6 +784,32 @@ export function CategoryView({
                   <span>Local only</span>
                   <span className="tabular-nums opacity-75">
                     {localMangaCount}
+                  </span>
+                </button>
+              )}
+
+              {category === 'manga' && (offlineMangaMediaIds.size > 0 || serverOffline) && (
+                <button
+                  type="button"
+                  data-testid="manga-offline-filter-toggle"
+                  aria-pressed={offlineMangaOnly}
+                  onClick={() => setOfflineMangaOnly((v) => !v)}
+                  className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-[12px] font-semibold transition-colors cursor-pointer"
+                  style={{
+                    backgroundColor: offlineMangaOnly
+                      ? 'var(--cta-primary-bg)'
+                      : 'var(--surface-2)',
+                    color: offlineMangaOnly
+                      ? 'var(--cta-primary-fg)'
+                      : 'var(--label-2)',
+                    boxShadow: offlineMangaOnly
+                      ? 'none'
+                      : 'inset 0 0 0 1px var(--hairline)',
+                  }}
+                >
+                  <span>Offline Manga</span>
+                  <span className="tabular-nums opacity-75">
+                    {offlineMangaMediaIds.size}
                   </span>
                 </button>
               )}

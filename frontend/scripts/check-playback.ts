@@ -32,6 +32,11 @@ import {
   partitionCategorySectionTabs,
   reorderCategorySections,
 } from '../src/services/storage';
+import {
+  computeNonLoweringProgress,
+  filterChaptersByRange,
+  mergeProgressOutboxRecord,
+} from '../src/services/offlineManga';
 import type { CategorySection, MediaEntry, MediaPart, PartChapter } from '../src/types/media';
 
 let failures = 0;
@@ -420,6 +425,50 @@ check(
   check('reordered anime board sections follow saved order', ordered.map((s) => s.id).join(',') === customAnime.join(','));
   check('reordered anime list primary tabs follow saved order', tabs.primary.map((s) => s.id).join(',') === 'anime-completed,anime-watching,anime-on-hold');
   check('reordered anime list overflow tabs follow saved order', tabs.overflow.map((s) => s.id).join(',') === 'anime-to-watch,anime-rewatch,anime-dropped,anime-bitter');
+}
+
+// Phase 2 offline manga helpers: range filtering (incl. decimals), outbox dedupe, non-lowering progress.
+{
+  const sampleChapters = [
+    { chapterId: 1, chapterNum: -1 },
+    { chapterId: 2, chapterNum: 19 },
+    { chapterId: 3, chapterNum: 20 },
+    { chapterId: 4, chapterNum: 24.5 },
+    { chapterId: 5, chapterNum: 30 },
+    { chapterId: 6, chapterNum: 31 },
+  ];
+  const ranged = filterChaptersByRange(sampleChapters, 'range', 20, 30);
+  check(
+    'offline manga range filter includes decimal 24.5 and excludes extras & out-of-range',
+    ranged.map((c) => c.chapterNum).join(',') === '20,24.5,30'
+  );
+  const all = filterChaptersByRange(sampleChapters, 'all');
+  check('offline manga all scope includes all chapters', all.length === 6);
+
+  check(
+    'offline progress never lowers currentEp',
+    computeNonLoweringProgress(18, 12) === 18 && computeNonLoweringProgress(18, 22.5) === 22.5
+  );
+
+  const m1 = mergeProgressOutboxRecord(null, {
+    partId: 'p1',
+    chapterNum: 14,
+    updatedAt: '2026-12-31T10:00:00Z',
+  });
+  const m2 = mergeProgressOutboxRecord(m1, {
+    partId: 'p1',
+    chapterNum: 11,
+    updatedAt: '2026-12-31T10:05:00Z',
+  });
+  const m3 = mergeProgressOutboxRecord(m2, {
+    partId: 'p1',
+    chapterNum: 19.5,
+    updatedAt: '2026-12-31T10:10:00Z',
+  });
+  check(
+    'progress outbox deduplicates by partId keeping max(currentEp, chapterNum)',
+    m2.chapterNum === 14 && m3.chapterNum === 19.5 && m3.updatedAt === '2026-12-31T10:10:00Z'
+  );
 }
 
 if (failures > 0) {

@@ -7,9 +7,11 @@ import {
   HardDrive,
   Loader2,
   RefreshCw,
+  Smartphone,
   Unlink,
 } from 'lucide-react';
 import type { PartMangaCacheStatus } from '../services/api';
+import type { DevicePartCacheStatus } from '../services/offlineManga';
 import type { PartChapter } from '../types/media';
 import {
   isChapterRead,
@@ -19,7 +21,12 @@ import { SaveOfflinePopover } from './SaveOfflinePopover';
 
 interface MangaChapterListProps {
   partId?: string;
+  mediaId?: string;
+  mediaTitle?: string;
   partLabel: string;
+  subcategory?: string;
+  coverUrl?: string;
+  totalEps?: number | null;
   currentEp: number;
   chapters: PartChapter[];
   continueChapter: PartChapter | null;
@@ -32,13 +39,21 @@ interface MangaChapterListProps {
   onRefresh: () => void;
   onUnlink: () => void;
   cacheStatus?: PartMangaCacheStatus | null;
+  deviceCacheStatus?: DevicePartCacheStatus | null;
   suwayomiOffline?: boolean;
+  serverOffline?: boolean;
   onRefreshCacheStatus?: () => void;
+  onRefreshDeviceCacheStatus?: () => void;
 }
 
 export function MangaChapterList({
   partId,
+  mediaId = '',
+  mediaTitle = '',
   partLabel,
+  subcategory = 'Manga',
+  coverUrl,
+  totalEps = null,
   currentEp,
   chapters,
   continueChapter,
@@ -51,14 +66,22 @@ export function MangaChapterList({
   onRefresh,
   onUnlink,
   cacheStatus = null,
+  deviceCacheStatus = null,
   suwayomiOffline = false,
+  serverOffline = false,
   onRefreshCacheStatus,
+  onRefreshDeviceCacheStatus,
 }: MangaChapterListProps) {
   const [newestFirst, setNewestFirst] = useState(false);
 
   const cachedChapterSet = useMemo(
     () => new Set<number>(cacheStatus?.cachedChapterIds ?? []),
     [cacheStatus?.cachedChapterIds]
+  );
+
+  const deviceCachedChapterSet = useMemo(
+    () => new Set<number>(deviceCacheStatus?.cachedChapterIds ?? []),
+    [deviceCacheStatus?.cachedChapterIds]
   );
 
   const { numbered, extras } = useMemo(
@@ -132,15 +155,23 @@ export function MangaChapterList({
             </button>
           )}
 
-          {partId && onRefreshCacheStatus && (
+          {partId && onRefreshCacheStatus && onRefreshDeviceCacheStatus && (
             <SaveOfflinePopover
               partId={partId}
+              mediaId={mediaId}
+              mediaTitle={mediaTitle}
               partLabel={partLabel}
+              subcategory={subcategory}
+              coverUrl={coverUrl}
+              totalEps={totalEps}
               currentEp={currentEp}
               chapters={chapters}
               cacheStatus={cacheStatus}
+              deviceCacheStatus={deviceCacheStatus}
               suwayomiOffline={suwayomiOffline}
+              serverOffline={serverOffline}
               onRefreshStatus={onRefreshCacheStatus}
+              onRefreshDeviceStatus={onRefreshDeviceCacheStatus}
             />
           )}
 
@@ -247,8 +278,11 @@ export function MangaChapterList({
           {displayNumbered.map((ch) => {
             const read = isChapterRead(ch, currentEp);
             const isNext = continueChapter?.chapterId === ch.chapterId;
-            const isCached = cachedChapterSet.has(ch.chapterId);
-            const unavailableOffline = suwayomiOffline && !isCached;
+            const isDeviceCached = deviceCachedChapterSet.has(ch.chapterId);
+            const isLaptopCached = cachedChapterSet.has(ch.chapterId);
+            const unavailableOffline =
+              (serverOffline && !isDeviceCached) ||
+              (suwayomiOffline && !isLaptopCached && !isDeviceCached);
             return (
               <button
                 key={ch.chapterId}
@@ -302,7 +336,22 @@ export function MangaChapterList({
                 </div>
 
                 <div className="flex shrink-0 items-center gap-2">
-                  {isCached && (
+                  {isDeviceCached && (
+                    <span
+                      data-testid={`chapter-device-cached-badge-${ch.chapterId}`}
+                      title="Saved on this device (readable in Airplane Mode)"
+                      className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-semibold"
+                      style={{
+                        backgroundColor: 'var(--surface)',
+                        color: 'var(--label)',
+                        boxShadow: 'inset 0 0 0 1px var(--hairline-strong)',
+                      }}
+                    >
+                      <Smartphone className="h-2.5 w-2.5" />
+                      <span>Device</span>
+                    </span>
+                  )}
+                  {isLaptopCached && !isDeviceCached && (
                     <span
                       data-testid={`chapter-cached-badge-${ch.chapterId}`}
                       title="Cached on laptop disk (readable when PC is offline)"
@@ -325,7 +374,7 @@ export function MangaChapterList({
                         color: '#f59e0b',
                       }}
                     >
-                      PC offline
+                      {serverOffline ? 'Offline' : 'PC offline'}
                     </span>
                   )}
                   {ch.pageCount > 0 && (

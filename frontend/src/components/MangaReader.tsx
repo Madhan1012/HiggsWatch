@@ -14,6 +14,10 @@ import {
   X,
 } from 'lucide-react';
 import { apiClient } from '../services/api';
+import {
+  getCompleteOfflineChapter,
+  getOfflinePageBlob,
+} from '../services/offlineManga';
 import type { PartChapter } from '../types/media';
 import {
   chapterResumeKey,
@@ -154,6 +158,9 @@ export default function MangaReader({
   const [retryMap, setRetryMap] = useState<Record<number, number>>({});
   const [failedPages, setFailedPages] = useState<Record<number, boolean>>({});
   const [loadedPages, setLoadedPages] = useState<Record<number, boolean>>({});
+  const [offlineChapterMode, setOfflineChapterMode] = useState(false);
+  const [offlineBlobUrls, setOfflineBlobUrls] = useState<Record<number, string>>({});
+  const offlineBlobUrlsRef = useRef<Map<number, string>>(new Map());
 
   // Cache natural aspect ratios (height/width) per page index so unmounted
   // strip pages keep their exact height and never cause scroll jumps.
@@ -288,10 +295,31 @@ export default function MangaReader({
     };
   }, [open]);
 
-  // Fetch chapter page count when chapter changes.
+  // Helper to revoke all active IndexedDB object URLs immediately.
+  const revokeAllOfflineBlobUrls = useCallback(() => {
+    for (const url of offlineBlobUrlsRef.current.values()) {
+      URL.revokeObjectURL(url);
+    }
+    offlineBlobUrlsRef.current.clear();
+    setOfflineBlobUrls({});
+  }, []);
+
+  // Always revoke all blob URLs on unmount or when reader closes.
+  useEffect(() => {
+    if (!open) {
+      revokeAllOfflineBlobUrls();
+    }
+    return () => {
+      revokeAllOfflineBlobUrls();
+    };
+  }, [open, revokeAllOfflineBlobUrls]);
+
+  // Fetch chapter page count (IndexedDB first for Airplane Mode, then laptop/Suwayomi API).
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
+    revokeAllOfflineBlobUrls();
+    setOfflineChapterMode(false);
     setLoadingPages(true);
     setLoadError(null);
     setPageCount(0);
@@ -308,30 +336,104 @@ export default function MangaReader({
     const key = chapterResumeKey(partId, chapter);
     const resumeIdx = saved && saved.chapterKey === key ? saved.pageIndex : 0;
 
-    void apiClient
-      .suwayomiChapterPages(chapter.chapterId)
-      .then((res) => {
-        if (cancelled) return;
-        const count = Math.max(0, res.pageCount || 0);
-        const clampedResume =
-          count > 0 ? Math.min(Math.max(0, resumeIdx), count - 1) : 0;
+    void (async () => {
+      // 1. Check on-device IndexedDB first (works in Airplane Mode).
+      const localCh = await getCompleteOfflineChapter(chapter.chapterId);
+      if (cancelled) return;
+      if (localCh && localCh.pageCount > 0) {
+        const count = localCh.pageCount;
+        const clampedResume = Math.min(Math.max(0, resumeIdx), count - 1);
+        setOfflineChapterMode(true);
         setPageCount(count);
         setCurrentPage(clampedResume);
         currentPageRef.current = clampedResume;
         setLoadingPages(false);
-      })
-      .catch((err) => {
+        return;
+      }
+
+      // 2. Fall back to laptop API (which serves laptop disk cache first, then PC Suwayomi).
+      try {
+        const res = await apiClient.suwayomiChapterPages(chapter.chapterId);
+        if (cancelled) return;
+        const count = Math.max(0, res.pageCount || 0);
+        const clampedResume =
+          count > 0 ? Math.min(Math.max(0, resumeIdx), count - 1) : 0;
+        setOfflineChapterMode(false);
+        setPageCount(count);
+        setCurrentPage(clampedResume);
+        currentPageRef.current = clampedResume;
+        setLoadingPages(false);
+      } catch (err) {
         if (cancelled) return;
         setLoadError(
-          err instanceof Error ? err.message : 'Unable to load chapter pages from Suwayomi.'
+          err instanceof Error
+            ? err.message
+            : 'Unable to load chapter pages from Suwayomi.'
         );
         setLoadingPages(false);
-      });
+      }
+    })();
 
     return () => {
       cancelled = true;
     };
-  }, [open, partId, chapter.chapterId, chapter.title, chapter.chapterUrl]);
+  }, [open, partId, chapter.chapterId, chapter.title, chapter.chapterUrl, revokeAllOfflineBlobUrls]);
+
+  // Sliding-window IndexedDB objectURL lifecycle: create URL.createObjectURL ONLY for
+  // pages inside the active window and revoke immediately when a page leaves the window.
+  useEffect(() => {
+    if (!open || !offlineChapterMode || loadingPages || pageCount <= 0) return;
+    const winStart =
+      mode === 'strip'
+        ? Math.max(0, currentPage - STRIP_WINDOW_BEHIND)
+        : Math.max(0, currentPage);
+    const winEnd =
+      mode === 'strip'
+        ? Math.min(pageCount - 1, currentPage + STRIP_WINDOW_AHEAD)
+        : Math.min(pageCount - 1, currentPage + 2);
+
+    // 1. Revoke any page URL that has left the sliding window.
+    let changed = false;
+    for (const [idx, url] of Array.from(offlineBlobUrlsRef.current.entries())) {
+      if (idx < winStart || idx > winEnd) {
+        URL.revokeObjectURL(url);
+        offlineBlobUrlsRef.current.delete(idx);
+        changed = true;
+      }
+    }
+    if (changed) {
+      setOfflineBlobUrls(Object.fromEntries(offlineBlobUrlsRef.current));
+    }
+
+    // 2. Load Blobs from IndexedDB for missing pages in [winStart, winEnd].
+    let cancelled = false;
+    const missing: number[] = [];
+    for (let i = winStart; i <= winEnd; i++) {
+      if (!offlineBlobUrlsRef.current.has(i)) {
+        missing.push(i);
+      }
+    }
+    if (missing.length === 0) return;
+
+    void Promise.all(
+      missing.map(async (idx) => {
+        const blob = await getOfflinePageBlob(chapter.chapterId, idx);
+        if (cancelled || !blob) return;
+        // Guard against duplicate loads or window drift while reading IDB.
+        if (offlineBlobUrlsRef.current.has(idx)) return;
+        const url = URL.createObjectURL(blob);
+        offlineBlobUrlsRef.current.set(idx, url);
+      })
+    ).then(() => {
+      if (!cancelled) {
+        setOfflineBlobUrls(Object.fromEntries(offlineBlobUrlsRef.current));
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [open, offlineChapterMode, loadingPages, pageCount, currentPage, mode, chapter.chapterId]);
 
   // Persist reading position as the user reads.
   useEffect(() => {
@@ -424,9 +526,9 @@ export default function MangaReader({
     }
   }, [open, loadingPages, pageCount, currentPage, loadedPages, triggerLastPageOnce]);
 
-  // Paged RTL: preload only next 2 pages (never triggers read state).
+  // Paged RTL: preload only next 2 pages (never triggers read state; skipped in offline mode since sliding window prepares them).
   useEffect(() => {
-    if (!open || mode !== 'rtl' || loadingPages || pageCount <= 0) return;
+    if (!open || mode !== 'rtl' || offlineChapterMode || loadingPages || pageCount <= 0) return;
     const preloads: HTMLImageElement[] = [];
     for (let offset = 1; offset <= 2; offset++) {
       const idx = currentPage + offset;
@@ -821,9 +923,17 @@ export default function MangaReader({
                           <span>Retry page {idx + 1}</span>
                         </button>
                       </div>
+                    ) : offlineChapterMode && !offlineBlobUrls[idx] ? (
+                      <div className="flex min-h-[260px] items-center justify-center bg-black">
+                        <Loader2 className="h-5 w-5 animate-spin text-white/40" />
+                      </div>
                     ) : (
                       <img
-                        src={pageImageUrl(chapter.chapterId, idx, retryNonce)}
+                        src={
+                          offlineChapterMode
+                            ? offlineBlobUrls[idx]
+                            : pageImageUrl(chapter.chapterId, idx, retryNonce)
+                        }
                         alt={`Page ${idx + 1}`}
                         decoding="async"
                         draggable={false}
@@ -912,14 +1022,22 @@ export default function MangaReader({
                 <span>Retry page {currentPage + 1}</span>
               </button>
             </div>
+          ) : offlineChapterMode && !offlineBlobUrls[currentPage] ? (
+            <div className="flex items-center justify-center">
+              <Loader2 className="h-6 w-6 animate-spin text-white/50" />
+            </div>
           ) : (
             <img
-              key={`${chapter.chapterId}-${currentPage}-${retryMap[currentPage] ?? 0}`}
-              src={pageImageUrl(
-                chapter.chapterId,
-                currentPage,
-                retryMap[currentPage] ?? 0
-              )}
+              key={`${chapter.chapterId}-${currentPage}-${retryMap[currentPage] ?? 0}-${offlineChapterMode ? 'idb' : 'net'}`}
+              src={
+                offlineChapterMode
+                  ? offlineBlobUrls[currentPage]
+                  : pageImageUrl(
+                      chapter.chapterId,
+                      currentPage,
+                      retryMap[currentPage] ?? 0
+                    )
+              }
               alt={`Page ${currentPage + 1}`}
               decoding="async"
               draggable={false}

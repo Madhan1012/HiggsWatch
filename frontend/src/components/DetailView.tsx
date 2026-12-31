@@ -44,6 +44,12 @@ import {
 import { CoverArt, clearSuwayomiFailedCovers } from './Artwork';
 import { apiClient, type JellyfinCandidate, type PartMangaCacheStatus, type YouTubeCandidate, type YouTubePreviewResponse } from '../services/api';
 import {
+  getPartDeviceCacheStatus,
+  listOfflinePartChapters,
+  queueOfflineMangaProgress,
+  type DevicePartCacheStatus,
+} from '../services/offlineManga';
+import {
   clearPendingLaunch,
   formatEpisodeLabel,
   getSuwayomiCoverProxyUrl,
@@ -80,6 +86,7 @@ interface DetailViewProps {
   entry: MediaEntry;
   state: HiggsWatchState;
   resolvedTheme: ResolvedTheme;
+  serverOffline?: boolean;
   onBack: () => void;
   onOpenEditModal: () => void;
   onDeleteEntry: (entryId: string) => void;
@@ -134,6 +141,7 @@ export function DetailView({
   entry,
   state,
   resolvedTheme,
+  serverOffline = false,
   onBack,
   onOpenEditModal,
   onDeleteEntry,
@@ -231,6 +239,7 @@ export function DetailView({
   const [confirmMangaComplete, setConfirmMangaComplete] = useState(false);
   const [readingChapter, setReadingChapter] = useState<PartChapter | null>(null);
   const [mangaCacheStatus, setMangaCacheStatus] = useState<PartMangaCacheStatus | null>(null);
+  const [deviceCacheStatus, setDeviceCacheStatus] = useState<DevicePartCacheStatus | null>(null);
   const markedChaptersRef = useRef<Set<number>>(new Set());
 
   useEffect(() => {
@@ -329,7 +338,7 @@ export function DetailView({
     entry.category === 'manga' ? activePart?.suwayomiLink?.mangaId ?? 0 : 0;
 
   const refreshMangaCacheStatus = React.useCallback(async () => {
-    if (entry.category !== 'manga' || !activePart?.suwayomiLink) {
+    if (entry.category !== 'manga' || !activePart?.suwayomiLink || serverOffline) {
       setMangaCacheStatus(null);
       return;
     }
@@ -339,11 +348,21 @@ export function DetailView({
     } catch {
       // Non-fatal
     }
-  }, [entry.category, activePart?.id, activePart?.suwayomiLink]);
+  }, [entry.category, activePart?.id, activePart?.suwayomiLink, serverOffline]);
+
+  const refreshDeviceCacheStatus = React.useCallback(async () => {
+    if (entry.category !== 'manga' || !activePart) {
+      setDeviceCacheStatus(null);
+      return;
+    }
+    const st = await getPartDeviceCacheStatus(activePart.id);
+    setDeviceCacheStatus(st);
+  }, [entry.category, activePart?.id]);
 
   useEffect(() => {
     void refreshMangaCacheStatus();
-  }, [refreshMangaCacheStatus]);
+    void refreshDeviceCacheStatus();
+  }, [refreshMangaCacheStatus, refreshDeviceCacheStatus]);
 
   useEffect(() => {
     if (!mangaCacheStatus?.job?.active) return;
@@ -353,9 +372,10 @@ export function DetailView({
     return () => window.clearInterval(timer);
   }, [mangaCacheStatus?.job?.active, refreshMangaCacheStatus]);
 
-  // Load cached local chapters and auto-sync when opening a linked manga part.
+  // Load cached local chapters and auto-sync when opening a linked manga part
+  // (falls back to on-device IndexedDB chapters in Airplane Mode).
   useEffect(() => {
-    if (entry.category !== 'manga' || !activePart || !activePart.suwayomiLink) {
+    if (entry.category !== 'manga' || !activePart) {
       setMangaChapters([]);
       setMangaSyncError(null);
       setMangaSyncing(false);
@@ -364,6 +384,26 @@ export function DetailView({
     }
     let cancelled = false;
     const partId = activePart.id;
+
+    if (serverOffline) {
+      setMangaSyncError(null);
+      setMangaSyncing(false);
+      void listOfflinePartChapters(partId).then((chs) => {
+        if (!cancelled) setMangaChapters(chs);
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    if (!activePart.suwayomiLink) {
+      setMangaChapters([]);
+      setMangaSyncError(null);
+      setMangaSyncing(false);
+      setMangaClampNotice(null);
+      return;
+    }
+
     setMangaSyncError(null);
     setMangaSyncing(true);
 
@@ -374,8 +414,12 @@ export function DetailView({
           setMangaChapters(res.chapters ?? []);
         }
       })
-      .catch(() => {
-        // Non-fatal; sync below will attempt refresh or surface error.
+      .catch(async () => {
+        // Fallback to on-device IndexedDB chapters if laptop API is unreachable.
+        const offlineChs = await listOfflinePartChapters(partId);
+        if (!cancelled && offlineChs.length > 0) {
+          setMangaChapters(offlineChs);
+        }
       });
 
     void apiClient
@@ -487,6 +531,9 @@ export function DetailView({
     if (outcome.shouldUpdate) {
       const prev = outcome.previousCurrent;
       const partId = activePart.id;
+      if (serverOffline) {
+        void queueOfflineMangaProgress(partId, outcome.nextCurrent);
+      }
       onUpdatePartCounter(entry.id, partId, 'set', outcome.nextCurrent);
       onShowUndoToast?.(
         `Marked Chapter ${outcome.nextCurrent} read`,
@@ -2633,9 +2680,9 @@ export function DetailView({
               </div>
             )}
             {sourcesPanel}
-            {entry.category === 'manga' && activePart?.suwayomiLink && (
+            {entry.category === 'manga' && activePart && (activePart.suwayomiLink || (deviceCacheStatus && deviceCacheStatus.cachedCount > 0)) && (
               <>
-                {suwayomiOffline && (
+                {suwayomiOffline && !serverOffline && (
                   <div
                     data-testid="detail-suwayomi-pc-offline"
                     className="flex items-center justify-between gap-3 rounded-[14px] px-4 py-2.5 text-[13px]"
@@ -2646,20 +2693,29 @@ export function DetailView({
                     }}
                   >
                     <span>
-                      {mangaCacheStatus && mangaCacheStatus.cachedCount > 0
-                        ? `PC offline — ${mangaCacheStatus.cachedCount} cached chapter${mangaCacheStatus.cachedCount === 1 ? '' : 's'} remain readable offline; uncached chapters will resume when the PC is back online.`
+                      {(mangaCacheStatus && mangaCacheStatus.cachedCount > 0) || (deviceCacheStatus && deviceCacheStatus.cachedCount > 0)
+                        ? `PC offline — ${Math.max(mangaCacheStatus?.cachedCount ?? 0, deviceCacheStatus?.cachedCount ?? 0)} cached chapters remain readable offline; uncached chapters will resume when the PC is back online.`
                         : 'PC offline — chapters and reading progress are saved locally; reading will resume when the PC is back online.'}
                     </span>
                   </div>
                 )}
                 <MangaChapterList
                 partId={activePart.id}
+                mediaId={entry.id}
+                mediaTitle={entry.title}
                 partLabel={activePart.label}
+                subcategory={entry.subcategory}
+                coverUrl={
+                  getSuwayomiCoverProxyUrl(entry) ||
+                  entry.coverUrl ||
+                  entry.fallbackCoverUrl
+                }
+                totalEps={activePart.total}
                 currentEp={activePart.current}
                 chapters={mangaChapters}
                 continueChapter={continueMangaChapter}
                 syncing={mangaSyncing}
-                syncError={mangaSyncError}
+                syncError={serverOffline ? null : mangaSyncError}
                 unlinking={mangaUnlinking}
                 clampNotice={mangaClampNotice}
                 onDismissClampNotice={() => setMangaClampNotice(null)}
@@ -2667,8 +2723,11 @@ export function DetailView({
                 onRefresh={() => void handleRefreshMangaChapters()}
                 onUnlink={() => void handleUnlinkMangaPart()}
                 cacheStatus={mangaCacheStatus}
+                deviceCacheStatus={deviceCacheStatus}
                 suwayomiOffline={suwayomiOffline}
+                serverOffline={serverOffline}
                 onRefreshCacheStatus={() => void refreshMangaCacheStatus()}
+                onRefreshDeviceCacheStatus={() => void refreshDeviceCacheStatus()}
               />
               </>
             )}

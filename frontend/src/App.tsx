@@ -25,6 +25,10 @@ import {
   requestPersistentStorage,
 } from './services/offlineMusicDb';
 import {
+  flushOfflineProgressOutbox,
+  queueOfflineMangaProgress,
+} from './services/offlineManga';
+import {
   loadBootstrapSnapshot,
   patchBootstrapSnapshotPreferences,
   saveBootstrapSnapshot,
@@ -255,6 +259,32 @@ export default function App() {
         if (opts?.manualRetry) {
           showNotice('Reconnected to HiggsWatch server');
         }
+        // Flush any queued Airplane Mode manga reading progress non-destructively (non-lowering).
+        void flushOfflineProgressOutbox(async (partId, chapterNum) => {
+          const entry = boot.entries.find((e) =>
+            e.parts.some((p) => p.id === partId)
+          );
+          const part = entry?.parts.find((p) => p.id === partId);
+          if (!part || chapterNum <= part.current) return;
+          const savedPart = await apiClient.updatePart(partId, {
+            current: chapterNum,
+          });
+          setState((prev) => ({
+            ...prev,
+            entries: prev.entries.map((e) =>
+              e.id !== entry?.id
+                ? e
+                : {
+                    ...e,
+                    parts: e.parts.map((p) => (p.id === partId ? savedPart : p)),
+                  }
+            ),
+          }));
+        }).then((synced) => {
+          if (synced > 0) {
+            showNotice(`Synced ${synced} offline reading update${synced === 1 ? '' : 's'}`);
+          }
+        });
       } catch {
         setServerOffline(true);
         if (!hasCached) {
@@ -278,6 +308,11 @@ export default function App() {
       .then((s) => setHasOfflineMusic(s.totalTracks > 0))
       .catch(() => {});
     void hydrateFromServer();
+    const onOnline = () => {
+      void hydrateFromServer();
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
   }, [hydrateFromServer]);
 
   const handleChangeTheme = useCallback(
@@ -921,7 +956,19 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
       value: number
     ) => {
       const snapshot = stateRef.current;
+      const targetEntry = snapshot.entries.find((e) => e.id === entryId);
+      const targetPart = targetEntry?.parts.find((p) => p.id === partId);
+      const nextValue =
+        mode === 'set' ? value : (targetPart?.current ?? 0) + value;
+
       setState((prev) => updatePartCounter(prev, entryId, partId, mode, value));
+
+      if (serverOffline) {
+        if (targetEntry?.category === 'manga' && nextValue > (targetPart?.current ?? 0)) {
+          void queueOfflineMangaProgress(partId, nextValue);
+        }
+        return;
+      }
 
       const payload = mode === 'increment' ? { delta: value } : { current: value };
       void apiClient
@@ -940,13 +987,18 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
           }));
         })
         .catch((err) => {
+          if (targetEntry?.category === 'manga' && nextValue > (targetPart?.current ?? 0)) {
+            void queueOfflineMangaProgress(partId, nextValue);
+            showNotice('Saved reading progress offline — will sync when reconnected');
+            return;
+          }
           setState(snapshot);
           showNotice(
             `Progress update failed: ${err instanceof Error ? err.message : 'error'}`
           );
         });
     },
-    [showNotice]
+    [serverOffline, showNotice]
   );
 
   const handleAddPart = useCallback(
@@ -1559,6 +1611,7 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
               category={route.category}
               state={state}
               resolvedTheme={resolved}
+              serverOffline={serverOffline}
               filterRailOpen={categoryFilterOpen}
               onCloseFilterRail={() => setCategoryFilterOpen(false)}
               viewMode={categoryViewMode}
@@ -1589,6 +1642,7 @@ function readStoredCategoryViewMode(category: MainCategory): 'list' | 'kanban' {
               entry={activeEntry}
               state={state}
               resolvedTheme={resolved}
+              serverOffline={serverOffline}
               onBack={() => navigate(route.returnTo ?? { view: 'home' })}
               onOpenEditModal={() => openEditModal(activeEntry)}
               onDeleteEntry={handleDeleteEntry}
