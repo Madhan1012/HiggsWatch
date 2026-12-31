@@ -829,32 +829,6 @@ export function CategoryView({
             </div>
 
             <div className="flex items-center gap-2">
-              {supportsLocalMangaFilter && (
-                <button
-                  type="button"
-                  data-testid="manga-local-only-toggle"
-                  aria-pressed={localMangaOnly}
-                  onClick={() => setLocalMangaOnly((v) => !v)}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[12px] font-semibold transition-all cursor-pointer whitespace-nowrap"
-                  style={{
-                    backgroundColor: localMangaOnly
-                      ? 'var(--cta-primary-bg)'
-                      : 'var(--surface-2)',
-                    color: localMangaOnly
-                      ? 'var(--cta-primary-fg)'
-                      : 'var(--label-2)',
-                    boxShadow: localMangaOnly
-                      ? 'none'
-                      : 'inset 0 0 0 1px var(--hairline)',
-                  }}
-                >
-                  <span>Local only</span>
-                  <span className="tabular-nums opacity-75">
-                    {localMangaCount}
-                  </span>
-                </button>
-              )}
-
               {viewMode === 'kanban' && (
                 <div className="flex items-center gap-2">
                   <label
