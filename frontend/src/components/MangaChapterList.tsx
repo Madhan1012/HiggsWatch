@@ -4,17 +4,21 @@ import {
   ArrowDownUp,
   BookOpen,
   Check,
+  HardDrive,
   Loader2,
   RefreshCw,
   Unlink,
 } from 'lucide-react';
+import type { PartMangaCacheStatus } from '../services/api';
 import type { PartChapter } from '../types/media';
 import {
   isChapterRead,
   partitionMangaChapters,
 } from '../utils/mangaReading';
+import { SaveOfflinePopover } from './SaveOfflinePopover';
 
 interface MangaChapterListProps {
+  partId?: string;
   partLabel: string;
   currentEp: number;
   chapters: PartChapter[];
@@ -27,9 +31,13 @@ interface MangaChapterListProps {
   onOpenChapter: (chapter: PartChapter) => void;
   onRefresh: () => void;
   onUnlink: () => void;
+  cacheStatus?: PartMangaCacheStatus | null;
+  suwayomiOffline?: boolean;
+  onRefreshCacheStatus?: () => void;
 }
 
 export function MangaChapterList({
+  partId,
   partLabel,
   currentEp,
   chapters,
@@ -42,8 +50,16 @@ export function MangaChapterList({
   onOpenChapter,
   onRefresh,
   onUnlink,
+  cacheStatus = null,
+  suwayomiOffline = false,
+  onRefreshCacheStatus,
 }: MangaChapterListProps) {
   const [newestFirst, setNewestFirst] = useState(false);
+
+  const cachedChapterSet = useMemo(
+    () => new Set<number>(cacheStatus?.cachedChapterIds ?? []),
+    [cacheStatus?.cachedChapterIds]
+  );
 
   const { numbered, extras } = useMemo(
     () => partitionMangaChapters(chapters),
@@ -114,6 +130,18 @@ export function MangaChapterList({
                   : ''}
               </span>
             </button>
+          )}
+
+          {partId && onRefreshCacheStatus && (
+            <SaveOfflinePopover
+              partId={partId}
+              partLabel={partLabel}
+              currentEp={currentEp}
+              chapters={chapters}
+              cacheStatus={cacheStatus}
+              suwayomiOffline={suwayomiOffline}
+              onRefreshStatus={onRefreshCacheStatus}
+            />
           )}
 
           {numbered.length > 1 && (
@@ -219,6 +247,8 @@ export function MangaChapterList({
           {displayNumbered.map((ch) => {
             const read = isChapterRead(ch, currentEp);
             const isNext = continueChapter?.chapterId === ch.chapterId;
+            const isCached = cachedChapterSet.has(ch.chapterId);
+            const unavailableOffline = suwayomiOffline && !isCached;
             return (
               <button
                 key={ch.chapterId}
@@ -233,7 +263,7 @@ export function MangaChapterList({
                   border: isNext
                     ? '1px solid var(--hairline-strong)'
                     : '1px solid var(--hairline)',
-                  opacity: read ? 0.62 : 1,
+                  opacity: unavailableOffline ? 0.55 : read ? 0.62 : 1,
                 }}
               >
                 <div className="flex min-w-0 items-center gap-2.5">
@@ -272,6 +302,32 @@ export function MangaChapterList({
                 </div>
 
                 <div className="flex shrink-0 items-center gap-2">
+                  {isCached && (
+                    <span
+                      data-testid={`chapter-cached-badge-${ch.chapterId}`}
+                      title="Cached on laptop disk (readable when PC is offline)"
+                      className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-semibold"
+                      style={{
+                        backgroundColor: 'var(--surface)',
+                        color: 'var(--label)',
+                        boxShadow: 'inset 0 0 0 1px var(--hairline-strong)',
+                      }}
+                    >
+                      <HardDrive className="h-2.5 w-2.5" />
+                      <span>Cached</span>
+                    </span>
+                  )}
+                  {unavailableOffline && (
+                    <span
+                      className="rounded-full px-2 py-0.5 text-[10.5px] font-semibold"
+                      style={{
+                        backgroundColor: 'rgba(180, 83, 9, 0.18)',
+                        color: '#f59e0b',
+                      }}
+                    >
+                      PC offline
+                    </span>
+                  )}
                   {ch.pageCount > 0 && (
                     <span
                       className="tabular-nums text-[11.5px]"

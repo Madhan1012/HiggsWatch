@@ -30,6 +30,7 @@ type Handler struct {
 	suwayomi      *suwayomi.Client
 	suwayomiProxy *suwayomiProxyState
 	upstream      *upstreamReachability
+	mangaCache    *mangaCacheManager
 }
 
 // New constructs a Handler backed by svc.
@@ -39,6 +40,7 @@ func New(svc *service.Service, opts ...Option) *Handler {
 		lookup:        lookup.NewClient(lookup.Options{}),
 		suwayomiProxy: newSuwayomiProxyState(),
 		upstream:      newUpstreamReachability(),
+		mangaCache:    newMangaCacheManager(),
 	}
 	for _, opt := range opts {
 		opt(h)

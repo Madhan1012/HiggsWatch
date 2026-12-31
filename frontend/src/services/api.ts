@@ -475,6 +475,68 @@ export interface UpstreamStatusResponse {
   suwayomi: UpstreamServiceStatus;
 }
 
+export interface MangaCacheConfig {
+  dir: string;
+  defaultDir: string;
+  maxGb: number;
+}
+
+export interface CachedChapterRecord {
+  partId: string;
+  chapterId: number;
+  chapterNum: number;
+  pageCount: number;
+  sizeBytes: number;
+  cachedAt: string;
+}
+
+export interface MangaCacheJobStatus {
+  active: boolean;
+  scope?: string;
+  from?: number;
+  to?: number;
+  completedChapters: number;
+  skippedChapters: number;
+  totalChapters: number;
+  currentChapterNum?: number;
+  currentChapterId?: number;
+  currentPage: number;
+  currentChapterPages: number;
+  error?: string;
+  cancelled?: boolean;
+  updatedAt?: string;
+}
+
+export interface PartMangaCacheStatus {
+  partId: string;
+  cachedChapterIds: number[];
+  cachedChapters: CachedChapterRecord[];
+  cachedCount: number;
+  totalChapters: number;
+  totalBytes: number;
+  job?: MangaCacheJobStatus | null;
+}
+
+export interface CachedSeriesSummary {
+  partId: string;
+  mediaId: string;
+  mediaTitle: string;
+  partLabel: string;
+  mangaId: number;
+  cachedCount: number;
+  totalCount: number;
+  sizeBytes: number;
+  minChapter?: number;
+  maxChapter?: number;
+  cachedAt?: string;
+}
+
+export interface SuwayomiCacheSummaryResponse {
+  config: MangaCacheConfig;
+  totalBytes: number;
+  series: CachedSeriesSummary[];
+}
+
 export interface JellyfinCandidate {
   id: string;
   name: string;
@@ -1068,6 +1130,59 @@ export const apiClient = {
   upstreamStatus(refresh = false): Promise<UpstreamStatusResponse> {
     const qs = refresh ? '?refresh=1' : '';
     return requestJson<UpstreamStatusResponse>(`/api/v1/upstream/status${qs}`);
+  },
+
+  partSuwayomiCacheStart(
+    partId: string,
+    body: { scope: 'all' | 'range'; from?: number; to?: number }
+  ): Promise<{ partId: string; job: MangaCacheJobStatus }> {
+    return requestJson<{ partId: string; job: MangaCacheJobStatus }>(
+      `/api/v1/parts/${encodeURIComponent(partId)}/suwayomi/cache`,
+      { method: 'POST', body: JSON.stringify(body) }
+    );
+  },
+
+  partSuwayomiCacheStatus(partId: string): Promise<PartMangaCacheStatus> {
+    return requestJson<PartMangaCacheStatus>(
+      `/api/v1/parts/${encodeURIComponent(partId)}/suwayomi/cache/status`
+    );
+  },
+
+  partSuwayomiCacheCancel(
+    partId: string
+  ): Promise<{ partId: string; cancelled: boolean; job?: MangaCacheJobStatus | null }> {
+    return requestJson<{ partId: string; cancelled: boolean; job?: MangaCacheJobStatus | null }>(
+      `/api/v1/parts/${encodeURIComponent(partId)}/suwayomi/cache/cancel`,
+      { method: 'POST' }
+    );
+  },
+
+  partSuwayomiCacheDelete(
+    partId: string,
+    range?: { from?: number; to?: number }
+  ): Promise<{ partId: string; removed: number }> {
+    const params = new URLSearchParams();
+    if (range?.from !== undefined) params.set('from', String(range.from));
+    if (range?.to !== undefined) params.set('to', String(range.to));
+    const qs = params.toString();
+    return requestJson<{ partId: string; removed: number }>(
+      `/api/v1/parts/${encodeURIComponent(partId)}/suwayomi/cache${qs ? `?${qs}` : ''}`,
+      { method: 'DELETE' }
+    );
+  },
+
+  suwayomiCacheSummary(): Promise<SuwayomiCacheSummaryResponse> {
+    return requestJson<SuwayomiCacheSummaryResponse>('/api/v1/suwayomi/cache/summary');
+  },
+
+  updateSuwayomiCacheConfig(patch: {
+    dir?: string;
+    maxGb?: number;
+  }): Promise<MangaCacheConfig> {
+    return requestJson<MangaCacheConfig>('/api/v1/suwayomi/cache/config', {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
   },
 
   musicPlaylistTracks(source: MusicSourceKind, id: string): Promise<{ tracks: MusicTrack[] }> {

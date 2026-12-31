@@ -198,6 +198,8 @@ func DefaultPreferencesMap() map[string]string {
 		"music_local_enabled":           "false",
 		"music_local_dir":               "",
 		"music_default_bitrate":         "192000",
+		"manga_cache_dir":               "",
+		"manga_cache_max_gb":            "0",
 	}
 }
 

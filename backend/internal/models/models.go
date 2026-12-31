@@ -197,8 +197,10 @@ type Preferences struct {
 	MusicEnabled                  bool   `json:"musicEnabled"`
 	MusicJellyfinEnabled          bool   `json:"musicJellyfinEnabled"`
 	MusicLocalEnabled             bool   `json:"musicLocalEnabled"`
-	MusicLocalDir                 string `json:"musicLocalDir,omitempty"`
-	MusicDefaultBitrate           int    `json:"musicDefaultBitrate"`
+	MusicLocalDir                 string  `json:"musicLocalDir,omitempty"`
+	MusicDefaultBitrate           int     `json:"musicDefaultBitrate"`
+	MangaCacheDir                 string  `json:"mangaCacheDir,omitempty"`
+	MangaCacheMaxGB               float64 `json:"mangaCacheMaxGb"`
 }
 
 // BootstrapPayload is returned by GET /api/v1/bootstrap.

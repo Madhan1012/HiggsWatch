@@ -3,19 +3,23 @@ import {
   BookOpen,
   Check,
   FolderOpen,
+  HardDrive,
   Link2,
   Loader2,
   Plus,
   RefreshCw,
+  Trash2,
   Unlink,
   X,
 } from 'lucide-react';
 import {
   apiClient,
+  type SuwayomiCacheSummaryResponse,
   type SuwayomiConfig,
   type SuwayomiLibraryItem,
   type SuwayomiPendingApproval,
 } from '../services/api';
+import { formatCacheBytes } from './SaveOfflinePopover';
 import type { MediaEntry } from '../types/media';
 import { clearSuwayomiFailedCovers } from './Artwork';
 import { MonochromeSelect } from './MonochromeSelect';
@@ -52,6 +56,12 @@ export function SuwayomiSettingsCard({
   const [pickerEntryId, setPickerEntryId] = useState<string>('');
   const [pickerPartId, setPickerPartId] = useState<string>('');
 
+  // Laptop Offline Cache summary & settings
+  const [cacheSummary, setCacheSummary] = useState<SuwayomiCacheSummaryResponse | null>(null);
+  const [cacheDirDraft, setCacheDirDraft] = useState('');
+  const [cacheMaxGbDraft, setCacheMaxGbDraft] = useState('0');
+  const [cacheMessage, setCacheMessage] = useState<string | null>(null);
+
   const mangaEntries = useMemo(
     () =>
       entries
@@ -76,9 +86,58 @@ export function SuwayomiSettingsCard({
     }
   }, []);
 
+  const loadCacheSummary = useCallback(async () => {
+    try {
+      const sum = await apiClient.suwayomiCacheSummary();
+      setCacheSummary(sum);
+      setCacheDirDraft(sum.config.dir === sum.config.defaultDir ? '' : sum.config.dir);
+      setCacheMaxGbDraft(String(sum.config.maxGb ?? 0));
+    } catch {
+      // Non-fatal
+    }
+  }, []);
+
   useEffect(() => {
     void loadConfig();
-  }, [loadConfig]);
+    void loadCacheSummary();
+  }, [loadConfig, loadCacheSummary]);
+
+  const handleSaveCacheConfig = async () => {
+    setBusy('cache-config');
+    setCacheMessage(null);
+    const parsedGb = Number(cacheMaxGbDraft.trim() || '0');
+    if (Number.isNaN(parsedGb) || parsedGb < 0) {
+      setCacheMessage('Max size must be 0 (unlimited) or a positive number of GB.');
+      setBusy(null);
+      return;
+    }
+    try {
+      await apiClient.updateSuwayomiCacheConfig({
+        dir: cacheDirDraft.trim(),
+        maxGb: parsedGb,
+      });
+      await loadCacheSummary();
+      setCacheMessage('Laptop cache settings saved.');
+    } catch (err) {
+      setCacheMessage(err instanceof Error ? err.message : 'Failed to save cache settings.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleDeleteSeriesCache = async (partId: string, title: string) => {
+    setBusy(`cache-del-${partId}`);
+    setCacheMessage(null);
+    try {
+      const res = await apiClient.partSuwayomiCacheDelete(partId);
+      await loadCacheSummary();
+      setCacheMessage(`Removed ${res.removed} cached chapter${res.removed === 1 ? '' : 's'} for "${title}".`);
+    } catch (err) {
+      setCacheMessage(err instanceof Error ? err.message : 'Failed to remove cache.');
+    } finally {
+      setBusy(null);
+    }
+  };
 
   const loadLibrary = useCallback(async () => {
     setBusy('library');
@@ -922,6 +981,135 @@ export function SuwayomiSettingsCard({
             </div>
           </div>
         )}
+
+        {/* Laptop Offline Cache settings & storage summary */}
+        <div
+          data-testid="suwayomi-laptop-cache-section"
+          className="space-y-3 border-t pt-4"
+          style={{ borderColor: 'var(--hairline)' }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <HardDrive className="h-4 w-4" style={{ color: 'var(--label-2)' }} />
+              <div>
+                <h4 className="text-[13.5px] font-bold" style={{ color: 'var(--label)' }}>
+                  Laptop Offline Cache
+                </h4>
+                <p className="text-[11.5px]" style={{ color: 'var(--label-3)' }}>
+                  Stored on laptop disk for PC-offline reading ·{' '}
+                  {cacheSummary
+                    ? `${formatCacheBytes(cacheSummary.totalBytes)} across ${cacheSummary.series.length} series`
+                    : 'Loading…'}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void loadCacheSummary()}
+              className="tv-btn-glass inline-flex h-8 items-center gap-1 rounded-full px-3 text-[11.5px] font-semibold cursor-pointer"
+            >
+              <RefreshCw className="h-3 w-3" />
+              <span>Refresh</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-[1fr_140px_auto]">
+            <label className="space-y-1">
+              <span className="text-[11.5px] font-medium" style={{ color: 'var(--label-2)' }}>
+                Cache folder (blank = default)
+              </span>
+              <input
+                type="text"
+                value={cacheDirDraft}
+                onChange={(e) => setCacheDirDraft(e.target.value)}
+                placeholder={cacheSummary?.config.defaultDir || '~/.local/share/higgswatch/manga-cache'}
+                className="h-9 w-full rounded-full px-3.5 text-base sm:text-[12.5px] focus:outline-none"
+                style={{
+                  backgroundColor: 'var(--surface-2)',
+                  color: 'var(--label)',
+                  border: '1px solid var(--hairline-strong)',
+                }}
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="text-[11.5px] font-medium" style={{ color: 'var(--label-2)' }}>
+                Max GB (0 = unlimited)
+              </span>
+              <input
+                type="number"
+                min="0"
+                step="0.5"
+                value={cacheMaxGbDraft}
+                onChange={(e) => setCacheMaxGbDraft(e.target.value)}
+                className="h-9 w-full rounded-full px-3.5 text-base sm:text-[12.5px] focus:outline-none"
+                style={{
+                  backgroundColor: 'var(--surface-2)',
+                  color: 'var(--label)',
+                  border: '1px solid var(--hairline-strong)',
+                }}
+              />
+            </label>
+            <div className="flex items-end">
+              <button
+                type="button"
+                disabled={busy !== null}
+                onClick={() => void handleSaveCacheConfig()}
+                className="tv-btn-primary h-9 w-full rounded-full px-4 text-[12.5px] font-semibold cursor-pointer disabled:opacity-60 sm:w-auto"
+              >
+                {busy === 'cache-config' ? 'Saving…' : 'Save'}
+              </button>
+            </div>
+          </div>
+
+          {cacheMessage && (
+            <p className="text-[12px]" style={{ color: 'var(--label-2)' }}>
+              {cacheMessage}
+            </p>
+          )}
+
+          {cacheSummary && cacheSummary.series.length > 0 && (
+            <div className="space-y-1.5">
+              {cacheSummary.series.map((s) => (
+                <div
+                  key={s.partId}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] px-3 py-2"
+                  style={{
+                    backgroundColor: 'var(--surface-2)',
+                    border: '1px solid var(--hairline)',
+                  }}
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[13px] font-semibold" style={{ color: 'var(--label)' }}>
+                      {s.mediaTitle}
+                      {s.partLabel ? ` · ${s.partLabel}` : ''}
+                    </p>
+                    <p className="tabular-nums text-[11.5px]" style={{ color: 'var(--label-2)' }}>
+                      {s.cachedCount}/{s.totalCount} ch
+                      {s.minChapter !== undefined && s.maxChapter !== undefined
+                        ? ` (${s.minChapter}–${s.maxChapter})`
+                        : ''}{' '}
+                      · {formatCacheBytes(s.sizeBytes)}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busy !== null}
+                    onClick={() => void handleDeleteSeriesCache(s.partId, s.mediaTitle)}
+                    className="tv-btn-glass inline-flex h-8 items-center gap-1 rounded-full px-3 text-[11.5px] font-semibold cursor-pointer disabled:opacity-60"
+                    style={{ color: 'var(--label-2)' }}
+                  >
+                    {busy === `cache-del-${s.partId}` ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <Trash2 className="h-3 w-3" />
+                    )}
+                    <span>Delete Cache</span>
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
     </section>
   );

@@ -131,6 +131,12 @@ func (h *Handler) registerSuwayomiRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/suwayomi/chapters/{id}/pages", h.handleSuwayomiChapterPages)
 	mux.HandleFunc("GET /api/v1/suwayomi/chapters/{id}/pages/{index}", h.handleSuwayomiChapterPageImage)
 	mux.HandleFunc("GET /api/v1/suwayomi/manga/{id}/cover", h.handleSuwayomiMangaCover)
+	mux.HandleFunc("POST /api/v1/parts/{id}/suwayomi/cache", h.handlePartSuwayomiCacheStart)
+	mux.HandleFunc("DELETE /api/v1/parts/{id}/suwayomi/cache", h.handlePartSuwayomiCacheDelete)
+	mux.HandleFunc("GET /api/v1/parts/{id}/suwayomi/cache/status", h.handlePartSuwayomiCacheStatus)
+	mux.HandleFunc("POST /api/v1/parts/{id}/suwayomi/cache/cancel", h.handlePartSuwayomiCacheCancel)
+	mux.HandleFunc("GET /api/v1/suwayomi/cache/summary", h.handleSuwayomiCacheSummary)
+	mux.HandleFunc("PATCH /api/v1/suwayomi/cache/config", h.handleSuwayomiCacheConfigPatch)
 }
 
 func (h *Handler) suwayomiClient() *suwayomi.Client {
@@ -946,6 +952,16 @@ func (h *Handler) handleSuwayomiChapterPages(w http.ResponseWriter, r *http.Requ
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid chapter id"})
 		return
 	}
+	// Cache-first: serve from laptop disk cache even when PC/Suwayomi is offline.
+	if manifest, _, cached := h.lookupCachedChapter(chapterID); cached {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"chapterId": manifest.ChapterID,
+			"mangaId":   manifest.MangaID,
+			"pageCount": manifest.PageCount,
+			"cached":    true,
+		})
+		return
+	}
 	if h.isSuwayomiKnownOffline() {
 		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "PC offline", "code": "pc_offline"})
@@ -984,6 +1000,24 @@ func (h *Handler) handleSuwayomiChapterPageImage(w http.ResponseWriter, r *http.
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid page index"})
 		return
 	}
+	// Cache-first: stream directly from laptop disk via http.ServeContent.
+	if manifest, dir, cached := h.lookupCachedChapter(chapterID); cached {
+		if pageIndex >= len(manifest.Pages) {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "page index out of range"})
+			return
+		}
+		pg := manifest.Pages[pageIndex]
+		if !strings.ContainsAny(pg.File, "/\\\x00") && pg.File != "" && pg.File != "." && pg.File != ".." {
+			if h.serveCachedFile(w, r, dir+"/"+pg.File, pg.MIME, "private, max-age=3600") {
+				return
+			}
+		}
+	}
+	if h.isSuwayomiKnownOffline() {
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "PC offline", "code": "pc_offline"})
+		return
+	}
 	entry, err := h.getOrFetchChapterPages(r.Context(), chapterID)
 	if err != nil {
 		if errors.Is(err, suwayomi.ErrNotLocalSource) {
@@ -1005,6 +1039,12 @@ func (h *Handler) handleSuwayomiMangaCover(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid manga id"})
 		return
+	}
+	// Cache-first: serve cached series cover from laptop disk when available.
+	if coverPath, coverMIME, cached := h.lookupCachedCoverByMangaID(mangaID); cached {
+		if h.serveCachedFile(w, r, coverPath, coverMIME, "public, max-age=3600") {
+			return
+		}
 	}
 	cfg := h.suwayomiCfg()
 	if h.isSuwayomiKnownOffline() {

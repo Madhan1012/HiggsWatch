@@ -2176,6 +2176,13 @@ func (s *Service) GetPreferences() (models.Preferences, error) {
 		musicJellyfinEnabled = raw == "true"
 	}
 
+	mangaCacheMaxGB := 0.0
+	if raw := strings.TrimSpace(kv["manga_cache_max_gb"]); raw != "" {
+		if parsed, err := strconv.ParseFloat(raw, 64); err == nil && parsed >= 0 {
+			mangaCacheMaxGB = parsed
+		}
+	}
+
 	return models.Preferences{
 		Theme:                         theme,
 		DefaultHomeQuickSlot:          slot,
@@ -2188,6 +2195,8 @@ func (s *Service) GetPreferences() (models.Preferences, error) {
 		MusicLocalEnabled:             kv["music_local_enabled"] == "true",
 		MusicLocalDir:                 kv["music_local_dir"],
 		MusicDefaultBitrate:           musicBitrate,
+		MangaCacheDir:                 kv["manga_cache_dir"],
+		MangaCacheMaxGB:               mangaCacheMaxGB,
 	}, nil
 }
 
@@ -2202,8 +2211,10 @@ type UpdatePreferencesInput struct {
 	MusicEnabled                  *bool   `json:"musicEnabled"`
 	MusicJellyfinEnabled          *bool   `json:"musicJellyfinEnabled"`
 	MusicLocalEnabled             *bool   `json:"musicLocalEnabled"`
-	MusicLocalDir                 *string `json:"musicLocalDir"`
-	MusicDefaultBitrate           *int    `json:"musicDefaultBitrate"`
+	MusicLocalDir                 *string  `json:"musicLocalDir"`
+	MusicDefaultBitrate           *int     `json:"musicDefaultBitrate"`
+	MangaCacheDir                 *string  `json:"mangaCacheDir"`
+	MangaCacheMaxGB               *float64 `json:"mangaCacheMaxGb"`
 }
 
 // UpdatePreferences updates one or more preference keys atomically.
@@ -2290,6 +2301,24 @@ func (s *Service) UpdatePreferences(in UpdatePreferencesInput) (models.Preferenc
 			return models.Preferences{}, badRequest("musicDefaultBitrate must be 0, 128000, 192000, or 320000")
 		}
 		if err := upsert("music_default_bitrate", strconv.Itoa(br)); err != nil {
+			return models.Preferences{}, err
+		}
+	}
+	if in.MangaCacheDir != nil {
+		dir := strings.TrimSpace(*in.MangaCacheDir)
+		if strings.ContainsAny(dir, "\x00\r\n") {
+			return models.Preferences{}, badRequest("invalid mangaCacheDir")
+		}
+		if err := upsert("manga_cache_dir", dir); err != nil {
+			return models.Preferences{}, err
+		}
+	}
+	if in.MangaCacheMaxGB != nil {
+		maxGB := *in.MangaCacheMaxGB
+		if maxGB < 0 || maxGB > 100000 {
+			return models.Preferences{}, badRequest("mangaCacheMaxGb must be >= 0")
+		}
+		if err := upsert("manga_cache_max_gb", strconv.FormatFloat(maxGB, 'f', -1, 64)); err != nil {
 			return models.Preferences{}, err
 		}
 	}
