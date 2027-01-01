@@ -1,8 +1,9 @@
 # HiggsWatch
 
 **A lightweight, self-hosted media ledger for Anime, Manga, and Movies — with
-optional YouTube and Jellyfin playback and a built-in music player, in a single
-low-memory static binary.**
+optional YouTube and Jellyfin playback, a Suwayomi local manga reader with
+offline reading, and a built-in music player, in a single low-memory static
+binary.**
 
 HiggsWatch tracks what you're watching, reading, and planning to watch next.
 It fills in artwork, synopses, episode/chapter counts, and playback links
@@ -14,10 +15,12 @@ automatically, runs entirely on your own machine, and collects no telemetry.
   (`MemoryHigh=32M`, `MemoryMax=45M` in the sample systemd unit).
 - **Localhost-first** — binds to `127.0.0.1` by default. Expose it to your
   own devices via Tailscale Serve if you want remote access.
-- **Installable PWA** — works on desktop and phone, light and dark themes.
+- **Installable PWA** — works on desktop and phone (with iOS safe-area support,
+  light and dark themes, and offline reading/music support).
 
 > A detailed architecture and feature reference lives in
-> [`docs/WORKING.md`](docs/WORKING.md).
+> [`docs/WORKING.md`](docs/WORKING.md). The manual and automated QA test suite
+> lives in [`docs/TESTS.md`](docs/TESTS.md).
 
 ## Features
 
@@ -32,14 +35,27 @@ automatically, runs entirely on your own machine, and collects no telemetry.
   anime/manga, and optional TMDB/Fanart.tv for movies: artwork, synopsis,
   release year, season/part structure, and latest chapter counts. Ambiguous
   matches go to a review queue instead of overwriting your data.
-- **Playback that follows your library**
+- **Playback & reading that follow your library**
   - *YouTube*: automatic discovery of official-channel playlists
     (Muse Asia / Ani-One Asia) with episode verification, or paste any
     playlist/video link manually with a season-mapping preview.
   - *Jellyfin* (optional): link your local episodes/movies and stream them
-    in-app over HLS with audio/subtitle track selection.
+    in-app over HLS with full-quality bitrates, quality selection, and
+    audio/subtitle track selection.
+  - *Suwayomi Local Manga* (optional): link local `.cbz` series from Suwayomi
+    Local Source (`sourceId == "0"`), read in-app with a full-screen
+    **Strip** (webtoon, with elapsed-time auto-scroll) or **Paged RTL** reader,
+    auto-track chapters with Undo, and save chapters offline to laptop disk
+    (PC-offline) or device IndexedDB (Airplane Mode reading with automatic
+    progress sync on reconnect).
   - *Music* (optional): browse and play music from Jellyfin and/or a local
-    folder, with a persistent mini-player and Up Next queue.
+    folder (deduplicated, preferring local playback), or import MP3s /
+    `Music.zip` archives directly into browser IndexedDB for offline phone
+    playback, with a persistent mini-player, full-screen player, and Up Next
+    queue.
+- **Resilient remote-PC handling** — caches Jellyfin and Suwayomi reachability
+  with automatic offline fallbacks (local music, cached manga, stored cover
+  artwork) and auto-recovery when your PC comes back online.
 - **Bulk tools** — add many titles at once from a `.txt` file or pasted list
   (typo-tolerant matching), export name-only lists per category, full
   JSON export/import, and automatic rotating SQLite backups.
@@ -108,7 +124,7 @@ sudo tailscale serve --bg --https=6021 http://127.0.0.1:6021
 
 Copy [`.env.example`](.env.example) as a starting point, or set variables in
 the systemd unit. The server also reads flags `--cover-source-priority` and
-`--force-overwrite-manual` (see `docs/WORKING.md`).
+`--force-overwrite-manual` (see [`docs/WORKING.md`](docs/WORKING.md)).
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
@@ -131,32 +147,32 @@ API key) are stored in it.
   pick the hero source, set how many items each rail shows, and auto-hide
   sparse rails. Layout is saved per-install in the database.
 - **Anime / Manga / Movies** — browse in list or Kanban view, filter by
-  section/subcategory/label, reorder cards, and use quick `+1` steppers.
-  Open any title for its detail page: synopsis, personal notes, status and
-  star rating, episode grid (anime), reading progress (manga), or film
-  specs (movies).
+  section/subcategory/label (plus **Local only** / **Offline** filters on
+  Manga), reorder cards, and use quick `+1` steppers. Open any title for its
+  detail page: synopsis, personal notes, status and star rating, episode grid
+  (anime), reading progress + Suwayomi chapter list & Save Offline popover
+  (manga), or film specs (movies).
 - **Add titles** — **Add Entry** uses the **Auto-fill** button to search
-  AniList/MangaDex/TMDB and fill in metadata.
-  A local YouTube preview pill tells you instantly if a playlist is already
-  catalogued. For big imports, use **Bulk Add by Names** in Settings → Library:
-  upload a `.txt` (one name per line, typos OK) or paste a list.
-- **Music** (when enabled in Settings) — Playlists, Albums, Artists, and
-  Tracks from Jellyfin and/or a local folder, with a persistent mini-player.
+  AniList/MangaDex/TMDB and fill in metadata. A local YouTube preview pill
+  tells you instantly if a playlist is already catalogued. For big imports,
+  use **Bulk Add by Names** in Settings → Library: upload a `.txt` (one name
+  per line, typos OK) or paste a list.
+- **Music** (when enabled in Settings) — Playlists, Albums, Artists, Tracks,
+  and an Offline tab (browser IndexedDB MP3/ZIP library), with a persistent
+  mini-player and full-screen player.
 - **Search** — press `⌘K` / `Ctrl+K` for spotlight search across the library.
 
 ### Settings at a glance
 
-**Account & Settings** is where everything configurable lives:
+**Account & Settings** is organised into 5 grouped sections:
 
-| Area | What it does |
+| Tab | What it does |
 | --- | --- |
-| Overview & Appearance | Library counts, Dark/Light/System theme, home quick filter and browsing defaults |
+| General | Library counts, Dark/Light/System theme, home quick filter, and browsing defaults |
 | Library | Create, rename, reorder, and delete sections/subcategories; bulk-add titles by name |
-| Data & Backup | Export a full JSON backup or name-only `.txt` lists (Anime/Manga/Movies/Music); import a JSON backup |
-| Metadata Scanner | Scheduled background refresh of artwork/metadata, with a review queue for ambiguous matches |
-| Automated Backups | Automatic rotating SQLite snapshots (off/daily/weekly, keep last N) |
-| Playback Sources | YouTube discovery/catalog sync and candidates; Jellyfin connection, sync, and unmatched-item import; Music sources |
-| Danger Zone | Clear the local library (exports are recommended first) |
+| Metadata | Scheduled background refresh of artwork/metadata, field toggles, and review queue for ambiguous matches |
+| Playback | YouTube discovery/catalog sync and candidates; Jellyfin connection, sync, and unmatched-item import; Music sources; Suwayomi Local Library connection, auto-link/approval queue, and laptop disk cache |
+| Data | Export a full JSON backup or name-only `.txt` lists (Anime/Manga/Movies/Music); import a JSON backup; automated rotating SQLite snapshots (off/daily/weekly, keep last N); Danger Zone reset |
 
 ## Data, backups, and integrity
 
@@ -173,8 +189,8 @@ curl -fsS -X POST http://127.0.0.1:6021/api/v1/backups/run
 sqlite3 "file:$HOME/.local/share/higgswatch/higgswatch.db?mode=ro" "PRAGMA integrity_check;"
 ```
 
-Full JSON export/import (including YouTube/Jellyfin playback IDs) is also
-available in Settings → Data & Backup and via `GET /api/v1/export` /
+Full JSON export/import (including YouTube, Jellyfin, and Suwayomi playback
+links) is also available in Settings → Data and via `GET /api/v1/export` /
 `POST /api/v1/import`.
 
 ## Development
@@ -200,11 +216,13 @@ cd backend && go run ./cmd/higgswatch   # http://127.0.0.1:6021
 HiggsWatch/
 ├── backend/                 # Go server (API, SQLite, lookups, playback, scanners)
 │   ├── cmd/higgswatch/      # Entry point and CLI flags
-│   ├── internal/            # api, db, service, lookup, youtube, jellyfin, music, …
-│   └── migrations/          # Numbered SQLite migrations (001–008)
+│   ├── internal/            # api, db, service, lookup, youtube, jellyfin, suwayomi, music, …
+│   └── migrations/          # Numbered SQLite migrations (001–010)
 ├── frontend/                # React + TypeScript + Vite PWA
-│   └── src/components/      # Home, Category, Detail, Music, Settings, MediaTheater, …
-├── docs/WORKING.md          # Detailed architecture & behaviour reference
+│   └── src/components/      # Home, Category, Detail, MangaReader, Music, Settings, MediaTheater, …
+├── docs/
+│   ├── WORKING.md           # Detailed architecture & behaviour reference
+│   └── TESTS.md             # Manual + automated QA test suite
 ├── scripts/                 # build.sh, tailscale-expose.sh
 └── systemd/higgswatch.service
 ```
@@ -215,9 +233,12 @@ HiggsWatch/
   ports. Stop the other process or set `HIGGSWATCH_PORT`.
 - **Service logs** — `journalctl --user -u higgswatch -f`.
 - **Health check** — `curl http://127.0.0.1:6021/healthz`.
+- **Remote PC services offline** — check `curl http://127.0.0.1:6021/api/v1/upstream/status`
+  for cached Jellyfin/Suwayomi reachability; local music and cached manga
+  continue to work while your PC is asleep or unreachable.
 - **Something looks wrong with the data** — check
   `PRAGMA integrity_check`, restore from `~/.local/share/higgswatch/backups/`
-  or a JSON export, and see `docs/WORKING.md` §16–17.
+  or a JSON export, and see [`docs/WORKING.md`](docs/WORKING.md) §19–20.
 
 ## Contributing
 

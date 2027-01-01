@@ -4,7 +4,7 @@
 > every user-visible feature on three target platforms: **desktop**, **iPhone 13**,
 > and **iPad Gen 2** (see §2.2 for the exact device/VP definitions and the
 > Gen-2 ambiguity note). Companion docs: [`README.md`](../README.md) (install/use),
-> [`WORKING.md`](WORKING.md) (architecture, API, §22 existing testing).
+> [`WORKING.md`](WORKING.md) (architecture, API, §24 existing testing).
 > **App under test:** single static Go binary + embedded React PWA, SQLite DB,
 > `http://127.0.0.1:6021` locally / Tailscale HTTPS on mobile devices.
 > **This document is the test plan + cases. It adds no code.**
@@ -26,9 +26,9 @@
 - Library: Anime/Manga/Movies in **list** and **Kanban**, filters (section, subcategory, label, rating), sort, search-spotlight, drag/move/reorder.
 - Detail: anime episode grid + binge steppers, manga chapter dashboard + Catch Up, movie watched toggle/showcase, notes, rating popover, status/section move, labels, related titles, parts CRUD, sticky mini-bar, genre/format/year/source info.
 - Add/Edit entry modal: live lookup (AniList/MangaDex/TMDB/Fanart), fuzzy fallback, manual entry, artwork URLs + allow-list rejection, pinned IDs, auto-parts, YouTube catalog preview pill, manual YouTube paste preview.
-- Playback: YouTube theater, Jellyfin HLS theater (audio/subtitle menus, external player), source switcher, prev/next, completion prompt (≥90%/ENDED), music auto-pause on video.
-- Music (when enabled): Playlists/Albums/Artists/Tracks, Jellyfin + local-folder sources, persistent mini-player, Up Next queue, shuffle/volume/seek, Media Session (lock screen).
-- Settings: appearance (Dark/Light/System), home/browsing prefs, sections & subcategories CRUD/reorder, scanner + review queue, automated backups, playback sources (YouTube catalog/candidates, Jellyfin config/test/sync/Add&Link, music sources), Data & Backup (export/import/reset), Danger Zone.
+- Playback & Reading: YouTube theater, Jellyfin HLS theater (quality selector, audio/subtitle menus, external player), source switcher, prev/next, completion prompt (≥90%/ENDED), music auto-pause on video; Suwayomi Local Library manga linking, chapter list, full-screen `MangaReader` (Strip + Paged RTL + auto-scroll), laptop disk cache (PC-offline), and device IndexedDB offline cache + Airplane Mode progress sync.
+- Music (when enabled): Playlists/Albums/Artists/Tracks/Offline, Jellyfin + local-folder sources (deduplicated preferring local) + IndexedDB MP3/`Music.zip` library, persistent mini-player + full-screen player, Up Next queue, shuffle/volume/seek, Safari stall recovery, Media Session (lock screen).
+- Settings (5 grouped tabs: General, Library, Metadata, Playback, Data): appearance (Dark/Light/System), home/browsing prefs, sections & subcategories CRUD/reorder, scanner + review queue, automated backups, playback sources (YouTube catalog/candidates, Jellyfin config/test/sync/Add&Link, Suwayomi Local Library + disk cache, music sources), Data & Backup (export/import/reset), Danger Zone.
 - Data safety: export/import round-trip, undo-delete, optimistic-update rollback on server failure, non-mutation invariants (§14.2).
 - Responsive/accessibility/performance/security/PWA behaviour per device (§15–23).
 
@@ -746,12 +746,13 @@ Budgets (WORKING §20): server RSS typically 10–20 MB (`MemoryHigh=32M/Max=45M
 
 ### 24.1 Run first, every release (entry gate §4)
 ```bash
-cd backend  && go vet ./... && go test -race ./...                 # 26 _test.go files (db, lookup, youtube, jellyfin, scanner, backup, music, api…)
-cd frontend && npx tsc --noEmit && npm run build && npm run test:playback   # + node tests: search.test.ts, storage.test.ts (check how CI/your runner invokes them; record exact command used)
+cd backend  && go vet ./... && go test -race ./...                 # 32 _test.go files (db, lookup, youtube, jellyfin, suwayomi, scanner, backup, music, api…)
+cd frontend && npx tsc --noEmit && npm run build && npm run test:playback   # 69 assertions + unit tests: search.test.ts, storage.test.ts, id3.test.ts, offlineMusicZip.test.ts
 curl -fsS http://127.0.0.1:6021/healthz
+curl -fsS http://127.0.0.1:6021/api/v1/upstream/status
 sqlite3 "file:$HOME/.local/share/higgswatch/higgswatch.db?mode=ro" "PRAGMA integrity_check;"
 ```
-Existing coverage highlights to *rely on* (don’t re-manual-test what Go tests prove — spot-check via UI instead): migrations/seeding, fuzzy ranking + rate limiters, artwork validator, YouTube verify/distribute/waterfall, Jellyfin season mapping + HLS traversal guards, scanner review queue, music path safety, frontend playback targeting (31 assertions in `check-playback.ts`: completion bounds, E01-rewatch fallback, source resolution — ANI-02/YT-06 manual cases are the UI confirmation of these).
+Existing coverage highlights to *rely on* (don’t re-manual-test what Go tests prove — spot-check via UI instead): migrations/seeding, fuzzy ranking + rate limiters, artwork validator, YouTube verify/distribute/waterfall, Jellyfin season mapping + HLS quality/traversal guards, Suwayomi GraphQL client + `sourceId == "0"` guard + image proxy + auto-link + laptop disk cache, PC upstream reachability caching, scanner review queue, music deduplication/ID3/path safety/Safari stream recovery, frontend playback targeting, manga reading rules, section ordering, and offline range/outbox helpers (69 assertions in `check-playback.ts`).
 
 ### 24.2 API spot-checks (curl, desktop; repeat key mutating ones via UI on mobile)
 | # | Check | Expected |
@@ -764,7 +765,7 @@ Existing coverage highlights to *rely on* (don’t re-manual-test what Go tests 
 | API-06 | Scanner: `GET status`, `POST run/stop`, review resolve | SCAN-01…05 parity; ambiguous→queue via API matches UI |
 | API-07 | Backups: `GET`, `POST /run`, `PATCH config` keep-N=1…100 bounds | DAT-07/08 parity; out-of-range keep-N rejected/clamped per API |
 | API-08 | Lookup: `GET /lookup?category=&q=` exact + `&fuzzy=1`; `/lookup/detail` | ADD-02…05 parity (§10 providers) |
-| API-09 | Playback: YT link/unlink/sync/preview/discover/catalog/candidates; JF config/test/search/sync/link/info/master.m3u8 segments; music playlists/tracks paging/stream range | §9–11 parity; HLS/music traversal probes rejected (PRV-04) |
+| API-09 | Playback & Suwayomi: YT link/unlink/sync/preview/discover/catalog/candidates; JF config/test/search/sync/link/info/master.m3u8 segments; Suwayomi config/test/library/update-local/link/sync/chapters/pages/cover/cache; upstream status; music playlists/tracks paging/stream range | §9–11 parity; HLS/Suwayomi/music traversal & non-local `sourceId` probes rejected (PRV-04) |
 
 ### 24.3 Optional automation mapping (not in repo today — add only if adopting Playwright/Detox-style runs)
 Suggested device descriptors for pre-checks (real-device sign-off still required, §3.2): Desktop Chrome 1920×1080 · **iPhone 13: viewport 390×844, `isMobile:true, hasTouch:true, deviceScaleFactor:3`, UA = Safari iOS** · **iPad: viewport 810×1080 (G2M portrait) + 1080×810 landscape, `hasTouch:true, deviceScaleFactor:2`** (and 768×1024 @2 for AIR2 profile). Map Smoke pack (§26) to specs; keep playback/PWA/file-picker cases manual (emulators can't prove them).
@@ -842,7 +843,7 @@ Expected handling: numbering/bullet stripped, duplicate One Piece deduped, typo 
 
 ## Appendix E — Traceability to source docs
 
-Feature truths in cases above derive from `docs/WORKING.md` §8–18 (API/flows/settings/invariants), §15 (frontend/design rules: portalised menus z-120, ≥16px inputs, ≥44px targets, no native select), §16 (steppers: anime +1/+3/+12, manga +1/+5/+10/+25/Catch Up; ratings Unrated…Cinema), §22 (existing automated suites + 390×844/1440×900 manual baselines), and component labels/`data-testid`s in `frontend/src/components/*` (e.g. `detail-watch-cta`, `episode-tile-*`, `bulk-find-matches-btn`). If WORKING.md and this suite disagree, WORKING.md + live behaviour win — file a doc defect.
+Feature truths in cases above derive from `docs/WORKING.md` §8–20 (API/flows/Suwayomi/offline/settings/invariants), §17 (frontend/design rules: portalised menus z-120, ≥16px inputs, ≥44px targets, no native select), §18 (steppers: anime +1/+3/+12, manga +1/+5/+10/+25/Catch Up; ratings Unrated…Cinema), §24 (existing automated suites + 390×844/1440×900 manual baselines), and component labels/`data-testid`s in `frontend/src/components/*` (e.g. `detail-watch-cta`, `episode-tile-*`, `bulk-find-matches-btn`). If WORKING.md and this suite disagree, WORKING.md + live behaviour win — file a doc defect.
 
 ## Appendix F — Known constraints (expected, not defects unless behaviour worsens)
 
