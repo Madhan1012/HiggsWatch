@@ -201,6 +201,10 @@ type Preferences struct {
 	MusicDefaultBitrate           int     `json:"musicDefaultBitrate"`
 	MangaCacheDir                 string  `json:"mangaCacheDir,omitempty"`
 	MangaCacheMaxGB               float64 `json:"mangaCacheMaxGb"`
+	PlaybackAutoplayNext          bool    `json:"playbackAutoplayNext"`
+	PlaybackAudioLang             string  `json:"playbackAudioLang,omitempty"`
+	PlaybackSubtitleLang          string  `json:"playbackSubtitleLang,omitempty"`
+	PlaybackQuality               string  `json:"playbackQuality,omitempty"`
 }
 
 // BootstrapPayload is returned by GET /api/v1/bootstrap.

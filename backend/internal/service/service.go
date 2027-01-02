@@ -2183,6 +2183,23 @@ func (s *Service) GetPreferences() (models.Preferences, error) {
 		}
 	}
 
+	playbackAutoplayNext := true
+	if raw, ok := kv["playback_autoplay_next"]; ok {
+		playbackAutoplayNext = raw != "false"
+	}
+	playbackAudioLang := strings.TrimSpace(kv["playback_audio_lang"])
+	if playbackAudioLang == "" {
+		playbackAudioLang = "jpn"
+	}
+	playbackSubtitleLang := strings.TrimSpace(kv["playback_subtitle_lang"])
+	if playbackSubtitleLang == "" {
+		playbackSubtitleLang = "eng"
+	}
+	playbackQuality := strings.TrimSpace(kv["playback_quality"])
+	if playbackQuality != "original" && playbackQuality != "1080p" && playbackQuality != "720p" && playbackQuality != "480p" {
+		playbackQuality = "original"
+	}
+
 	return models.Preferences{
 		Theme:                         theme,
 		DefaultHomeQuickSlot:          slot,
@@ -2197,24 +2214,32 @@ func (s *Service) GetPreferences() (models.Preferences, error) {
 		MusicDefaultBitrate:           musicBitrate,
 		MangaCacheDir:                 kv["manga_cache_dir"],
 		MangaCacheMaxGB:               mangaCacheMaxGB,
+		PlaybackAutoplayNext:          playbackAutoplayNext,
+		PlaybackAudioLang:             playbackAudioLang,
+		PlaybackSubtitleLang:          playbackSubtitleLang,
+		PlaybackQuality:               playbackQuality,
 	}, nil
 }
 
 // UpdatePreferencesInput defines partial preference updates.
 type UpdatePreferencesInput struct {
-	Theme                         *string `json:"theme"`
-	DefaultHomeQuickSlot          *string `json:"defaultHomeQuickSlot"`
-	DefaultCategoryFilterRailOpen *bool   `json:"defaultCategoryFilterRailOpen"`
-	SidebarCollapsed              *bool   `json:"sidebarCollapsed"`
-	LastExportedAt                *string `json:"lastExportedAt"`
-	HomeLayoutJSON                *string `json:"homeLayoutJson"`
-	MusicEnabled                  *bool   `json:"musicEnabled"`
-	MusicJellyfinEnabled          *bool   `json:"musicJellyfinEnabled"`
-	MusicLocalEnabled             *bool   `json:"musicLocalEnabled"`
+	Theme                         *string  `json:"theme"`
+	DefaultHomeQuickSlot          *string  `json:"defaultHomeQuickSlot"`
+	DefaultCategoryFilterRailOpen *bool    `json:"defaultCategoryFilterRailOpen"`
+	SidebarCollapsed              *bool    `json:"sidebarCollapsed"`
+	LastExportedAt                *string  `json:"lastExportedAt"`
+	HomeLayoutJSON                *string  `json:"homeLayoutJson"`
+	MusicEnabled                  *bool    `json:"musicEnabled"`
+	MusicJellyfinEnabled          *bool    `json:"musicJellyfinEnabled"`
+	MusicLocalEnabled             *bool    `json:"musicLocalEnabled"`
 	MusicLocalDir                 *string  `json:"musicLocalDir"`
 	MusicDefaultBitrate           *int     `json:"musicDefaultBitrate"`
 	MangaCacheDir                 *string  `json:"mangaCacheDir"`
 	MangaCacheMaxGB               *float64 `json:"mangaCacheMaxGb"`
+	PlaybackAutoplayNext          *bool    `json:"playbackAutoplayNext"`
+	PlaybackAudioLang             *string  `json:"playbackAudioLang"`
+	PlaybackSubtitleLang          *string  `json:"playbackSubtitleLang"`
+	PlaybackQuality               *string  `json:"playbackQuality"`
 }
 
 // UpdatePreferences updates one or more preference keys atomically.
@@ -2319,6 +2344,38 @@ func (s *Service) UpdatePreferences(in UpdatePreferencesInput) (models.Preferenc
 			return models.Preferences{}, badRequest("mangaCacheMaxGb must be >= 0")
 		}
 		if err := upsert("manga_cache_max_gb", strconv.FormatFloat(maxGB, 'f', -1, 64)); err != nil {
+			return models.Preferences{}, err
+		}
+	}
+	if in.PlaybackAutoplayNext != nil {
+		if err := upsert("playback_autoplay_next", fmt.Sprintf("%t", *in.PlaybackAutoplayNext)); err != nil {
+			return models.Preferences{}, err
+		}
+	}
+	if in.PlaybackAudioLang != nil {
+		lang := strings.ToLower(strings.TrimSpace(*in.PlaybackAudioLang))
+		if len(lang) > 32 || strings.ContainsAny(lang, "\x00\r\n") {
+			return models.Preferences{}, badRequest("invalid playbackAudioLang")
+		}
+		if err := upsert("playback_audio_lang", lang); err != nil {
+			return models.Preferences{}, err
+		}
+	}
+	if in.PlaybackSubtitleLang != nil {
+		lang := strings.ToLower(strings.TrimSpace(*in.PlaybackSubtitleLang))
+		if len(lang) > 32 || strings.ContainsAny(lang, "\x00\r\n") {
+			return models.Preferences{}, badRequest("invalid playbackSubtitleLang")
+		}
+		if err := upsert("playback_subtitle_lang", lang); err != nil {
+			return models.Preferences{}, err
+		}
+	}
+	if in.PlaybackQuality != nil {
+		q := strings.ToLower(strings.TrimSpace(*in.PlaybackQuality))
+		if q != "original" && q != "1080p" && q != "720p" && q != "480p" {
+			return models.Preferences{}, badRequest("playbackQuality must be original, 1080p, 720p, or 480p")
+		}
+		if err := upsert("playback_quality", q); err != nil {
 			return models.Preferences{}, err
 		}
 	}

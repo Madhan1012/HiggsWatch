@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ExternalLink } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ExternalLink, RotateCcw, RotateCw, SkipForward } from 'lucide-react';
 import type { PartEpisode } from '../types/media';
 import {
   completionPromptDue,
@@ -8,7 +8,14 @@ import {
   recordExternalLaunch,
   youtubeWatchUrl,
 } from '../utils/playback';
+import {
+  fetchServerTheaterPrefs,
+  loadLocalTheaterPrefs,
+  persistTheaterPrefsPatch,
+} from '../utils/theaterPrefs';
 import { MediaTheater } from './MediaTheater';
+
+const YT_SEEK_STEP_SEC = 5;
 
 interface YouTubeTheaterModalProps {
   open: boolean;
@@ -32,6 +39,7 @@ type YTPlayer = {
   loadVideoById?: (id: string) => void;
   getCurrentTime?: () => number;
   getDuration?: () => number;
+  seekTo?: (seconds: number, allowSeekAhead?: boolean) => void;
   playVideo?: () => void;
 };
 
@@ -96,9 +104,23 @@ export function YouTubeTheaterModal({
   const [showCompletePrompt, setShowCompletePrompt] = useState(false);
   const [currentVideoId, setCurrentVideoId] = useState(videoId);
   const [currentEpisodeNum, setCurrentEpisodeNum] = useState<number | null>(episodeNum);
+  const [autoPlayNext, setAutoPlayNext] = useState<boolean>(
+    () => loadLocalTheaterPrefs().autoplayNext
+  );
   const promptedRef = useRef(false);
   const episodeNumRef = useRef<number | null>(episodeNum);
   const progressRef = useRef(currentProgress);
+  const autoPlayNextRef = useRef(autoPlayNext);
+  const onMarkWatchedRef = useRef(onMarkWatched);
+
+  const playableEpisodes = useMemo(
+    () =>
+      episodes
+        .filter((e) => e.youtubeVideoId)
+        .sort((a, b) => a.episodeNum - b.episodeNum),
+    [episodes]
+  );
+  const playableEpisodesRef = useRef(playableEpisodes);
 
   useEffect(() => {
     episodeNumRef.current = currentEpisodeNum;
@@ -106,6 +128,44 @@ export function YouTubeTheaterModal({
   useEffect(() => {
     progressRef.current = currentProgress;
   }, [currentProgress]);
+  useEffect(() => {
+    autoPlayNextRef.current = autoPlayNext;
+  }, [autoPlayNext]);
+  useEffect(() => {
+    onMarkWatchedRef.current = onMarkWatched;
+  }, [onMarkWatched]);
+  useEffect(() => {
+    playableEpisodesRef.current = playableEpisodes;
+  }, [playableEpisodes]);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    void fetchServerTheaterPrefs().then((prefs) => {
+      if (!cancelled) setAutoPlayNext(prefs.autoplayNext);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
+
+  const toggleAutoPlayNext = () => {
+    setAutoPlayNext((prev) => {
+      const next = !prev;
+      persistTheaterPrefsPatch({ autoplayNext: next });
+      return next;
+    });
+  };
+
+  const seekBy = useCallback((deltaSec: number) => {
+    const player = playerRef.current;
+    if (!player?.getCurrentTime || !player?.seekTo) return;
+    const cur = player.getCurrentTime();
+    if (!Number.isFinite(cur)) return;
+    const dur = player.getDuration?.() ?? 0;
+    const maxTime = Number.isFinite(dur) && dur > 0 ? dur : Infinity;
+    player.seekTo(Math.max(0, Math.min(maxTime, cur + deltaSec)), true);
+  }, []);
 
   useEffect(() => {
     if (open) {
@@ -177,10 +237,31 @@ export function YouTubeTheaterModal({
               intervalRef.current = window.setInterval(checkProgress, 5000);
             } else if (window.YT && e.data === window.YT.PlayerState.ENDED) {
               clearTimer();
+              const curEp = episodeNumRef.current;
+              const sortedEps = playableEpisodesRef.current;
+              const curIdx = sortedEps.findIndex((ep) => ep.episodeNum === curEp);
+              const nextEp =
+                curIdx >= 0 && curIdx < sortedEps.length - 1
+                  ? sortedEps[curIdx + 1]
+                  : undefined;
+              if (autoPlayNextRef.current && nextEp?.youtubeVideoId) {
+                if (curEp !== null && curEp > progressRef.current) {
+                  onMarkWatchedRef.current(curEp);
+                }
+                setCurrentEpisodeNum(nextEp.episodeNum);
+                setCurrentVideoId(nextEp.youtubeVideoId);
+                setError(null);
+                promptedRef.current = false;
+                setShowCompletePrompt(nextEp.episodeNum > progressRef.current);
+                if (playerRef.current?.loadVideoById) {
+                  playerRef.current.loadVideoById(nextEp.youtubeVideoId);
+                }
+                return;
+              }
               if (
                 completionPromptDue({
                   ended: true,
-                  episodeNum: episodeNumRef.current,
+                  episodeNum: curEp,
                   currentProgress: progressRef.current,
                 }) &&
                 !promptedRef.current
@@ -213,16 +294,36 @@ export function YouTubeTheaterModal({
       if (e.key === 'Escape') {
         destroyPlayer();
         onClose();
+        return;
+      }
+      if (
+        (e.key === 'ArrowLeft' || e.key === 'ArrowRight') &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        !e.shiftKey
+      ) {
+        const target = e.target as HTMLElement | null;
+        if (
+          target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.isContentEditable)
+        ) {
+          return;
+        }
+        e.preventDefault();
+        e.stopPropagation();
+        seekBy(e.key === 'ArrowLeft' ? -YT_SEEK_STEP_SEC : YT_SEEK_STEP_SEC);
       }
     };
-    window.addEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
     return () => {
-      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keydown', onKey, true);
       destroyPlayer();
     };
-  }, [open, onClose, destroyPlayer]);
+  }, [open, onClose, destroyPlayer, seekBy]);
 
-  const playableEpisodes = episodes.filter((e) => e.youtubeVideoId);
   const currentEpisodeObj = playableEpisodes.find(
     (e) => e.episodeNum === currentEpisodeNum
   );
@@ -261,6 +362,50 @@ export function YouTubeTheaterModal({
     .filter(Boolean)
     .join(' · ');
 
+  const controlsBar = (
+    <>
+      <div className="flex flex-wrap items-center gap-2">{sourceSwitcherSlot}</div>
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="inline-flex items-center gap-1">
+          <button
+            type="button"
+            data-testid="youtube-seek-back-btn"
+            aria-label="Skip back 5 seconds"
+            onClick={() => seekBy(-YT_SEEK_STEP_SEC)}
+            className="tv-hero-btn-glass inline-flex min-h-[36px] items-center gap-1 rounded-full px-3 text-[12.5px] font-semibold cursor-pointer"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            <span>-5s</span>
+          </button>
+          <button
+            type="button"
+            data-testid="youtube-seek-fwd-btn"
+            aria-label="Skip forward 5 seconds"
+            onClick={() => seekBy(YT_SEEK_STEP_SEC)}
+            className="tv-hero-btn-glass inline-flex min-h-[36px] items-center gap-1 rounded-full px-3 text-[12.5px] font-semibold cursor-pointer"
+          >
+            <span>+5s</span>
+            <RotateCw className="h-3.5 w-3.5" />
+          </button>
+        </div>
+        <button
+          type="button"
+          data-testid="youtube-autoplay-btn"
+          aria-pressed={autoPlayNext}
+          onClick={toggleAutoPlayNext}
+          className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-3.5 text-[12.5px] font-semibold cursor-pointer transition-colors ${
+            autoPlayNext
+              ? 'bg-white text-black'
+              : 'tv-hero-btn-glass text-white/70'
+          }`}
+        >
+          <SkipForward className="h-3.5 w-3.5" />
+          <span>Autoplay: {autoPlayNext ? 'On' : 'Off'}</span>
+        </button>
+      </div>
+    </>
+  );
+
   return (
     <MediaTheater
       open={open}
@@ -276,7 +421,7 @@ export function YouTubeTheaterModal({
       completionLabel={epLabel || `Episode ${currentEpisodeNum ?? ''}`}
       externalActionLabel="Open in YouTube"
       onExternalAction={handleOpenYouTube}
-      sourceSwitcherSlot={sourceSwitcherSlot}
+      controlsBarSlot={controlsBar}
       onSelectEpisode={selectEpisodeByNum}
       onMarkWatched={(epNum) => {
         onMarkWatched(epNum);

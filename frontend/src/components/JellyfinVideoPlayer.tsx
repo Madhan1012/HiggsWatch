@@ -6,12 +6,19 @@ import {
   ExternalLink,
   Gauge,
   Loader2,
+  RotateCcw,
+  RotateCw,
+  SkipForward,
   SlidersHorizontal,
   Subtitles,
   Volume2,
   X,
 } from 'lucide-react';
-import { apiClient, type JellyfinPlaybackInfo } from '../services/api';
+import {
+  apiClient,
+  type JellyfinMediaStream,
+  type JellyfinPlaybackInfo,
+} from '../services/api';
 import type { JellyfinConfigLike, PartEpisode } from '../types/media';
 import {
   completionPromptDue,
@@ -19,6 +26,13 @@ import {
   jellyfinDeepLink,
   recordExternalLaunch,
 } from '../utils/playback';
+import {
+  fetchServerTheaterPrefs,
+  loadLocalTheaterPrefs,
+  normalizeLangCode,
+  persistTheaterPrefsPatch,
+  trackLangCode,
+} from '../utils/theaterPrefs';
 import { MediaTheater } from './MediaTheater';
 
 interface TheaterSubmenuPortalProps {
@@ -184,12 +198,72 @@ const JELLYFIN_QUALITY_OPTIONS: Array<{
   { value: '480p', label: '480p', detail: 'Up to 1.5 Mbps · Data saver' },
 ];
 
+const JELLYFIN_SEEK_STEP_SEC = 5;
+
+function isSignsOrForcedSub(t: JellyfinMediaStream): boolean {
+  const title = (t.displayTitle ?? '').trim();
+  return /\b(signs|songs|forced|s&s)\b/i.test(title);
+}
+
+function isTextSubtitle(t: JellyfinMediaStream): boolean {
+  const codec = (t.codec ?? '').trim().toLowerCase();
+  return codec === 'ass' || codec === 'ssa' || codec === 'srt' || codec === 'subrip' || codec === 'vtt' || codec === 'webvtt';
+}
+
+/**
+ * Pick audio track matching the persisted preferred language (default 'jpn' = Japanese dub),
+ * falling back to Japanese -> Jellyfin default -> first track.
+ */
+export function pickDefaultAudioTrack(
+  tracks: JellyfinMediaStream[],
+  preferredLang = 'jpn'
+): JellyfinMediaStream | undefined {
+  const want = normalizeLangCode(preferredLang) || 'jpn';
+  const matched = tracks.filter((t) => trackLangCode(t) === want);
+  if (matched.length > 0) {
+    return matched.find((t) => t.isDefault) ?? matched[0];
+  }
+  if (want !== 'jpn') {
+    const jpTracks = tracks.filter((t) => trackLangCode(t) === 'jpn');
+    if (jpTracks.length > 0) {
+      return jpTracks.find((t) => t.isDefault) ?? jpTracks[0];
+    }
+  }
+  return tracks.find((t) => t.isDefault) ?? tracks[0];
+}
+
+/**
+ * Pick subtitle track matching the persisted preferred language (default 'eng' = English subs;
+ * 'off' disables subtitles). Prefers full dialogue text subtitles over Signs/Songs/Forced.
+ */
+export function pickDefaultSubtitleTrack(
+  tracks: JellyfinMediaStream[],
+  preferredLang = 'eng'
+): JellyfinMediaStream | undefined {
+  const want = normalizeLangCode(preferredLang) || 'eng';
+  if (want === 'off') return undefined;
+  const matched = tracks.filter((t) => trackLangCode(t) === want);
+  if (matched.length > 0) {
+    const full = matched.filter((t) => !isSignsOrForcedSub(t));
+    if (full.length > 0) {
+      const fullText = full.filter(isTextSubtitle);
+      if (fullText.length > 0) {
+        return fullText.find((t) => t.isDefault) ?? fullText[0];
+      }
+      return full.find((t) => t.isDefault) ?? full[0];
+    }
+    return matched.find((t) => t.isDefault) ?? matched[0];
+  }
+  return tracks.find((t) => t.isDefault);
+}
+
 interface JellyfinVideoSurfaceProps {
   itemId: string;
   mediaSourceId?: string;
   quality: JellyfinVideoQuality;
   audioIdx: number | null;
   subIdx: number | null;
+  ready?: boolean;
   videoRef: React.RefObject<HTMLVideoElement | null>;
   resumeTimeRef: React.MutableRefObject<number>;
   onProgressRatio: (ratio: number) => void;
@@ -208,6 +282,7 @@ export function JellyfinVideoSurface({
   quality,
   audioIdx,
   subIdx,
+  ready = true,
   videoRef,
   resumeTimeRef,
   onProgressRatio,
@@ -229,7 +304,7 @@ export function JellyfinVideoSurface({
 
   useEffect(() => {
     const video = videoRef.current;
-    if (!video) return;
+    if (!video || !ready) return;
     let cancelled = false;
     let hlsInstance: { destroy: () => void } | null = null;
     setLoading(true);
@@ -304,7 +379,7 @@ export function JellyfinVideoSurface({
         video.load();
       }
     };
-  }, [masterUrl, videoRef, resumeTimeRef]);
+  }, [masterUrl, ready, videoRef, resumeTimeRef]);
 
   return (
     <div className="relative h-full w-full bg-black" data-testid="jellyfin-video-surface">
@@ -393,14 +468,28 @@ export function JellyfinTheaterModal({
   const [currentEpisodeNum, setCurrentEpisodeNum] = useState<number | null>(episodeNum);
   const [showCompletePrompt, setShowCompletePrompt] = useState(false);
   const [info, setInfo] = useState<JellyfinPlaybackInfo | null>(null);
-  const [quality, setQuality] = useState<JellyfinVideoQuality>('original');
+  const [tracksReady, setTracksReady] = useState(false);
+  const [quality, setQuality] = useState<JellyfinVideoQuality>(
+    () => loadLocalTheaterPrefs().quality
+  );
   const [audioIdx, setAudioIdx] = useState<number | null>(null);
   const [subIdx, setSubIdx] = useState<number | null>(null);
+  const [autoPlayNext, setAutoPlayNext] = useState<boolean>(
+    () => loadLocalTheaterPrefs().autoplayNext
+  );
   const [qualityOpen, setQualityOpen] = useState(false);
   const [tracksOpen, setTracksOpen] = useState(false);
   const [externalMenuOpen, setExternalMenuOpen] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const promptedRef = useRef(false);
+
+  const toggleAutoPlayNext = () => {
+    setAutoPlayNext((prev) => {
+      const next = !prev;
+      persistTheaterPrefsPatch({ autoplayNext: next });
+      return next;
+    });
+  };
 
   useEffect(() => {
     if (open) {
@@ -414,31 +503,50 @@ export function JellyfinTheaterModal({
     }
   }, [open, jellyfinItemId, episodeNum]);
 
-  // Fetch available audio & subtitle tracks from server-side PlaybackInfo proxy.
+  // Fetch server-persisted playback prefs + track info together so track selection
+  // and autoplay/quality stay persistent across mid-playback exits and all devices.
   useEffect(() => {
     if (!open || !currentItemId) return;
     let cancelled = false;
     setInfo(null);
+    setTracksReady(false);
     setAudioIdx(null);
     setSubIdx(null);
     setTracksOpen(false);
-    void apiClient
-      .jellyfinVideoInfo(currentItemId)
-      .then((res) => {
-        if (cancelled) return;
+    void Promise.all([
+      fetchServerTheaterPrefs(),
+      apiClient.jellyfinVideoInfo(currentItemId).catch(() => null),
+    ]).then(([prefs, res]) => {
+      if (cancelled) return;
+      setAutoPlayNext(prefs.autoplayNext);
+      setQuality(prefs.quality);
+      if (res) {
         setInfo(res);
-        const defAudio = res.audioTracks.find((t) => t.isDefault) ?? res.audioTracks[0];
+        const defAudio = pickDefaultAudioTrack(res.audioTracks, prefs.audioLang);
         if (defAudio) setAudioIdx(defAudio.index);
-        const defSub = res.subtitleTracks.find((t) => t.isDefault);
-        if (defSub) setSubIdx(defSub.index);
-      })
-      .catch(() => {
-        // Playback can still proceed with default Jellyfin track selection.
-      });
+        const defSub = pickDefaultSubtitleTrack(res.subtitleTracks, prefs.subtitleLang);
+        setSubIdx(defSub ? defSub.index : -1);
+      }
+      setTracksReady(true);
+    });
     return () => {
       cancelled = true;
     };
   }, [open, currentItemId]);
+
+  const seekBy = useCallback((deltaSec: number) => {
+    const video = videoRef.current;
+    if (!video || !Number.isFinite(video.currentTime)) return;
+    const maxTime =
+      Number.isFinite(video.duration) && video.duration > 0
+        ? video.duration
+        : Infinity;
+    try {
+      video.currentTime = Math.max(0, Math.min(maxTime, video.currentTime + deltaSec));
+    } catch {
+      // ignore seek errors before metadata ready
+    }
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -457,16 +565,81 @@ export function JellyfinTheaterModal({
           return;
         }
         onClose();
+        return;
+      }
+
+      if (
+        (e.key === 'ArrowLeft' || e.key === 'ArrowRight') &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        !e.shiftKey &&
+        !qualityOpen &&
+        !tracksOpen &&
+        !externalMenuOpen
+      ) {
+        const target = e.target as HTMLElement | null;
+        if (
+          target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.isContentEditable)
+        ) {
+          return;
+        }
+        e.preventDefault();
+        e.stopPropagation();
+        seekBy(e.key === 'ArrowLeft' ? -JELLYFIN_SEEK_STEP_SEC : JELLYFIN_SEEK_STEP_SEC);
       }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose, qualityOpen, tracksOpen, externalMenuOpen]);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [open, onClose, qualityOpen, tracksOpen, externalMenuOpen, seekBy]);
 
-  const playableEpisodes = episodes.filter((e) => e.jellyfinEpisodeId);
-  const currentEpisodeObj = playableEpisodes.find((e) => e.episodeNum === currentEpisodeNum);
+  useEffect(() => {
+    if (!open || typeof navigator === 'undefined' || !('mediaSession' in navigator)) {
+      return;
+    }
+    const ms = navigator.mediaSession;
+    try {
+      ms.setActionHandler('seekbackward', () => {
+        seekBy(-JELLYFIN_SEEK_STEP_SEC);
+      });
+      ms.setActionHandler('seekforward', () => {
+        seekBy(JELLYFIN_SEEK_STEP_SEC);
+      });
+    } catch {
+      // ignore browsers that do not support these mediaSession actions
+    }
+    return () => {
+      try {
+        ms.setActionHandler('seekbackward', null);
+        ms.setActionHandler('seekforward', null);
+      } catch {
+        // ignore
+      }
+    };
+  }, [open, seekBy]);
+
+  const playableEpisodes = useMemo(
+    () =>
+      episodes
+        .filter((e) => e.jellyfinEpisodeId)
+        .sort((a, b) => a.episodeNum - b.episodeNum),
+    [episodes]
+  );
+  const currentEpisodeIndex = playableEpisodes.findIndex(
+    (e) => e.episodeNum === currentEpisodeNum
+  );
+  const currentEpisodeObj =
+    currentEpisodeIndex >= 0 ? playableEpisodes[currentEpisodeIndex] : undefined;
+  const nextEpisodeObj =
+    currentEpisodeIndex >= 0 && currentEpisodeIndex < playableEpisodes.length - 1
+      ? playableEpisodes[currentEpisodeIndex + 1]
+      : undefined;
 
   const handleQualitySwitch = (nextQuality: JellyfinVideoQuality) => {
+    persistTheaterPrefsPatch({ quality: nextQuality });
     if (nextQuality === quality) {
       setQualityOpen(false);
       return;
@@ -482,8 +655,21 @@ export function JellyfinTheaterModal({
     if (videoRef.current && videoRef.current.currentTime > 0) {
       resumeTimeRef.current = videoRef.current.currentTime;
     }
-    if (kind === 'audio') setAudioIdx(nextIdx);
-    else setSubIdx(nextIdx);
+    if (kind === 'audio') {
+      setAudioIdx(nextIdx);
+      const chosen = info?.audioTracks.find((t) => t.index === nextIdx);
+      const lang = chosen ? trackLangCode(chosen) : '';
+      if (lang) persistTheaterPrefsPatch({ audioLang: lang });
+    } else {
+      setSubIdx(nextIdx);
+      if (nextIdx === null || nextIdx < 0) {
+        persistTheaterPrefsPatch({ subtitleLang: 'off' });
+      } else {
+        const chosen = info?.subtitleTracks.find((t) => t.index === nextIdx);
+        const lang = chosen ? trackLangCode(chosen) : '';
+        if (lang) persistTheaterPrefsPatch({ subtitleLang: lang });
+      }
+    }
     setTracksOpen(false);
   };
 
@@ -511,7 +697,27 @@ export function JellyfinTheaterModal({
     [isMovie, currentEpisodeNum, currentProgress]
   );
 
+  const selectEpisodeByNum = useCallback(
+    (epNum: number) => {
+      const ep = playableEpisodes.find((e) => e.episodeNum === epNum);
+      if (!ep?.jellyfinEpisodeId) return;
+      resumeTimeRef.current = 0;
+      setCurrentEpisodeNum(ep.episodeNum);
+      setCurrentItemId(ep.jellyfinEpisodeId);
+      promptedRef.current = false;
+      setShowCompletePrompt(ep.episodeNum > currentProgress);
+    },
+    [playableEpisodes, currentProgress]
+  );
+
   const handleEnded = useCallback(() => {
+    if (!isMovie && autoPlayNext && nextEpisodeObj?.jellyfinEpisodeId) {
+      if (currentEpisodeNum !== null && currentEpisodeNum > currentProgress) {
+        onMarkWatched(currentEpisodeNum);
+      }
+      selectEpisodeByNum(nextEpisodeObj.episodeNum);
+      return;
+    }
     if (promptedRef.current) return;
     if (isMovie) {
       promptedRef.current = true;
@@ -528,16 +734,15 @@ export function JellyfinTheaterModal({
       promptedRef.current = true;
       setShowCompletePrompt(true);
     }
-  }, [isMovie, currentEpisodeNum, currentProgress]);
-
-  const selectEpisodeByNum = (epNum: number) => {
-    const ep = playableEpisodes.find((e) => e.episodeNum === epNum);
-    if (!ep?.jellyfinEpisodeId) return;
-    setCurrentEpisodeNum(ep.episodeNum);
-    setCurrentItemId(ep.jellyfinEpisodeId);
-    promptedRef.current = false;
-    setShowCompletePrompt(ep.episodeNum > currentProgress);
-  };
+  }, [
+    isMovie,
+    autoPlayNext,
+    nextEpisodeObj,
+    currentEpisodeNum,
+    currentProgress,
+    onMarkWatched,
+    selectEpisodeByNum,
+  ]);
 
   const epLabel = formatEpisodeLabel(seasonNum, currentEpisodeNum);
   const subtitle = isMovie
@@ -595,6 +800,44 @@ export function JellyfinTheaterModal({
     <>
       <div className="flex flex-wrap items-center gap-2">{sourceSwitcherSlot}</div>
       <div className="flex flex-wrap items-center gap-2">
+        <div className="inline-flex items-center gap-1">
+          <button
+            type="button"
+            data-testid="jellyfin-seek-back-btn"
+            aria-label="Skip back 5 seconds"
+            onClick={() => seekBy(-JELLYFIN_SEEK_STEP_SEC)}
+            className="tv-hero-btn-glass inline-flex min-h-[36px] items-center gap-1 rounded-full px-3 text-[12.5px] font-semibold cursor-pointer"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            <span>-5s</span>
+          </button>
+          <button
+            type="button"
+            data-testid="jellyfin-seek-fwd-btn"
+            aria-label="Skip forward 5 seconds"
+            onClick={() => seekBy(JELLYFIN_SEEK_STEP_SEC)}
+            className="tv-hero-btn-glass inline-flex min-h-[36px] items-center gap-1 rounded-full px-3 text-[12.5px] font-semibold cursor-pointer"
+          >
+            <span>+5s</span>
+            <RotateCw className="h-3.5 w-3.5" />
+          </button>
+        </div>
+        {!isMovie && (
+          <button
+            type="button"
+            data-testid="jellyfin-autoplay-btn"
+            aria-pressed={autoPlayNext}
+            onClick={toggleAutoPlayNext}
+            className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-3.5 text-[12.5px] font-semibold cursor-pointer transition-colors ${
+              autoPlayNext
+                ? 'bg-white text-black'
+                : 'tv-hero-btn-glass text-white/70'
+            }`}
+          >
+            <SkipForward className="h-3.5 w-3.5" />
+            <span>Autoplay: {autoPlayNext ? 'On' : 'Off'}</span>
+          </button>
+        )}
         <button
           ref={qualityBtnRef}
           type="button"
@@ -683,6 +926,7 @@ export function JellyfinTheaterModal({
           quality={quality}
           audioIdx={audioIdx}
           subIdx={subIdx}
+          ready={tracksReady}
           videoRef={videoRef}
           resumeTimeRef={resumeTimeRef}
           onProgressRatio={handleProgressRatio}

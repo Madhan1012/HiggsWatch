@@ -26,6 +26,12 @@ export interface BackendPreferences {
   musicLocalEnabled?: boolean;
   musicLocalDir?: string;
   musicDefaultBitrate?: number;
+  mangaCacheDir?: string;
+  mangaCacheMaxGb?: number;
+  playbackAutoplayNext?: boolean;
+  playbackAudioLang?: string;
+  playbackSubtitleLang?: string;
+  playbackQuality?: 'original' | '1080p' | '720p' | '480p';
 }
 
 export interface BootstrapResponse extends HiggsWatchState {
