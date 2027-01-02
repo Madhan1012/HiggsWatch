@@ -331,3 +331,38 @@ func TestResolvePlaylistFeedFallbackWhenHTMLHuge(t *testing.T) {
 		t.Fatalf("fallback eps=%+v want 2 from Atom", res.Episodes)
 	}
 }
+
+func TestParseAtomFeedRealYouTubeFormat(t *testing.T) {
+	const realAtom = `<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns="http://www.w3.org/2005/Atom">
+  <title>Ani-One Asia</title>
+  <entry>
+    <id>yt:video:aaaaaaaaaaa</id>
+    <yt:videoId>aaaaaaaaaaa</yt:videoId>
+    <title>Show #1 (ENG sub | JP dub)</title>
+    <author><name>Ani-One Asia</name></author>
+  </entry>
+  <entry>
+    <id>yt:video:bbbbbbbbbbb</id>
+    <yt:videoId>bbbbbbbbbbb</yt:videoId>
+    <title>Show #2 (ENG sub | JP dub)</title>
+    <author><name>Ani-One Asia</name></author>
+  </entry>
+</feed>`
+	res, err := ParseAtomFeed([]byte(realAtom))
+	if err != nil {
+		t.Fatalf("ParseAtomFeed: %v", err)
+	}
+	if len(res.Episodes) != 2 {
+		t.Fatalf("len(Episodes)=%d want 2 (%+v)", len(res.Episodes), res.Episodes)
+	}
+	if res.Episodes[0].VideoID != "aaaaaaaaaaa" || res.Episodes[0].EpisodeNum != 1 {
+		t.Errorf("ep0=%+v want id=aaaaaaaaaaa num=1", res.Episodes[0])
+	}
+	if res.Episodes[1].VideoID != "bbbbbbbbbbb" || res.Episodes[1].EpisodeNum != 2 {
+		t.Errorf("ep1=%+v want id=bbbbbbbbbbb num=2", res.Episodes[1])
+	}
+	if res.Channel != "Ani-One Asia" {
+		t.Errorf("channel=%q want Ani-One Asia", res.Channel)
+	}
+}

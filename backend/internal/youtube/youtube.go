@@ -683,9 +683,10 @@ func IsNonEpisodeClip(title string) bool { return clipRe.MatchString(title) }
 type atomFeed struct {
 	XMLName xml.Name `xml:"feed"`
 	Entries []struct {
-		ID     string `xml:"id"`
-		Title  string `xml:"title"`
-		Author struct {
+		ID      string `xml:"id"`
+		VideoID string `xml:"videoId"`
+		Title   string `xml:"title"`
+		Author  struct {
 			Name string `xml:"name"`
 		} `xml:"author"`
 	} `xml:"entry"`
@@ -700,10 +701,16 @@ func ParseAtomFeed(body []byte) (PlaylistResult, error) {
 	var raws []rawVideo
 	channel := ""
 	for i, e := range feed.Entries {
-		vid, err := ParseVideoID(strings.TrimSpace(e.ID))
-		if err != nil {
-			// id is a watch URL; also try trailing v= parsing best-effort.
-			continue
+		vid := strings.TrimSpace(e.VideoID)
+		if !validVideoID(vid) {
+			vid = strings.TrimPrefix(strings.TrimSpace(e.ID), "yt:video:")
+		}
+		if !validVideoID(vid) {
+			parsed, err := ParseVideoID(strings.TrimSpace(e.ID))
+			if err != nil {
+				continue
+			}
+			vid = parsed
 		}
 		if channel == "" {
 			channel = strings.TrimSpace(e.Author.Name)
